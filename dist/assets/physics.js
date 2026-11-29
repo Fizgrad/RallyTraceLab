@@ -101,6 +101,7 @@
     [13.5,-5.6e-4,0.383,550,-3.571e-7,5.357e-4,-0.0893],
     [17,-4.48e-4,0.371,650,-1e-7,2.3e-4,-0.0375]
   ];
+  const AERO_SPEED_LIMIT=30; // End of the drag extrapolation, in m/s.
   function dragAt(row, ratio) {
     const [xs,ys] = dragRows[row];
     let i = 1;
@@ -109,7 +110,7 @@
   }
   function aeroCoefficients(speed, omega) {
     const ratio = R*omega / Math.max(speed,0.001);
-    const u = clamp((speed-2.5)/5, 0, 5.5);
+    const u = clamp((speed-2.5)/5, 0, (AERO_SPEED_LIMIT-2.5)/5);
     const row = Math.min(2,Math.floor(u));
     const cd = lerp(dragAt(row,ratio),dragAt(row+1,ratio),u-row);
     let i=1;
@@ -288,6 +289,8 @@
     if(length(minus(contact,closest(contact,netBox)))<R-1e-10) return 'net';
     return null;
   }
+  // Signed longitudinal distance from the player’s end line, positive behind it.
+  const endLineDistance=(point,side=-1)=>side*point[0]-TABLE.halfLength;
   function playerGeometry(c) {
     const feet=[c.playerX??defaults.playerX,c.playerY??defaults.playerY,-TABLE.height];
     const stature=(c.playerHeight??defaults.playerHeight)/100;
@@ -385,6 +388,25 @@
     const w=plus(after.w,scale(cross(contact.arm,undoShear),KAPPA/(R*R)));
     return {...after,v,w};
   }
+  // Reversing drag increases speed and may reach a finite-time singularity.
+  // End the inferred flight at the coefficient boundary. Truncate time, not
+  // velocity, so a forward step still reproduces the later observation.
+  function rewindFlight(s,dt,air) {
+    let b=advance(s,-dt,air);
+    const atLimit=length(b.v)>AERO_SPEED_LIMIT;
+    if(atLimit) {
+      let low=0,high=dt;
+      for(let i=0;i<25;i++) {
+        const mid=(low+high)/2;
+        if(length(advance(s,-mid,air).v)<=AERO_SPEED_LIMIT) low=mid;
+        else high=mid;
+      }
+      dt=low;b=advance(s,-dt,air);
+    }
+    const event=nextEvent(s,b);
+    if(event) return {...impactState(s,-dt,event,air),kind:event.kind};
+    return {state:b,kind:atLimit?'aeroLimit':null};
+  }
   // Sensitivity examples at a rolling exit: the tangential impulse may point
   // either way within the Coulomb disc. Preserve the measured centre velocity
   // and project spin to rolling only within the displayed 0.10 m/s slip band.
@@ -398,29 +420,42 @@
     const along=minus(after.v,scale(n,dot(after.v,n)));
     const tangent=length(along)>1e-7?unit(along):unit(cross(n,[0,1,0]));
     const limit=c.tableMu*(dot(after.v,n)-dot(incident.v,n));
-    return [-1,1].map(sign=>{
+    const histories=[-1,1].map(sign=>{
       const delta=scale(tangent,sign*limit);
       let s={...incident,v:plus(incident.v,delta),w:plus(incident.w,scale(cross(contact.arm,delta),KAPPA/(R*R)))};
+      if(length(s.v)>AERO_SPEED_LIMIT) return [];
       const points=[sample(s)],until=after.t-.15;
       while(s.t-until>1e-9) {
-        const h=-Math.min(step,s.t-until),next=advance(s,h,c.air),event=nextEvent(s,next);
-        if(event) {points.push(sample(impactState(s,h,event,c.air).state));break;}
-        s=next;points.push(sample(s));
+        const next=rewindFlight(s,Math.min(step,STEP,s.t-until),c.air);
+        s=next.state;points.push(sample(s));
+        if(next.kind) break;
       }
       return points.reverse();
     });
+    return histories.every(points=>points.length>1)?histories:[];
   }
   function incomingPath(start,c,step) {
     const points=[sample(start)];
     let s=start,bounce=null,dt=step,boundary='preview';
-    while(s.t> -1.25 && s.p[0]<TABLE.halfLength+0.35) {
-      const b=advance(s,-dt,c.air),event=nextEvent(s,b);
-      if(!event){points.push(sample(b));s=b;dt=step;continue;}
-      const {state:after,normal}=impactState(s,-dt,event,c.air);
+    // A high lob can spend almost two seconds aloft, with its rising branch
+    // behind the far end line. The preview boundary never implies a racket hit.
+    const highLob=c.motionKey==='smash',lookback=highLob?2:1.25;
+    const farBoundary=TABLE.halfLength+(highLob?2:.35);
+    while(s.t> -lookback+1e-10 && s.p[0]<farBoundary) {
+      if(length(s.v)>=AERO_SPEED_LIMIT){boundary='aeroLimit';break;}
+      const {state:after,normal,kind}=rewindFlight(s,Math.min(dt,STEP,lookback+s.t),c.air);
       points.push(sample(after));
-      if(bounce || event.kind!=='table' || !isPlayingSurface(normal) || after.p[0]>=0) {boundary=event.kind;break;}
+      if(!kind){s=after;dt=step;continue;}
+      // The flat-top restitution and friction measurements do not identify
+      // the approach to a rim, where both the edge shape and friction matter.
+      if(kind==='table' && isPlayingSurface(normal) &&
+        (Math.abs(after.p[0])>TABLE.halfLength+1e-9 || Math.abs(after.p[1])>TABLE.halfWidth+1e-9)) {
+        boundary='tableRim';break;
+      }
+      if(bounce || kind!=='table' || !isPlayingSurface(normal) || after.p[0]>=0) {boundary=kind;break;}
       const before=beforeTableBounce(after,normal,c);
       if(!before) break;
+      if(length(before.v)>AERO_SPEED_LIMIT){boundary='aeroLimit';break;}
       bounce={kind:'table',t:after.t,p:after.p,normal,before:sample(before),after:sample(after),
         alternatives:rollingAlternatives(after,normal,c,step)};
       points.push(bounce.before);s=before;
@@ -488,7 +523,7 @@
     return {...a,p:a.p.map((v,i)=>lerp(v,b.p[i],f)),v:a.v.map((v,i)=>lerp(v,b.v[i],f)),t};
   }
   const api={R,MASS,G,TABLE,STEP,materials,defaults,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,referenceWeights,referenceCoverage,coefficientBasis,
-    simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,isPlayingSurface,beforeTableBounce,rollingAlternatives,sweepBox,nextEvent,impactState,
+    simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,endLineDistance,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,isPlayingSurface,beforeTableBounce,rollingAlternatives,sweepBox,nextEvent,impactState,
     vec};
   api.RACKET_HANDLE=[[-.015,-.071],[.012,-.072],[.016,-.114],[.021,-.192],[.015,-.200],[-.019,-.198],[-.021,-.189],[-.014,-.108]];
   if(typeof module!=='undefined' && module.exports) module.exports=api;

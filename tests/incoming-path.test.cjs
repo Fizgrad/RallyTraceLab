@@ -59,3 +59,28 @@ test('a moving ball continues after a missed stroke, without return metrics or a
   const g=P.playerGeometry({...P.defaults,playerX:-3.5,playerY:-.6,reachForward:1.5,reachAcross:1.5,reachVertical:0});
   assert.ok(g.outsideReach);
 });
+
+test('distant incoming tracks terminate at the table rim or the inverse air-speed boundary, and replay forward',()=>{
+  const geometry={...P.makePreset('longChop'),behind:2.7,playerX:-4.52,playerY:.13,height:.11,lateral:.37,
+    reachForward:.45,reachAcross:.24,reachVertical:null,approach:0,faceYaw:-4,swingYaw:-5,spin:32};
+  for(const [incoming,elevation,boundary] of [[5,-32,'tableRim'],[7.8,-14,'tableRim'],[25,-14,'aeroLimit']]) {
+    const config={...geometry,incoming,elevation};
+    const sim=P.simulate(config),first=sim.incoming[0];
+    assert.equal(sim.incomingBoundary,boundary);
+    assert.equal(sim.incomingBounce,null);
+    assert.ok(first.t<0 && sim.duration>0);
+    if(boundary==='tableRim') {
+      assert.ok(first.p[0]<-P.TABLE.halfLength && first.p[2]>0);
+      assert.ok(Math.abs(Math.hypot(first.p[0]+P.TABLE.halfLength,first.p[2])-P.R)<1e-8);
+    } else {
+      assert.ok(Math.abs(P.vec.length(first.v)-30)<1e-7);
+    }
+    for(let i=1;i<sim.incoming.length;i++){
+      const a=sim.incoming[i-1],b=sim.incoming[i];
+      assert.ok(b.t>a.t && P.vec.length(a.v)<=30);
+      const replay=P.advance(a,b.t-a.t,config.air);
+      near(replay.v,b.v);near(replay.p,b.p);
+    }
+    near(sim.incoming.at(-1).v,sim.hit.before.v);
+  }
+});

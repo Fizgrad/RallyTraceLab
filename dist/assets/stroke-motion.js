@@ -5,17 +5,17 @@
   const presetKeys={
     loop:'loop',openLoop:'loop',counter:'backhandDrive',flatHit:'drive',rawPunch:'backhandDrive',
     forehandSpeedRef:'drive',backhandSpeedRef:'backhandDrive',
-    chop:'chop',longChop:'chop',shortPush:'push',antiPress:'antiPush',mediumLift:'pipsLift',
+    chop:'chop',longChop:'chop',deepChop:'chop',highSmash:'smash',shortPush:'push',antiPress:'antiPush',mediumLift:'pipsLift',
     block:'block',rawBlock:'block',longOx:'block',mediumAngle:'block',antiPassive:'block'
   };
   // Grip roll is a right-handed shakehand illustration. The research profiles
   // give the phase and motion envelope; they do not identify a player's grip.
-  const gripRoll={loop:-40,drive:-35,backhandDrive:43,antiPush:-49,pipsLift:-35,serve:-58,chop:48,block:45,flick:62,push:-49};
+  const gripRoll={loop:-40,drive:-35,backhandDrive:43,antiPush:-49,pipsLift:-35,serve:-58,smash:-49,lob:-38,chop:48,block:45,flick:62,push:-49};
   const neutral={pre:.24,post:.24,arc:[0,0],turn:[0,0,0,0]};
   const smooth=u=>u*u*u*(10+u*(-15+6*u));
   const slopeBasis=u=>u*(1-u)**3*(1+3*u);
   function create(vec,data,recorded) {
-    const {plus,scale,dot,cross,unit,length,direction,rad,clamp,lerp}=vec;
+    const {plus,minus,scale,dot,cross,unit,length,direction,rad,clamp,lerp}=vec;
     const cache=new WeakMap();
     function descriptor(hit) {
       const cached=cache.get(hit);if(cached)return cached;
@@ -89,6 +89,20 @@
       const roll=Math.atan2(dot(up,lateral),dot(up,vertical))*180/Math.PI;
       return {...pose,normal,up,right,yaw,face:90+Math.asin(clamp(normal[2],-1,1))*180/Math.PI,roll};
     }
+    // The shoulder stays fixed in the racket-only view. Ease the lob and
+    // smash arcs into reach at the ends while keeping the tangent at impact.
+    function withinReach(origin,hit) {
+      const shoulder=hit.player?.shoulder;
+      if(!shoulder) return origin;
+      const atContact=length(minus(hit.contactPoint,shoulder));
+      const radius=Math.max(hit.player.armLength+.15,atContact+.02);
+      const soft=Math.max(radius*.85,atContact);
+      const offset=minus(origin,shoulder),distance=length(offset);
+      if(distance<=soft) return origin;
+      const width=radius-soft;
+      const bounded=soft+width*(-Math.expm1(-(distance-soft)/width));
+      return plus(shoulder,scale(offset,bounded/distance));
+    }
     function pose(hit,time) {
       const state=descriptor(hit),{profile,before,after,turn,speed,lateral,grip}=state;
       const back=time<0,duration=back?before:after,sign=back?-1:1;
@@ -101,6 +115,7 @@
       const level=-sign*shape*amplitude;
       origin=plus(origin,scale(lateral,level*profile.arc[0]));
       origin[2]+=level*profile.arc[1]+(back?shape*state.chopLift:0);
+      if(state.key==='smash' || state.key==='lob') origin=withinReach(origin,hit);
       const phase=activityPhase(profile,u,back);
       const face=hit.face+offset(hit.faceBack,hit.faceFollow,state,phase,back);
       const yaw=hit.faceYaw+offset(turn[0],turn[1],state,phase,back);

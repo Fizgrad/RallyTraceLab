@@ -8,7 +8,7 @@ const distance=(a,b)=>P.vec.length(P.vec.minus(a,b));
 const same=(a,b,tol=1e-8)=>assert.ok(distance(a,b)<tol,JSON.stringify([a,b]));
 
 test('recorded rallies alternate players, clear the net, and bounce on the required side before each return',()=>{
-  assert.deepEqual(Object.keys(rallies),['loop','chop','serve','block','short']);
+  assert.deepEqual(Object.keys(rallies),['loop','chop','deepchop','lob','serve','block','short']);
   for(const r of Object.values(rallies)){
     assert.ok(r.strokes.length>=6 && r.duration>4 && r.duration<9,r.id);
     assert.ok(r.events.every(e=>e.kind==='table'||e.kind==='floor'));
@@ -38,6 +38,26 @@ test('recorded rallies alternate players, clear the net, and bounce on the requi
         const f=-a.p[0]/(b.p[0]-a.p[0]);
         assert.ok(P.vec.lerp(a.p[2],b.p[2],f)-P.R>P.TABLE.net+.02);
       }
+    }
+  }
+});
+
+test('deep long-pips rallies return descending topspin several metres behind the end line',()=>{
+  const original=R.build('chop',{},undefined,'long'),deep=R.build('deepchop',{},undefined,'long');
+  const chops=r=>r.strokes.filter(hit=>hit.type==='chop');
+  assert.ok(chops(original).every(h=>P.endLineDistance(h.point,h.side)<.80));
+  for(const r of [rallies.deepchop,deep]) {
+    const defender=chops(r);
+    assert.ok(defender.length>=4 && defender.some(h=>P.endLineDistance(h.point,h.side)>2.5));
+    for(const [i,h] of r.strokes.entries()) {
+      assert.ok(!h.player.outsideReach && h.clearance>.02);
+      assert.deepEqual(P.referenceCoverage(h.config,-h.contact.vn,h.contact.slip).outsideSamples,[]);
+      if(h.type!=='chop') continue;
+      const bounce=r.events.findLast(e=>e.t<h.t && e.t>r.strokes[i-1].t);
+      assert.equal(bounce.kind,'table');assert.equal(bounce.side,h.side);assert.ok(h.before.v[2]<0);
+      assert.ok(P.endLineDistance(h.point,h.side)>=2 && P.endLineDistance(h.player.feet,h.side)>2.4);
+      assert.equal(h.rubber,'long');
+      assert.ok(S.summarize(h.before).top>15 && S.summarize(h.after).top< -15);
     }
   }
 });
@@ -139,4 +159,29 @@ test('edited serve uses the shared upper-edge impact and preserves its outgoing 
   assert.ok(edge?.after);
   assert.deepEqual(edge.after,P.tableRebound(edge.before,edge.normal,P.defaults));
   assert.ok(rally.events.some(e=>e.t>edge.t));
+});
+
+test('high-ball drill links each genuinely high lob to a reachable forehand smash after the rebound apex',()=>{
+  for(const variant of ['standard','long']) {
+    const rally=R.build('lob',{},undefined,variant);
+    assert.equal(rally.strokes.length,variant==='long'?20:6);
+    for(const [i,h] of rally.strokes.entries()) {
+      assert.equal(h.type,i%2?'smash':'lob');
+      assert.equal(h.player.outsideReach,false);
+      assert.deepEqual(P.referenceCoverage(h.config,-h.contact.vn,h.contact.slip).outsideSamples,[]);
+      if(h.type==='smash') {
+        assert.ok(h.before.v[2]<0 && h.point[2]>.70);
+        assert.ok(h.after.v[2]<0 && P.vec.length(h.after.v)>12);
+        continue;
+      }
+      const smash=rally.strokes[i+1];
+      const bounce=rally.events.find(e=>e.t>h.t && e.t<smash.t && e.kind==='table');
+      const highBall=rally.points.filter(s=>s.t>=h.t && s.t<bounce.t);
+      const rebound=rally.points.filter(s=>s.t>bounce.t && s.t<smash.t);
+      assert.ok(P.endLineDistance(h.point,h.side)>2);
+      assert.ok(h.after.v[2]>0 && h.clearance>1);
+      assert.ok(highBall.some(s=>s.p[2]>1.50) && highBall.at(-1).v[2]<0);
+      assert.ok(rebound[0].v[2]>0 && rebound.at(-1).v[2]<0);
+    }
+  }
 });

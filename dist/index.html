@@ -121,6 +121,7 @@
         <span id="phase" class="stage-phase"></span>
         <div class="camera-hint"><svg class="ic"><use href="#i-mouse"/></svg><span class="desktop-hint">拖动旋转 · 滚轮缩放</span><span class="touch-hint">单指旋转 · 双指缩放</span></div>
       </div>
+      <dl class="end-line-readout"><div><dt>站位距端线</dt><dd id="stance-depth"></dd></div><div><dt id="contact-depth-label">击球点距端线</dt><dd id="contact-depth"></dd></div></dl>
       <div class="transport">
         <button id="play" class="primary"><svg class="ic"><use href="#i-play"/></svg><span>播放轨迹</span></button>
         <button id="rewind" class="transport-icon" title="回到来球起点" aria-label="回到来球起点"><svg class="ic"><use href="#i-back"/></svg></button>
@@ -423,10 +424,12 @@
     <h3>长颗粒怎样倒伏</h3><p>选择「长胶」或「长胶挡回」可查看代表颗粒的弯曲剖面。模型把颗粒视作根部固定的弹性杆，用估算的分担载荷同时计算轴向受压和横向弯曲。拖动「触球慢动作」可查看加载和卸载时的顶部倾角、横移；「面胶与颗粒结构」可调长度、直径、间距、胶料硬度和假定触球时长。</p>
     <p>颗粒模型假定载荷按半正弦脉冲变化，在接触区域平均分担。它用相对实测样品的刚度变化修正切向冲量。显示的形变属于准静态估算，逐粒接触、黏弹回弹和相邻颗粒互相挤压尚需高速摄影及力学测量验证。</p>
     <h3>自定义材料与标定</h3><p>在「套胶 → 碰撞标定」载入实验样品。更改颗粒结构或材质会重新估算接触系数。生胶和初始颗粒几何采用参考参数。若有自己球拍的撞击数据，可输入相近速度下的法向恢复系数、摩擦系数和切向恢复系数。</p>
+    <h3>削球站位与退台距离</h3><p>距离沿球台长轴从本方端线量起。站位取两脚中心，击球点取触拍时的球心。教练战术研究把约 1–2.5 m 划为中距离，超过 2.5 m 划为远距离。削球手会随来球长短进退。预设中的距离和球速是训练设定。</p>
+    <p><a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC4633256/" target="_blank" rel="noreferrer">教练研究中的战术分区 ↗</a> · <a href="https://sasportssience.blob.core.windows.net/ijtts/IJTTS_1_pdf%20files/IJTTS_1_79_89_Nobuo_Games%20Analysis.pdf#page=8" target="_blank" rel="noreferrer">比赛中的削球手移动轨迹（图 3）↗</a></p>
     <h3>击球点高度与坐标</h3><p>在「击球点」调节触球瞬间球心距台面的高度。台面为 0 cm，负值表示球心低于台面。也可展开「触球坐标」直接输入 X、Y、Z，或展开「站位与伸拍偏移」移动基准站位，参考肩高取身高的 82%。</p>
     <p>击球瞬间为 0 秒。来球速度、角度和自旋指触拍前一刻。橙色虚线从该状态向前回推；遇到己方台面时，用同一碰撞模型反求入射速度与旋转，再延伸到更早的边界。球离台时若恰好无滑动，采用触台前已无滑动的一个可行解。自定义条件回推遇网、地面或不经过己方台面时，轨迹止于相应边界。过网余量按球的最低点计算。</p>
     <h3>如何读角动量</h3><p>程序按薄壁空心球计算绕球心的自旋角动量 L = ⅔mr²ω，单位为 μN·m·s。赭色标示上旋与下旋，青色标示左右侧旋，紫色标示沿飞行方向的轴旋。正负号给出方向。「回球转速」数值采用主分量的颜色，下方色条宽度按各分量在角动量模长平方中的占比分配。点它可定位至触拍时刻查看详细曲线。飞行坐标系随球的速度方向变化，所以自由飞行中即使总自旋保持不变，各分量也可能变化。</p>
-    <p>动画按设定的挥拍方向在触球前加速、触球后减速。拍面从引拍过渡到设定的触球角，再转到随挥角。90° 为竖直，角度减小为前倾。青色箭头标出击球面的法线，触球瞬间的法线与拍速直接用于碰撞计算。挥拍窗口、弯曲轨迹和转动随技法变化。「挥拍动作库」列出七种打法的资料和测量范围。弧圈、快攻和搓球可对照无球练习的逐帧角速度实录；球台中的有球挥拍按当前击球位置、拍面和拍速重新匹配。超出实验速度范围时，气动系数取边界值或有限外推。</p>
+    <p>动画按设定的挥拍方向在触球前加速、触球后减速。拍面从引拍过渡到设定的触球角，再转到随挥角。90° 为竖直，角度减小为前倾。青色箭头标出击球面的法线，触球瞬间的法线与拍速直接用于碰撞计算。挥拍窗口、弯曲轨迹和转动随技法变化。「挥拍动作库」列出各项打法的资料与测量范围。弧圈、快攻和搓球可对照无球练习的逐帧角速度实录；球台中的有球挥拍按当前击球位置、拍面和拍速重新匹配。超出实验速度范围时，气动系数取边界值或有限外推。</p>
     <h3>模型来源</h3><ul class="references"><li><a href="https://documents.ittf.sport/sites/default/files/public/2026-02/2026_Statutes_v1_consolidated_clean.pdf" target="_blank" rel="noreferrer">国际乒联规则 · 球与球台规格 ↗</a></li><li><a href="https://arxiv.org/html/2606.28805v1" target="_blank" rel="noreferrer">竞赛乒乓球的气动与碰撞模型 · 表 I–IV ↗</a></li><li><a href="https://arxiv.org/html/2604.11349v1" target="_blank" rel="noreferrer">十种球拍配置的实测碰撞差异 ↗</a></li><li><a href="https://github.com/gossardt/tt_rackets/tree/159c6f040dd7832570b537b3b5fd00a97fc28c15/data" target="_blank" rel="noreferrer">球拍实验原始记录、训练集和测试集 ↗</a></li></ul>
     <ul class="references"><li><a href="https://www.asker.co.jp/en/products/durometer/analog/c/" target="_blank" rel="noreferrer">ASKER C 硬度计与测量对象 ↗</a></li><li><a href="https://tibhar.info/shop/grass-d-tecs/" target="_blank" rel="noreferrer">TIBHAR Grass D.TecS 官方海绵规格 ↗</a></li><li><a href="https://doi.org/10.1299/transjsme.21-00145" target="_blank" rel="noreferrer">球拍试条的抗弯刚度测量 ↗</a></li><li><a href="https://www.jstage.jst.go.jp/article/jsmemecj/2019/0/2019_J23202/_article/-char/en" target="_blank" rel="noreferrer">斜向撞击中颗粒结构与回球旋转的研究 ↗</a></li></ul>
   </div>

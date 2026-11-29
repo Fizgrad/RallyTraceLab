@@ -58,5 +58,10 @@
     document.documentElement.lang = next === 'en' ? 'en' : 'zh-CN';
     window.dispatchEvent(new CustomEvent('rubberbox:language', {detail: next}));
   }
-  globalThis.RubberI18n = {add, rule, t, setLanguage, get lang() { return lang; }};
+  function endLineOffset(distance) {
+    const metres=Math.abs(distance).toFixed(2);
+    if(metres==='0.00') return t('端线上');
+    return t((distance>0?'端线后 ':'端线前 ')+metres+' m');
+  }
+  globalThis.RubberI18n = {add, rule, t, setLanguage, endLineOffset, get lang() { return lang; }};
 })();

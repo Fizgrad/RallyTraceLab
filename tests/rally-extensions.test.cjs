@@ -6,7 +6,7 @@ const R=require('../dist/assets/rallies.js');
 const pairs=R.list.map(({id})=>[R.build(id),R.build(id,{},undefined,'long')]);
 const distance=(a,b)=>P.vec.length(P.vec.minus(a,b));
 
-test('all five 20-shot rallies preserve every contact and the opening of their original cuts',()=>{
+test('all 20-shot rallies preserve every contact and the opening of their original cuts',()=>{
   for(const [original,extended] of pairs) {
     assert.equal(extended.strokes.length,20);
     assert.equal(extended.plannedStrokes.length,20);
@@ -37,7 +37,8 @@ test('every additional contact follows a physical crossing and a single legal bo
       assert.ok(h.contact.vn<0);
       if(i>=original.strokes.length){
         assert.ok(distance(h.point,h.player.shoulder)<=h.player.armLength);
-        assert.ok(h.point[2]>.13 && h.point[2]<.43);
+        if(h.type==='smash') assert.ok(h.point[2]>.70 && h.point[2]<1.20);
+        else assert.ok(h.point[2]>.13 && h.point[2]<.43);
       }
       const after=P.collide(h.before,h.normal,h.racketVelocity,h.response);
       assert.deepEqual(after,h.after);

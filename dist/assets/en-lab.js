@@ -4,6 +4,8 @@
   const i18n = window.RubberI18n;
   const t = text => i18n.t(text);
   i18n.add({
+    '正手扣杀高球':'Forehand smash against a lob','Larry Hodges · 怎样扣杀放高球':'Larry Hodges · Smashing lobs',
+    '等高吊来球落台反弹，在球降至台面上 96 cm 时向前下方扣杀，落点在对方后半台。击球时机参考教练资料，拍速和线路为训练设定。':'Let the lob bounce and smash forward and down as it descends to 96 cm above the tabletop. The return lands deep. The timing follows coaching guidance. Racket speed and placement are drill settings.',
     '正手直线攻上旋 · 实球速度参照':'Down-the-line forehand drive · measured speed reference',
     '反手直线攻上旋 · 实球速度参照':'Down-the-line backhand drive · measured speed reference',
     'Huang 等 · 精英大学选手直线攻上旋的实球测量（表 1）':'Huang et al. · Elite collegiate drives against topspin, Table 1',
@@ -117,7 +119,9 @@
     '托挑下旋':'Lift against backspin','用中颗粒在台边托起下旋，向前上方送出。比较拍面稍开或稍合时的过网高度。':'Lift backspin forward and upward close to the table with medium pips. Compare net clearance with the face slightly more open or closed.',
     '斜线拦挡':'Crosscourt block','用中颗粒拦挡侧上旋，拍面朝向斜线。切到俯视，比较改变朝向前后的横向落点。':'Block side-topspin crosscourt with medium pips. Switch to the top view and compare lateral landing positions as you turn the face.',
     '无海绵近台磕挡':'OX close-table chop block','用 OX 长胶在上升期向下轻磕对方弧圈。切换海绵厚度，观察第一落点和反弹。':'Use a light downward chop block with OX long pips to take a loop on the rise. Change sponge thickness to compare the first landing and rebound.',
-    '退台长削':'Deep defensive chop','在端线后等上旋来球下降，向下削出较深的回球。降低来球上旋，比较回球旋转。':'Behind the end line, let topspin drop and chop downward for a deep return. Reduce incoming topspin and compare the resulting spin.',
+    '长胶削球 · 小幅退台':'Long-pips chop · short retreat','脚心在端线后 1.06 m，球心在端线后 0.73 m 下降时触拍。与远台反手长胶削球比较站位和接球时机。':'The stance centre is 1.06 m behind the end line. Contact the descending ball 0.73 m behind it. Compare the position and timing with the far-table backhand chop.',
+    '远台反手长胶削球':'Far-table backhand chop · long pips','脚心退到端线后 3.01 m，等深落点弧圈反弹到下降期，在端线后 2.70 m 向前下方斜削。距离、速度和旋转为本次训练设定。':'Set up 3.01 m behind the end line. Let the deep loop bounce and descend, then chop forward and down across the table 2.70 m behind the line. Distances, speed and spin are drill settings.',
+    'Munivrana 等 · 防守技术与离台距离分区':'Munivrana et al. · defensive play and distance zones',
     '减力挡弧圈':'Soft block against a loop','近台轻挡较强上旋，保持很低的挥拍速度。与主动推送比较回球速度和旋转方向。':'Absorb heavy topspin close to the table with a very slow racket. Compare return speed and spin direction with an active push.',
     '主动推送下旋':'Active push against backspin','用防弧胶向前迎送下旋球。逐渐增加挥拍速度，观察球越网后的飞行距离。':'Push forward into backspin with anti-spin rubber. Gradually increase swing speed and watch how far the ball travels beyond the net.',
     'Butterfly · Larry Hodges 的弧圈教学':'Butterfly · Larry Hodges on looping',
@@ -164,3 +168,16 @@ window.RubberI18n.add({
   });
 
 window.RubberI18n.rule(/^(.+)，相对设定时刻 ([\d.-]+) 秒$/, (_, phase, seconds) => window.RubberI18n.t(phase) + ', ' + seconds + ' s relative to the set instant');
+
+window.RubberI18n.add({
+  '站位距端线':'Stance from end line','击球点距端线':'Contact from end line','设定球心距端线':'Set ball centre from end line','端线上':'On the end line',
+  '削球站位与退台距离':'Defensive stance and distance from the table',
+  '距离沿球台长轴从本方端线量起。站位取两脚中心，击球点取触拍时的球心。教练战术研究把约 1–2.5 m 划为中距离，超过 2.5 m 划为远距离。削球手会随来球长短进退。预设中的距离和球速是训练设定。':'Distances are measured along the length of the table from the player’s end line. Stance refers to the midpoint of the feet, and contact to the ball centre at impact. A coaching study classified roughly 1–2.5 m as mid-distance and over 2.5 m as far. Defenders move in and out with the depth of the ball. Preset distances and speeds are training settings.',
+  '教练研究中的战术分区 ↗':'Coaching study on playing zones ↗','比赛中的削球手移动轨迹（图 3）↗':'Match tracking of a defender (Figure 3) ↗'
+});
+window.RubberI18n.rule(/^端线([前后]) ([\d.]+) m$/, (_,side,m)=>m+' m '+(side==='后'?'behind':'in front of')+' the end line');
+
+window.RubberI18n.add({
+  '橙线回推至台面上沿。上沿碰撞缺少独立标定，更早的来球轨迹未重建。':'The orange path ends at the upper table edge. Reconstructing its approach requires an independently calibrated edge impact.',
+  '更早的来球将超出 30 m/s 的气动模型范围。橙线显示可反推的部分。':'Rewinding further would exceed the 30 m/s aerodynamic model range. Orange shows the recoverable part of the incoming path.'
+});

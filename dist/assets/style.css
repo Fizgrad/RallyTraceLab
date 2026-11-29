@@ -328,3 +328,9 @@ body.has-expanded{overflow:hidden}
   #rally-time{grid-row:2;text-align:center;align-self:start}
 }
 @media(max-width:390px){.profile .panel-head{row-gap:6px}.chart-tabs{max-width:100%;flex-wrap:wrap}}
+
+.end-line-readout {display:flex;flex-wrap:wrap;gap:5px 22px;align-items:baseline;margin:0;padding:8px 18px 0;font-size:12px}
+.end-line-readout>div {display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 8px}
+.end-line-readout dt {color:var(--muted)}
+.end-line-readout dd {margin:0;font-weight:650;font-variant-numeric:tabular-nums}
+@media(max-width:520px){.end-line-readout{padding-inline:12px;gap:3px 15px;font-size:11px}}

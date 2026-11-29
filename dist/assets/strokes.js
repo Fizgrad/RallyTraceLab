@@ -4,11 +4,13 @@
   'use strict';
   const driveStudy={label:'Huang 等 · 精英大学选手直线攻上旋的实球测量（表 1）',url:'https://isbweb.org/images/conferences/isb-congresses/2013/poster/ps1-12d.pdf'};
   const loop={label:'Butterfly · Larry Hodges 的弧圈教学',url:'https://butterflyonline.com/coaching-tips-of-the-week-looping-against-backspin-and-topspin/'};
+  const smash={label:'Larry Hodges · 怎样扣杀放高球',url:'https://www.tabletenniscoaching.com/node/38'};
   const push={label:'Butterfly · Larry Hodges 的搓球落点教学',url:'https://butterflyonline.com/push-with-purpose-and-placement/'};
   const chop={label:'特殊奥林匹克运动 · 乒乓球教练手册',url:'https://special-olympics.be/wp-content/uploads/2022/08/specialolympics_tabletennis.pdf'};
   const andro={label:'andro · Blowfish 正胶技术说明',url:'https://www.andro.de/en/blowfish'};
   const raw={label:'中国香港乒乓总会 · 章别奖励计划手册，第 27 页',url:'https://hstta.hktta.org.hk/html/BadgeScheme/2025-01-09_BS_HandBook.pdf'};
   const medium={label:'Dr. Neubauer · Diamant 中颗粒技术说明',url:'https://www.drneubauer.com/shop.php?cat=2&cat_s=0&lang=en&prod=40'};
+  const defensiveZones={label:'Munivrana 等 · 防守技术与离台距离分区',url:'https://pmc.ncbi.nlm.nih.gov/articles/PMC4633256/'};
   const long={label:'TIBHAR · Grass D.TecS 长胶技术说明',url:'https://tibhar.info/en/shop/grass-d-tecs/'};
   const anti={label:'Dr. Neubauer · A-B-S 2 SOFT 防弧技术说明',url:'https://www.drneubauer.com/shop.php?cat=1&cat_s=8&lang=&prod=138'};
   function create(rubberDefaults,bladeEI) {
@@ -28,6 +30,9 @@
         ...driveFeed,face:69,swing:11.2,swingLift:24,lateral:-.50,playerY:-.23}),
       backhandSpeedRef:stroke('反手直线攻上旋 · 实球速度参照','以同组反手直线攻的出球初速 13.55 ± 1.79 m/s 为演示目标。与正手使用相同来球、套胶和击球高度，左右线路对称。',driveStudy,{
         ...driveFeed,face:65,swing:8.8,swingLift:28,lateral:.50,playerY:.28}),
+      highSmash:stroke('正手扣杀高球','等高吊来球落台反弹，在球降至台面上 96 cm 时向前下方扣杀，落点在对方后半台。击球时机参考教练资料，拍速和线路为训练设定。',smash,{
+        rubber:'inverted',sample:'01',bladeEI:bladeEI.offensive,incoming:3,spin:38,elevation:-24,approach:0,
+        height:.96,behind:.55,lateral:-.45,face:68,swing:9,swingLift:-12,faceYaw:4,swingYaw:5,playerX:-2.28,playerY:-.18}),
       chop:stroke('防守削球','来球带上旋并已下降，向前下方削回。改变挥拍仰角，观察下旋与过网高度。',chop,{
         face:104,swing:3,swingLift:-51,faceYaw:1,swingYaw:1,incoming:4.2,spin:23,elevation:-10,
         approach:4,height:.24,behind:.35,lateral:-.12}),
@@ -58,9 +63,12 @@
       longOx:stroke('无海绵近台磕挡','用 OX 长胶在上升期向下轻磕对方弧圈。切换海绵厚度，观察第一落点和反弹。',long,{
         ...material('long'),sample:'06',sponge:0,incoming:8.2,spin:47,elevation:11,approach:2,
         height:.26,behind:.02,lateral:.29,face:84,swing:.6,swingLift:-66,faceYaw:-6,swingYaw:-5,playerX:-1.88,playerY:.09}),
-      longChop:stroke('退台长削','在端线后等上旋来球下降，向下削出较深的回球。降低来球上旋，比较回球旋转。',long,{
+      longChop:stroke('长胶削球 · 小幅退台','脚心在端线后 1.06 m，球心在端线后 0.73 m 下降时触拍。与远台反手长胶削球比较站位和接球时机。',long,{
         ...material('long'),incoming:5,spin:50,elevation:-12,approach:4,height:.25,behind:.73,lateral:-.16,
         face:101,swing:4,swingLift:-54,faceYaw:5,swingYaw:4,playerX:-2.43,playerY:-.33}),
+      deepChop:stroke('远台反手长胶削球','脚心退到端线后 3.01 m，等深落点弧圈反弹到下降期，在端线后 2.70 m 向前下方斜削。距离、速度和旋转为本次训练设定。',defensiveZones,{
+        ...material('long'),incoming:7.6,spin:65,elevation:-12,approach:0,height:.34,behind:2.70,lateral:.37,
+        face:95,swing:3.6,swingLift:-38,faceYaw:-4,swingYaw:-5,playerX:-4.38,playerY:.20}),
       antiPassive:stroke('减力挡弧圈','近台轻挡较强上旋，保持很低的挥拍速度。与主动推送比较回球速度和旋转方向。',anti,{
         ...material('anti'),incoming:9.2,spin:43,elevation:13,approach:-7,height:.27,behind:-.02,lateral:.32,
         face:82,swing:.2,swingLift:-12,faceYaw:-5,swingYaw:-2,playerX:-1.84,playerY:.08}),

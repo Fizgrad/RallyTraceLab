@@ -8,6 +8,16 @@
 (() => {
   'use strict';
   const sources={
+    lobSmashGuide:{
+      title:'Larry Hodges · 扣杀高球的击球时机与站位',
+      url:'https://www.tabletenniscoaching.com/node/38',
+      summary:'教练建议依落点和旋转调整站位，在略高于眼睛的位置迎球，可选上升期或下降期。此处用作高位击球的技术参照。'
+    },
+    lobGuide:{
+      title:'Larry Hodges · 防守放高球的上挥与落点',
+      url:'https://www.tabletenniscoaching.com/node/37',
+      summary:'教练建议先到位侧身，以向上为主的挥拍抬高弧线，通过摩擦加入上旋或侧旋，尽量把落点放深。'
+    },
     driveCapture:{
       title:'Huang 等 · 精英大学选手的正反手攻球（2013）',
       url:'https://isbweb.org/images/conferences/isb-congresses/2013/poster/ps1-12d.pdf',
@@ -97,6 +107,18 @@
       pre:.105,post:.12,arc:[-.038,-.018],turn:[12,-10,16,-13],
       observations:['6 名精英大学选手的反手攻球，四种来球旋转及线路条件下，向上挥拍阶段的组均值为 100–111 ms。'],
       note:'预设采用 105 ms 前挥作为近似。研究测量了反手攻球；短颗粒快拨和生胶弹击的握拍、随挥及空间幅度仍为示意。'
+    },
+    smash:{
+      label:'正手扣杀高球',basis:'教练技术说明 · 高位扣杀重建',sourceIds:['lobSmashGuide'],
+      pre:.17,post:.16,arc:[-.115,.055],turn:[-23,15,-16,18],
+      observations:['来球落台后观察弹跳与旋转，调整站位，在较高位置向前扣击。'],
+      note:'当前拍心从持拍侧较高的位置向前挥出并收拍。击球高度、拍面和拍速取本次设定；前挥与随挥时长为动作示意。'
+    },
+    lob:{
+      label:'正手放高球',basis:'教练技术说明 · 远台上托重建',sourceIds:['lobGuide'],
+      pre:.20,post:.19,arc:[-.068,-.045],turn:[-14,10,-20,16],
+      observations:['拍心从低位向前上方托送，拍面与挥拍方向共同影响出球弧线和旋转。'],
+      note:'回到远台后低位引拍，向上挥到身前。时相与握拍转动为示意；高球的弧顶与落点由实际出球状态积分得到。'
     },
     pipsLift:{
       label:'中颗粒托挑',basis:'器材预设 · 动作重建',sourceIds:['pipsLift'],

@@ -83,3 +83,38 @@ test('measured-speed demonstrations return mirrored topspin serves down the line
   }
   assert.deepEqual(feed[0],feed[1]);
 });
+
+test('far-table long-pips chop takes a descending deep loop within reach and returns it crosscourt',()=>{
+  const s=shots.deepChop,c=P.makePreset('deepChop'),{before,player}=s.hit;
+  assert.equal(c.motionKey,'chop');assert.equal(c.rubber,'long');
+  const behindEnd=p=>-p[0]-P.TABLE.halfLength;
+  assert.ok(behindEnd(shots.longChop.hit.before.p)<1);
+  assert.ok(behindEnd(before.p)>2.5 && behindEnd(player.feet)>3);
+  const near=s.incomingBounce,source=s.incoming[0];
+  assert.ok(source.p[0]>P.TABLE.halfLength && source.p[2]>.30);
+  assert.ok(near.p[0]<-.8 && near.t<-.25 && near.after.v[2]>0 && before.v[2]<-1);
+  assert.ok(c.spin>=55 && roll(s)<-30);
+  assert.ok(before.p[1]>0 && s.landing.p[1]<0 && s.landing.p[0]>.65);
+  const timing=P.strokeTiming(s.hit),r=player.armLength+.15;
+  for(let i=0;i<=40;i++) {
+    const t=-timing.before+i*(timing.before+timing.after)/40;
+    const p=P.racketPose(s.hit,t).origin;
+    assert.ok(P.vec.length(P.vec.minus(p,player.shoulder))<r,'estimated reach at '+t);
+  }
+});
+
+test('a high lob crosses its apex before the bounce and is smashed downward after its second apex',()=>{
+  const s=shots.highSmash,{before,player}=s.hit,b=s.incomingBounce;
+  assert.equal(s.hit.motionKey,'smash');assert.equal(player.outsideReach,false);
+  const peak=points=>points.reduce((a,c)=>a.p[2]>c.p[2]?a:c);
+  const first=peak(s.incoming.filter(p=>p.t<b.t)),second=peak(s.incoming.filter(p=>p.t>b.t));
+  const start=s.incoming[0];
+  assert.equal(s.incomingBoundary,'preview');
+  assert.ok(start.p[0]>P.TABLE.halfLength+1 && start.p[2]>.1 && start.p[2]<.65 && start.v[2]>0);
+  assert.ok(start.t< -1.75 && first.p[2]>2.5 && first.t<b.t-.30);
+  assert.ok(b.before.v[2]<-3 && b.after.v[2]>3);
+  assert.ok(second.t<-.04 && second.p[2]>before.p[2]+.025);
+  assert.ok(before.p[2]>=.75 && before.v[2]<0);
+  assert.ok(s.speed>15 && s.angle<-8 && s.hit.racketVelocity[2]<0);
+  assert.ok(s.clearance>.05 && s.landing.p[0]>.65);
+});

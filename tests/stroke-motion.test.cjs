@@ -10,7 +10,7 @@ for(const {id} of R.list) for(const h of R.build(id).strokes)examples.set(h.type
 
 test('all stroke profiles have a curved approach, distinct grip motion and correct central contact tangent',()=>{
   const eps=1e-6;
-  assert.equal(examples.size,7);
+  assert.deepEqual([...examples.keys()].sort(),['block','chop','drive','flick','lob','loop','push','serve','smash']);
   for(const [type,hit] of examples) {
     const {before,after}=P.strokeTiming(hit),v=hit.racketVelocity,p=P.racketPose(hit,0);
     assert.ok(before>0 && after>0 && data.profiles[type].sourceIds.length>0,type);
@@ -85,4 +85,26 @@ test('a downward backhand chop against topspin prepares to the left and at estim
   const noSpin={...h,before:{...h.before,w:[0,0,0]}};
   assert.ok(hand[2]>P.racketPose(noSpin,-start).origin[2]);
   near(P.racketPose(noSpin,0).origin,P.racketPose(h,0).origin,1e-10);
+});
+
+
+test('smashes prepare high and lobs prepare low, with a continuous reachable stroke through impact',()=>{
+  const single=P.initialStates(P.makePreset('highSmash'));
+  assert.equal(single.motionKey,'smash');
+  assert.equal(P.initialStates(P.makePreset('deepChop')).motionKey,'chop');
+  const hits=[single,...R.build('lob',{},undefined,'long').strokes];
+  for(const h of hits) {
+    const key=h.motionKey||h.type,up=key==='smash'?-1:1;
+    const {before,after}=P.strokeTiming(h);
+    const prep=P.racketPose(h,-before),impact=P.racketPose(h,0),finish=P.racketPose(h,after);
+    assert.ok(up*(impact.origin[2]-prep.origin[2])>.04,key+' preparation height');
+    assert.ok(up*(finish.origin[2]-impact.origin[2])>.04,key+' follow-through height');
+    for(let i=0;i<=80;i++) {
+      const pose=P.racketPose(h,-before+(before+after)*i/80);
+      assert.ok(length(minus(pose.origin,h.player.shoulder))<=h.player.armLength+.15+1e-8,key+' reach');
+    }
+    const eps=1e-6;
+    near(scale(minus(P.racketPose(h,eps).origin,P.racketPose(h,-eps).origin),.5/eps),h.racketVelocity,1e-5);
+    assert.equal(data.profiles[key].imu,undefined);
+  }
 });

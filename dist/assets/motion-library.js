@@ -3,7 +3,7 @@
   const $=id=>document.getElementById(id);
   const data=window.RubberStrokeMotionData, P=window.RubberPhysics;
   const dialog=$('motion-dialog'), nav=$('motion-techniques'), slider=$('motion-time');
-  const examples={loop:'loop',drive:'block',chop:'chop',block:'block',serve:'serve',flick:'serve',push:'short'};
+  const examples={loop:'loop',drive:'block',chop:'chop',block:'block',serve:'serve',flick:'serve',push:'short',smash:'lob',lob:'lob'};
   const singleExamples={backhandDrive:'counter',pipsLift:'mediumLift',antiPush:'antiPress'};
   const rallies=new Map();
   const capture=window.RubberRecordedMotion;
@@ -141,6 +141,15 @@
         note(selected==='drive'?'文献直线组拍头峰速为 17.18 ± 0.73 m/s。模型显示触球瞬间拍心的平移速度，测点和时刻不同。':'文献直线组拍头峰速为 14.62 ± 1.45 m/s。模型显示触球瞬间拍心的平移速度，测点和时刻不同。');
         if(timing.before<data.profiles[selected].pre)note('模拟前挥时长受当前拍速和固定肩位的可用臂展限制。');
       }
+    }
+    if(hit && (selected==='smash' || selected==='lob')) {
+      if(selected==='smash') {
+        row('触球时球心距地',(active.before.p[2]+P.TABLE.height).toFixed(2)+' m','教练建议略高于眼睛');
+      } else {
+        const v=active.racketVelocity;
+        row('触球时挥拍仰角',(Math.atan2(v[2],Math.hypot(v[0],v[1]))*180/Math.PI).toFixed(1)+'°','教练建议以向上挥拍为主');
+      }
+      note('当前高度和角度是仿真读数，教练资料提供定性的技术参照。');
     }
     const group=data.cadence[selected];
     if(group) {

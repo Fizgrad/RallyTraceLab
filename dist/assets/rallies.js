@@ -7,12 +7,15 @@
   const {minus,plus,scale,dot,direction,clamp}=P.vec;
   const list=[
     {id:'loop',name:'正手弧圈对拉',description:'双方以连续的前上挥拍拉出上旋。'},
-    {id:'chop',name:'反手削球对弧圈',description:'远台反手削回下旋，近方拉起再攻。'},
+    {id:'chop',name:'反手削球对弧圈',description:'中台削球练习，削球方站在端线后约 1 m，迎接连续弧圈。'},
+    {id:'deepchop',name:'远台长胶削球对弧圈',description:'削球方在端线后约 2.5 至 3 m 站位，等来球落台并开始下降后反手削回。拉球方连续变换落点。'},
+    {id:'lob',name:'正手扣杀对放高球',description:'近方退台放高球，远方等球落台反弹到高点后正手扣杀，连续对练。'},
     {id:'serve',name:'侧下旋发球接拧拉',description:'上抛发侧下旋短球，远方在台内反手拧拉接发。'},
     {id:'block',name:'快攻连续挡',description:'近方迎前快攻，远方以短动作借力挡回。'},
     {id:'short',name:'搓球后抢拉',description:'双方先用开放拍面搓下旋，转为抢拉和封挡。'}
   ];
   const types={
+    lob:['正手放高球','inverted'],smash:['正手扣杀高球','inverted'],
     loop:['正手弧圈','inverted'],chop:['反手削球','long'],serve:['侧下旋发球','inverted'],
     flick:['反手拧拉','inverted'],drive:['正手快攻','short'],block:['反手挡回','inverted'],push:['搓下旋','inverted']
   };
@@ -20,6 +23,14 @@
   // swing yaw] in degrees / m/s, then the receiver's world X position in m.
   // The values were chosen offline; the browser integrates every contact.
   const scripts={
+    lob:[
+      ['lob',[108.482,0.382,3.75,82.247,15.754],2.12],
+      ['smash',[85.572,4.334,9.362,-27.67,14.422],-3.62],
+      ['lob',[118.512,4.146,5.067,84.71,6.109],2.28],
+      ['smash',[78.365,2.023,8.546,-24.005,-0.954],-3.72],
+      ['lob',[127.69,0.089,4.77,84.384,-16.898],2.02],
+      ['smash',[85.395,1.81,9.053,-22.822,-12.119],null]
+    ],
     loop:[
       ['loop',[70.065,4.868,4.352,59.675,7.785],1.63],
       ['loop',[66.348,4.957,3.691,43.233,-18.468],-1.71],
@@ -37,6 +48,16 @@
       ['loop',[103.603,4.176,4.507,67.189,1.917],2.07],
       ['chop',[105.121,0.499,4.792,-37,30.791],-1.71],
       ['loop',[88.242,8.447,6.712,61.196,-22.469],null]
+    ],
+    deepchop:[
+      ['loop',[65.732,4.255,9.65,42.44,-0.629],3.42],
+      ['chop',[107.003,3.32,6.487,-55.952,-17.437],-1.63],
+      ['loop',[83.464,-2.304,13.708,50.694,8.595],3.63],
+      ['chop',[99.389,3.442,5.386,-65.143,9.698],-1.7],
+      ['loop',[82.284,-6.023,13.729,50.882,14.843],3.87],
+      ['chop',[102.044,3.45,7.065,-59.216,11.72],-1.59],
+      ['loop',[93.509,12.439,11.118,33.334,-5.448],3.96],
+      ['chop',[102.406,-0.488,4.362,-43.518,-7.613],null]
     ],
     serve:[
       ['serve',[104.898,10.736,4.217,-34.398,-13.179],1.02],
@@ -146,10 +167,11 @@
     // Begin the clip on the previous return's first bounce on the near half.
     // These are the pre-impact conditions; the tabletop supplies the rebound.
     const short=id==='short';
-    const before=short?{p:[-.1744212,.2278531,P.R],v:[-4.8651824,-.5113513,-2.0577322],w:[-12.9903944,123.595347,0],t:0}:
+    const lob=id==='lob';
+    const before=lob?{p:[-.95,-.17,P.R],v:[-11,.18,-4.65],w:[0,-185,16],t:0}:short?{p:[-.1744212,.2278531,P.R],v:[-4.8651824,-.5113513,-2.0577322],w:[-12.9903944,123.595347,0],t:0}:
       {p:[-.4299932,-.5853114,P.R],v:[-8.7569541,1.8613481,-3.1888426],w:[-11.7065057,-55.074779,0],t:0};
     const points=[],events=[];
-    const {s}=fly(before,1,short?-.82:-1.49,false,P.STEP,points,events);
+    const {s}=fly(before,1,lob?-3.55:short?-.82:-1.49,false,P.STEP,points,events);
     return {s,points,events,toss:null};
   }
   function getScript(id,variant) {

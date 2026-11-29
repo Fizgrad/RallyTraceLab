@@ -15,7 +15,7 @@
     pipDwell:['假定触球时长',0.4,3,0.1,'ms'],
     swingLift:['挥拍仰角',-80,85,1,'°','向下','向上'],bladeEI:['底板抗弯刚度 EI',1,14,0.1,'N·m²','1.0 · 易弯曲','14.0 · 难弯曲'],
     faceYaw:['拍面水平朝向',-55,55,1,'°'],swingYaw:['挥拍水平朝向',-65,65,1,'°'],
-    playerX:['站位 X',-4,0,.01,'m','远台','球网'],playerY:['站位 Y',-2,2,.01,'m'],playerHeight:['击球人身高',120,220,1,'cm'],
+    playerX:['站位 X',-6.37,0,.01,'m','远台','球网'],playerY:['站位 Y',-2,2,.01,'m'],playerHeight:['击球人身高',120,220,1,'cm'],
     reachForward:['触球点向前偏移',-.4,1.5,.005,'m'],reachAcross:['触球点横向偏移',-1.5,1.5,.005,'m'],reachVertical:['触球点相对肩高',-1.1,.9,.005,'m'],
     get contactHeight() {
       const z=P.playerGeometry(config).shoulder[2], [,lower,upper]=this.reachVertical;
@@ -36,7 +36,9 @@
   const statuses={in:'对方台内',own:'己方落台',net:'触网 · 后续未判定',out:'出界',edgeSide:'触及台侧',miss:'未形成击球',unfinished:'尚未落地',invalidPlacement:'位置冲突'};
   const placementIssues={stance:'脚心在球台占地内，请移至端线后或台侧。',floor:'击球点与地面重叠，请提高触球点。',table:'击球点与台板重叠，请调整站位或伸拍位置。',net:'击球点与球网重叠，请移动击球点。'};
   const reachKeys=['reachForward','reachAcross','reachVertical'];
-  let config=P.makePreset('loop'),lastPreset='loop',tab='rubber',chartMode='height';
+  const requestedPreset=new URLSearchParams(location.search).get('preset');
+  let lastPreset=Object.hasOwn(P.presets,requestedPreset)?requestedPreset:'loop';
+  let config=P.makePreset(lastPreset),tab='rubber',chartMode='height';
   let sim,time=0,playing=false,lastFrame=null,animation=0,pending=0,manualPosition=false;
   const detailsOpen=new Set();
   let replacingControls=false;
@@ -187,8 +189,12 @@
     bindMaker();syncMaterial();updateContactSummary();updatePoseInspector();updatePipInspector();updatePlayerInspector();
   }
   function updatePlayerInspector() {
+    const g=P.playerGeometry(config);
+    $('stance-depth').textContent=window.RubberI18n.endLineOffset(P.endLineDistance(g.feet));
+    $('contact-depth').textContent=window.RubberI18n.endLineOffset(P.endLineDistance(g.contact));
+    $('contact-depth-label').textContent=sim&&!sim.hit.hit?'设定球心距端线':'击球点距端线';
     if(!$('stance-coords')) return;
-    const g=P.playerGeometry(config),fmt3=p=>p.map((v,i)=>'XYZ'[i]+' '+v.toFixed(3)).join('　');
+    const fmt3=p=>p.map((v,i)=>'XYZ'[i]+' '+v.toFixed(3)).join('　');
     $('stance-coords').textContent=fmt3(g.contact)+' m';
     $('from-floor').textContent='距地 '+(g.contact[2]+P.TABLE.height).toFixed(3)+' m';
     $('stance-warning').hidden=!g.placementIssue&&!g.outsideReach;
@@ -264,6 +270,12 @@
   function updateIncomingHistoryNote(){
     const el=$('incoming-history-note');if(!el || !sim) return;
     if(sim.incomingBoundary==='invalid') {el.textContent='调整击球点后可查看来球。';return;}
+    if(sim.incomingBoundary==='tableRim') {
+      el.textContent='橙线回推至台面上沿。上沿碰撞缺少独立标定，更早的来球轨迹未重建。';return;
+    }
+    if(sim.incomingBoundary==='aeroLimit') {
+      el.textContent='更早的来球将超出 30 m/s 的气动模型范围。橙线显示可反推的部分。';return;
+    }
     const end={net:'球网',table:'上一次台板接触',floor:'地面',preview:'预览边界'}[sim.incomingBoundary];
     el.textContent='下方参数指触拍前一刻。'+(sim.incomingBounce?
       '橙线标出己方落台前后的来球，向前回推至'+end+'。':
@@ -665,6 +677,7 @@
     chartCanvas.closest('.profile').scrollIntoView({block:'center'});
   });
   window.addEventListener('rubberbox:language',()=>{
+    updatePlayerInspector();
     chartCache=null;drawChart();court.drawBase();
   });
   new ResizeObserver(drawChart).observe(chartCanvas);

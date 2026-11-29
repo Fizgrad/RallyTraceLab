@@ -43,7 +43,9 @@
     '正手弧圈对拉':'Forehand counterloop rally',
     '双方以连续的前上挥拍拉出上旋。':'Both players swing forward and upward to trade topspin loops.',
     '反手削球对弧圈':'Backhand chop against the loop',
-    '远台反手削回下旋，近方拉起再攻。':'The defender chops from deep. The near player loops the backspin return.',
+    '中台削球练习，削球方站在端线后约 1 m，迎接连续弧圈。':'In this mid-distance drill the defender stands about 1 m behind the end line to chop successive loops.',
+    '远台长胶削球对弧圈':'Deep long-pips chop against the loop',
+    '削球方在端线后约 2.5 至 3 m 站位，等来球落台并开始下降后反手削回。拉球方连续变换落点。':'The defender stands about 2.5 to 3 m behind the end line and backhand-chops each descending loop after its bounce. The attacker varies the placement.',
     '侧下旋发球接拧拉':'Sidespin-backspin serve and banana flick',
     '上抛发侧下旋短球，远方在台内反手拧拉接发。':'A short serve carries sidespin and backspin. The far player receives with an over-the-table backhand flick.',
     '快攻连续挡':'Drive and block rally',
@@ -131,3 +133,27 @@
 })();
 
 window.RubberI18n.add({'触及台面上沿':'Upper table edge'});
+
+window.RubberI18n.add({
+  '正手扣杀对放高球':'Forehand smash against the lob',
+  '近方退台放高球，远方等球落台反弹到高点后正手扣杀，连续对练。':'The near player lobs from deep. The far player lets the ball bounce and pass its peak before smashing back.',
+  '正手放高球':'Forehand lob','正手扣杀高球':'Forehand smash against a lob'
+});
+
+window.RubberI18n.add({
+  '正手扣杀高球':'Forehand smash against a lob','正手放高球':'Forehand defensive lob',
+  '教练技术说明 · 高位扣杀重建':'Coaching reference · reconstructed high smash',
+  '教练技术说明 · 远台上托重建':'Coaching reference · reconstructed deep lob',
+  '来球落台后观察弹跳与旋转，调整站位，在较高位置向前扣击。':'Read the bounce and spin, adjust position, and hit forward at a high contact point.',
+  '当前拍心从持拍侧较高的位置向前挥出并收拍。击球高度、拍面和拍速取本次设定；前挥与随挥时长为动作示意。':'The model starts high on the racket side and swings forward into recovery. Contact height, face and speed follow this setup. Forward-swing and follow-through durations are illustrative.',
+  '拍心从低位向前上方托送，拍面与挥拍方向共同影响出球弧线和旋转。':'The blade lifts forward and up from a low position. Face orientation and swing direction affect launch and spin.',
+  '回到远台后低位引拍，向上挥到身前。时相与握拍转动为示意；高球的弧顶与落点由实际出球状态积分得到。':'From deep court the racket prepares low and swings up in front. Timing and grip rotation are illustrative. The apex and landing follow from integration of the outgoing ball state.',
+  'Larry Hodges · 扣杀高球的击球时机与站位':'Larry Hodges · Smashing Lobs',
+  '教练建议依落点和旋转调整站位，在略高于眼睛的位置迎球，可选上升期或下降期。此处用作高位击球的技术参照。':'Hodges advises adjusting position to the depth and spin and contacting a little above eye level on the rise or descent. This gives a qualitative reference for high contact.',
+  'Larry Hodges · 防守放高球的上挥与落点':'Larry Hodges · Lobbing',
+  '教练建议先到位侧身，以向上为主的挥拍抬高弧线，通过摩擦加入上旋或侧旋，尽量把落点放深。':'Hodges describes reaching the ball side-on, swinging mainly upward, brushing for topspin or sidespin and aiming for depth.',
+  '触球时球心距地':'Ball height above floor at contact','触球时挥拍仰角':'Swing elevation at contact',
+  '教练建议略高于眼睛':'Coaching cue · slightly above eye level',
+  '教练建议以向上挥拍为主':'Coaching cue · swing mainly upward',
+  '当前高度和角度是仿真读数，教练资料提供定性的技术参照。':'Heights and angles are simulated. The coaching source describes the movement qualitatively.'
+});

@@ -38,3 +38,12 @@ test('stored English applies to dynamic values and preserves units and layout wh
   assert.equal(locale.t('2.7 g'),'2.7 g');
   assert.equal(locale.t(0.02),0.02);
 });
+
+test('end-line offsets keep direction and precision in both languages',()=>{
+  const {locale}=loadLocale();
+  assert.equal(locale.endLineOffset(3.014),'端线后 3.01 m');
+  locale.setLanguage('en');
+  assert.equal(locale.endLineOffset(2.70),'2.70 m behind the end line');
+  assert.equal(locale.endLineOffset(-.3451),'0.35 m in front of the end line');
+  assert.equal(locale.endLineOffset(-.0001),'On the end line');
+});

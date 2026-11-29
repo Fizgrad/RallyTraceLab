@@ -88,6 +88,8 @@
       panel.innerHTML=numberInput('face','触球拍面角',h.face,'°',35,150,.001)+
         numberInput('speed','挥拍速度',h.speed,'m/s',0,16,.001)+
         statList([['拍面水平朝向',fmt(h.heading)+'°'],['挥拍仰角',fmt(h.lift)+'°'],['挥拍水平朝向',fmt(h.swingHeading)+'°'],
+          ['站位距端线',window.RubberI18n.endLineOffset(P.endLineDistance(h.player.feet,h.side))],
+          ['击球点距端线',window.RubberI18n.endLineOffset(P.endLineDistance(h.point,h.side))],
           ['击球点 X / Y / Z',vector(h.point)+' m'],['球心距台面',fmt(h.point[2]*100)+' cm']])+
         '<p class="rally-help">拍面角 90° 为竖直。水平角以击球方朝向对方为 0°。</p>';
     } else if(currentTab==='rubber') {

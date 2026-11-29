@@ -70,3 +70,11 @@ test('solid overlap and an impossible stance give a diagnostic without a strike 
   const offEdge=P.playerGeometry({...c,playerX:-.4,playerY:1.3,reachForward:.1,reachAcross:0,reachVertical:-.8});
   assert.ok(offEdge.contact[2]<0);assert.equal(offEdge.placementIssue,null);
 });
+
+test('end-line offsets use each hitter’s longitudinal distance, including contacts in front of the line',()=>{
+  for(const side of [-1,1]) {
+    near(P.endLineDistance([side*(P.TABLE.halfLength+3.01),1.7,-.76],side),3.01);
+    near(P.endLineDistance([side*(P.TABLE.halfLength-.18),-.5,.55],side),-.18);
+    near(P.endLineDistance([side*P.TABLE.halfLength,0,.8],side),0);
+  }
+});
