@@ -27,6 +27,33 @@ test('moving racket uses relative speed and does not impart an impulse when sepa
   near(dot(minus(out.v,u),n),6);near(out.v[1],1);
   assert.equal(P.collide(out,n,u,wall(.75)),out);
 });
+test('normal-axis spin loss tends to zero at grazing incidence and vanishes with friction',()=>{
+  const n=[1,0,0], response={e:.72,mu:.4,et:.1,twist:.805};
+  const onshell=speed=>state(zero,[-speed,6,0],[880,0,0]);
+  for(const speed of [1e-6,.001,.03]) {
+    const before=onshell(speed), after=P.collide(before,n,zero,response);
+    near(before.w[0]-after.w[0],1.5*response.mu*(1+response.e)*speed/P.R);
+  }
+  const tangent=P.initialStates({...P.defaults,face:90,faceYaw:90,swing:0,spin:0,elevation:0,approach:0});
+  assert.equal(tangent.hit,false);assert.equal(tangent.before,tangent.after);
+  near(P.collide(onshell(2),n,zero,{...response,mu:0}).w[0],880);
+});
+test('long-pips evidence follows the contributing specimen and propagates all out-of-range warnings',()=>{
+  const base={...P.defaults,...P.referenceConfig('06'),face:90,faceYaw:0,approach:0,elevation:0,swing:0,spin:10,incoming:11.2};
+  const fixed={...base,calibrated:true,measuredE:.64,measuredMu:.5,measuredEt:0};
+  assert.deepEqual(P.initialStates(base).outsideSamples,[]);
+  const mixed=P.initialStates({...base,sponge:.6});
+  assert.deepEqual(mixed.referenceSamples,[{id:'06',weight:.5},{id:'05',weight:.5}]);
+  assert.deepEqual(mixed.outsideSamples,['05']);
+  const full=P.initialStates({...fixed,sponge:1.2});
+  assert.deepEqual(full.referenceSamples,[{id:'05',weight:1}]);
+  assert.equal(full.beyondSample,true);
+  assert.equal(P.coefficientBasis(base),'实验基准');
+  assert.equal(P.coefficientBasis({...base,sponge:.6}),'材料估算');
+  assert.equal(P.coefficientBasis(fixed),'固定系数（来源未记录）');
+  assert.equal(P.coefficientBasis({...fixed,coefficientSource:'model'}),'固定模型系数');
+  assert.equal(P.coefficientBasis({...fixed,coefficientSource:'manual'}),'手动固定系数');
+});
 test('sliding impulse obeys the Coulomb limit and sticking uses hollow-shell inertia',()=>{
   const s=state([0,0,.02],[6,0,-2]);
   const slide=P.collide(s,up,zero,wall(.8,.1));

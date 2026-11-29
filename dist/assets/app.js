@@ -24,7 +24,7 @@
     incoming:['来球速度',1,25,0.1,'m/s'],elevation:['来球仰角',-50,50,1,'°','下降','上升'],
     approach:['来球水平角',-60,60,1,'°'],spin:['来球转速',0,160,1,'r/s'],
     spinAxis:['旋转轴方位角',-180,180,1,'°'],axialTilt:['轴向倾角',-90,90,1,'°'],
-    measuredE:['法向恢复系数',0,1,0.01,''],measuredMu:['摩擦系数',0.02,1.65,0.01,''],
+    measuredE:['法向恢复系数',0,1,0.01,''],measuredMu:['摩擦系数',0,1.65,0.01,''],
     measuredEt:['切向恢复系数',-1,1,0.01,''],air:['空气密度',0.65,1.4,0.001,'kg/m³'],
     tableE:['球台法向恢复系数',0.45,0.97,0.001,''],tableMu:['球台动摩擦系数',0.02,0.6,0.01,'']
   };
@@ -33,12 +33,13 @@
     top:['颗粒顶部形状',{flat:'平顶',round:'圆顶',taper:'锥台'}],
     texture:['颗粒表面',{smooth:'光面',ribbed:'条纹',dotted:'点纹'}]
   };
-  const statuses={in:'对方台内',own:'己方落台',net:'触网',out:'出界',edgeSide:'触及台侧',miss:'未形成击球',unfinished:'尚未落地',invalidPlacement:'位置冲突'};
+  const statuses={in:'对方台内',own:'己方落台',net:'触网 · 后续未判定',out:'出界',edgeSide:'触及台侧',miss:'未形成击球',unfinished:'尚未落地',invalidPlacement:'位置冲突'};
   const placementIssues={stance:'脚心在球台占地内，请移至端线后或台侧。',floor:'击球点与地面重叠，请提高触球点。',table:'击球点与台板重叠，请调整站位或伸拍位置。',net:'击球点与球网重叠，请移动击球点。'};
   const reachKeys=['reachForward','reachAcross','reachVertical'];
   let config=P.makePreset('loop'),lastPreset='loop',tab='rubber',chartMode='height';
   let sim,time=0,playing=false,lastFrame=null,animation=0,pending=0,manualPosition=false;
   const detailsOpen=new Set();
+  let replacingControls=false;
   let poseToInspect=null,momentumLimit=1;
   const court=new S.Court($('court'),()=>updateViewButtons());
   const comparison=window.RubberComparison.create({
@@ -145,15 +146,6 @@
     const active=spinMode();
     return '<label class="select-field"><span class="select-label">旋转类型</span><select id="spin-mode">'+Object.entries(spinModes).map(([v,t])=>'<option value="'+v+'" '+(active===v?'selected':'')+(v==='mixed'?' disabled':'')+'>'+t+'</option>').join('')+'</select></label>';
   }
-  function basisLabel() {
-    if(config.calibrated) return '实测输入';
-    if(!config.sample || (config.rubber==='long' && config.pipDwell!==1)) return '材料估算';
-    const base=P.materials[config.rubber], selected=P.references[config.sample];
-    const stock=P.materialKeys.every(k=>k==='sponge'||(k==='spongeHard' && config.sponge===0)||config[k]===base[k]);
-    const tested=config.bladeEI===selected[4] && (config.sponge===selected[3] ||
-      (config.rubber==='long' && (config.sponge===0 || config.sponge===1.2)));
-    return stock && tested ? '实验基准' : '材料估算';
-  }
   function sampleSelect() {
     return '<label class="sample-select"><span class="choice-title">实验参考样品</span><select id="sample-select" aria-label="实验参考样品">'+
       (!config.sample?'<option value="" selected disabled>生胶 · 等效材料估算</option>':'')+
@@ -168,10 +160,10 @@
     let html='';
     if(tab==='rubber') {
       const geo=['sheet','sheetHard','pipLength','diameter','gap','pipHard'].map(field).join('')+choice('top')+choice('texture');
-      const cal=sampleSelect()+'<div id="contact-summary" class="contact-summary"></div><label class="toggle-row"><input type="checkbox" id="use-measured" '+(config.calibrated?'checked':'')+'>使用实测接触系数</label><p class="help-text">输入这套球拍在相近撞击速度下的实测值，可覆盖材料估算。</p><div id="measured-inputs" '+(config.calibrated?'':'hidden')+'>'+['measuredE','measuredMu','measuredEt'].map(field).join('')+'</div>';
+      const cal=sampleSelect()+'<div id="contact-summary" class="contact-summary"></div><label class="toggle-row"><input type="checkbox" id="use-measured" '+(config.calibrated?'checked':'')+'>固定接触系数</label><p class="help-text">开启时保留当前模型的完整系数。可再手动输入独立测量值；更改入射速度后，固定系数仍保持原值。</p><div id="measured-inputs" '+(config.calibrated?'':'hidden')+'>'+['measuredE','measuredMu','measuredEt'].map(field).join('')+'</div>';
       const pips=config.rubber==='long'?$('pip-template').innerHTML:'';
       const dwell=config.rubber==='long'?field('pipDwell'):'';
-      html=materialPicker()+pips+field('sponge')+field('spongeHard')+makerComparison()+choice('surface')+'<div class="details-stack">'+detail('geometry','面胶与颗粒结构','grid',geo+dwell)+detail('calibration','碰撞标定','target',cal,'<span class="model-tag" id="cal-label">'+basisLabel()+'</span>')+'</div>';
+      html=materialPicker()+pips+field('sponge')+field('spongeHard')+makerComparison()+choice('surface')+'<div class="details-stack">'+detail('geometry','面胶与颗粒结构','grid',geo+dwell)+detail('calibration','碰撞标定','target',cal,'<span class="model-tag" id="cal-label">'+P.coefficientBasis(config)+'</span>')+'</div>';
     }else if(tab==='racket'){
       html=$('pose-template').innerHTML+field('face')+field('faceYaw')+field('swing')+field('swingLift')+'<div class="details-stack">'+detail('stroke-pose','引拍与随挥','paddle',field('faceBack')+field('faceFollow')+'<p class="help-text">偏角以触球拍面为基准。负值使拍面前倾，正值使拍面后仰。</p>')+detail('strike','挥拍方向与击球位置','target',field('swingYaw')+'<button type="button" class="text-button" id="edit-stance">调整击球点高度与位置 →</button>')+detail('blade','底板','layers',field('bladeEI')+'<p class="help-text">EI 对应底板中心 15 mm 宽纵向试条的抗弯刚度。</p>')+'</div>';
     }else if(tab==='incoming'){
@@ -183,7 +175,10 @@
         detail('world-contact','触球坐标','target',$('stance-template').innerHTML+$('world-contact-template').innerHTML)+
         detail('reach','站位与伸拍偏移','paddle',stance+'<p class="help-text">前后与横向偏移从脚心量起，竖直偏移从参考肩高量起。向前指向对方球台。</p>')+'</div>';
     }
+    // Removing a focused number field fires focusout on the old preset.
+    replacingControls=true;
     $('control-content').innerHTML=html;
+    replacingControls=false;
     if(tab==='incoming'){
       const note=document.createElement('p');note.className='help-text';note.id='incoming-history-note';
       $('control-content').prepend(note);updateIncomingHistoryNote();
@@ -196,8 +191,8 @@
     const g=P.playerGeometry(config),fmt3=p=>p.map((v,i)=>'XYZ'[i]+' '+v.toFixed(3)).join('　');
     $('stance-coords').textContent=fmt3(g.contact)+' m';
     $('from-floor').textContent='距地 '+(g.contact[2]+P.TABLE.height).toFixed(3)+' m';
-    $('stance-warning').hidden=!g.placementIssue;
-    $('stance-warning').textContent=placementIssues[g.placementIssue]||'';
+    $('stance-warning').hidden=!g.placementIssue&&!g.outsideReach;
+    $('stance-warning').textContent=placementIssues[g.placementIssue]||(g.outsideReach?'击球点超出当前身高和站位估算的伸拍范围。':'');
     document.querySelectorAll('[data-world]').forEach((el,i)=>{if(document.activeElement!==el) el.value=Number(g.contact[i].toFixed(4));});
   }
   function poseTime(which) {
@@ -218,6 +213,16 @@
     const peak=sim.hit.pipDeformation,hasPeak=!!peak;
     $('pip-empty').hidden=hasPeak;$('pip-section').hidden=!hasPeak;
     if(!hasPeak) return;
+    const sensitivity=$('pip-sensitivity');
+    if(sensitivity.displayedHit!==sim.hit) {
+      const scenarios=[Math.max(.4,peak.dwellMs/2),Math.min(3,peak.dwellMs*2)];
+      const values=scenarios.map(ms=>{
+        const {pipDeformation}=P.materialResponse({...config,pipDwell:ms},sim.hit.normalSpeed,sim.hit.slip,true);
+        return ms.toFixed(2)+' ms → '+pipDeformation.angleDeg.toFixed(1)+'°';
+      });
+      sensitivity.textContent='假定时长与峰值倾角　'+values.join(' / ');
+      sensitivity.displayedHit=sim.hit;
+    }
     const progress=Number($('pip-time').value)/100;
     const fraction=progress===0||progress===1?0:Math.sin(Math.PI*progress);
     const s=window.RubberPipDeformation.atLoad(peak,fraction),scale=43/s.lengthMm;
@@ -242,7 +247,19 @@
   function updateContactSummary() {
     const el=$('contact-summary');if(!el||!sim) return;
     const h=sim.hit;
-    el.innerHTML='<span>当前接触系数</span><b>eₙ '+h.response.e.toFixed(2)+'　μ '+h.response.mu.toFixed(2)+'　eₜ '+h.response.et.toFixed(2)+'</b><small>法向撞击 '+h.normalSpeed.toFixed(1)+' m/s · 切向滑速 '+h.slip.toFixed(1)+' m/s</small>'+(h.beyondSample&&!config.calibrated?'<small class="out-of-range">当前入射条件超出参考样品的标定范围。</small>':'');
+    if(!h.hit) {
+      el.textContent='未发生碰拍，无实测接触量。';
+      return;
+    }
+    const evidence=h.referenceSamples.map(({id,weight})=>{
+      const fit=window.RubberContactData.samples[id], [count,velocity,spin]=window.RubberContactBenchmark[id];
+      const [minN,maxN,minS,maxS]=fit.range;
+      return '<small><strong>#'+id+' · '+Number((100*weight).toFixed(2))+'%</strong> · <span>训练集法向速度范围</span> '+minN+'–'+maxN+' m/s · <span>滑速范围</span> '+minS+'–'+maxS+' m/s</small>'+
+        '<small><span>原样品留出误差（向量差模长的平均值）</span> · n='+count+' · '+velocity.toFixed(3)+' m/s · '+spin.toFixed(3)+' r/s</small>';
+    }).join('');
+    const warning=h.beyondSample?'<small class="out-of-range"><span>当前入射条件超出参考样品的标定范围。</span> '+h.outsideSamples.map(id=>'#'+id).join(', ')+'</small>':'';
+    el.innerHTML='<span>当前接触系数</span><b>eₙ '+h.response.e.toFixed(2)+'　μ '+h.response.mu.toFixed(2)+'　eₜ '+h.response.et.toFixed(2)+'</b><small>法向撞击 '+h.normalSpeed.toFixed(1)+' m/s · 切向滑速 '+h.slip.toFixed(1)+' m/s</small>'+warning+evidence+
+      (evidence && P.coefficientBasis(config)!=='实验基准'?'<small>上述误差只适用于原样品；当前改装或固定系数的误差需另测。</small>':'');
   }
   function updateIncomingHistoryNote(){
     const el=$('incoming-history-note');if(!el || !sim) return;
@@ -264,7 +281,7 @@
   }
   function clearCalibration() {
     if(!config.calibrated) return;
-    config.calibrated=false;
+    config.calibrated=false;delete config.coefficientSource;
     if($('use-measured')) $('use-measured').checked=false;
     if($('measured-inputs')) $('measured-inputs').hidden=true;
     if($('cal-label')) $('cal-label').textContent='材料估算';
@@ -274,6 +291,7 @@
     if(fieldValue(key)===value) return;
     if(['face','faceYaw','faceBack','faceFollow'].includes(key)) poseToInspect={faceBack:'back',faceFollow:'follow'}[key]||'hit';
     if(P.materialKeys.includes(key)||key==='bladeEI'||key==='pipDwell') clearCalibration();
+    if(config.calibrated && key.startsWith('measured')) config.coefficientSource='manual';
     if(key==='contactHeight') {
       config.reachVertical=value/100-P.playerGeometry(config).shoulder[2];
       syncField('reachVertical');
@@ -284,7 +302,7 @@
     if(key==='sponge') {syncSpongeControls();if($('maker-form')) updateMaker();}
     if(key==='spongeHard') {makerApplied=false;if($('maker-form')) updateMaker();}
     if(P.materialKeys.includes(key)) syncMaterial();
-    if($('cal-label')) $('cal-label').textContent=basisLabel();
+    if($('cal-label')) $('cal-label').textContent=P.coefficientBasis(config);
     schedule();
   }
   function bindFields(parent) {
@@ -296,8 +314,10 @@
     });
     function commitNumber(el) {
       const key=el.dataset.number;
-      if(!key) return;
+      if(!key || replacingControls) return;
       const [,min,max,step]=fields[key];
+      // Focusing then leaving a rounded display must preserve the underlying fit.
+      if(el.value===fmt(fieldValue(key),step)) return;
       if(Number.isFinite(el.valueAsNumber)){
         const v=Number(fmt(clamp(min+Math.round((el.valueAsNumber-min)/step)*step,min,max),step));
         setValue(key,v,el);
@@ -347,11 +367,12 @@
     }else if(el.id==='use-measured'){
       if(el.checked && !config.calibrated){
         const r=P.initialStates(config).response;
+        config.coefficientSource='model';
         for(const [key,value] of [['measuredE',r.e],['measuredMu',r.mu],['measuredEt',r.et]]) {
-          config[key]=Number(value.toFixed(2));syncField(key);
+          config[key]=value;syncField(key);
         }
       }
-      config.calibrated=el.checked;custom();$('measured-inputs').hidden=!el.checked;$('cal-label').textContent=basisLabel();schedule();
+      config.calibrated=el.checked;custom();$('measured-inputs').hidden=!el.checked;$('cal-label').textContent=P.coefficientBasis(config);schedule();
     }
   });
   function chooseTab(id) {tab=id;renderPanel();}
@@ -399,13 +420,13 @@
       if(Math.abs(t-b.t)<.0002) return '来球 · 己方落台';
       return t<b.t?'来球 · 落台前':'来球 · 反弹后';
     }
-    if(!sim.hit.hit) return '未形成击球';
-    if(t===0) return '触拍';
+    if(t===0) return sim.hit.hit?'触拍':'未形成击球';
     const last=sim.events.at(-1);
     if(last && t>=last.t) {
-      const terminal={floor:'落地',net:'触网',tableSide:'触及台侧',supported:'台面停跳'};
+      const terminal={floor:'落地',net:'触网 · 后续未判定',tableSide:'触及台侧',supported:'台面停跳'};
       if(terminal[sim.endReason]) return terminal[sim.endReason];
     }
+    if(!sim.hit.hit) return '未击中 · 来球继续飞行';
     if(sim.landing?.kind==='table' && t>=sim.landing.t) return '落台反弹';
     return '回球飞行';
   }
@@ -429,7 +450,7 @@
     slider.style.setProperty('--pct',(end>start?(t-start)/(end-start)*100:0)+'%');
     const phase=phaseAt(t);
     $('phase').textContent=phase;$('time').textContent=t.toFixed(2)+' s';
-    slider.setAttribute('aria-valuetext',phase+'，相对触拍 '+t.toFixed(3)+' 秒');
+    slider.setAttribute('aria-valuetext',phase+(sim.hit.hit?'，相对触拍 ':'，相对设定时刻 ')+t.toFixed(3)+' 秒');
     updatePoseInspector();
     updateSpinReadout();
     drawChart();
@@ -485,7 +506,7 @@
     const first=sim.events[0]?.t??sim.duration;
     time=preserveTime?clamp(previousTime,sim.incoming[0].t,court.showBounce?sim.duration:first):sim.incoming[0].t;
     court.setSimulation(config,sim,time);
-    comparison.update(config,sim,basisLabel(),$('preset').value==='custom');
+    comparison.update(config,sim,$('preset').value==='custom');
     if(poseToInspect!==null) {
       time=poseTime(poseToInspect);poseToInspect=null;manualPosition=false;
     }
@@ -506,16 +527,17 @@
     momentumLimit=Math.ceil(maxMomentum/niceStep(maxMomentum,4))*niceStep(maxMomentum,4);
     const firstEvent=sim.events[0];
     const incomingBounce=sim.incomingBounce;
+    $('incoming-ambiguity').hidden=!incomingBounce?.alternatives?.length;
     $('incoming-data').hidden=!incomingBounce;
     if(incomingBounce) $('incoming-data-value').textContent=incomingBounce.t.toFixed(3)+' s · X '+incomingBounce.p[0].toFixed(2)+' m · Y '+incomingBounce.p[1].toFixed(2)+' m';
     if(firstEvent) {
       const e=firstEvent, signed=n=>(n>0?'+':'')+n.toFixed(2);
-      const evt=e.kind==='net'?'触网':e.kind==='table'?(e.normal[2]<=.01?'触及台侧':'回球首次落台'):'落地';
+      const evt=e.kind==='net'?'触网':e.kind==='table'?(!P.isPlayingSurface(e.normal)?'触及台侧':hit?'回球首次落台':'来球落台'):'落地';
       $('flight-note').innerHTML=evt+' <b>'+e.t.toFixed(3)+' s</b>　·　坐标 <b>X '+signed(e.p[0])+' m，Y '+signed(e.p[1])+' m</b>';
     }else $('flight-note').textContent=placementIssues[sim.hit.player?.placementIssue]||(hit?'当前时间范围内无接触。':'球与拍面正在分离，请调整拍面朝向或挥拍速度。');
     for(const id of ['play','timeline','rewind']) $(id).disabled=court.endTime()<=sim.incoming[0].t;
     const bounce=firstEvent?.kind==='table' && firstEvent.after ? firstEvent : null;
-    $('bounce-data').hidden=!bounce;
+    $('bounce-data').hidden=!bounce || !hit;
     if(bounce) {
       const transition=(component,unit,scale=1)=>[bounce.before,bounce.after].map(s=>(P.vec.length(s[component])/scale).toFixed(1)).join(' → ')+' '+unit;
       $('bounce-speed').textContent=transition('v','m/s');
@@ -556,7 +578,7 @@
     chartLayer.width=chartCanvas.width;chartLayer.height=chartCanvas.height;
     const c=chartLayer.getContext('2d');c.scale(d,d);
     const bounce=sim.events[0];
-    let outgoing=sim.hit.hit?sim.points.filter(p=>p.t<=end+1e-8):[];
+    let outgoing=sim.status==='invalidPlacement'?[]:sim.points.filter(p=>p.t<=end+1e-8);
     if(!court.showBounce && bounce) outgoing=[...outgoing.filter(s=>s.t<bounce.t),bounce.before];
     const points=sim.incoming.concat(outgoing);
     const isSpin=chartMode==='spin',isAngular=isSpin||chartMode==='momentum';
@@ -586,7 +608,7 @@
     marker(0,sim.hit.hit?'触拍':'未击中',X(0)<left+35?'left':'right');
     const ib=sim.incomingBounce;
     if(ib && X(ib.t)-left>27) marker(ib.t,X(0)-X(ib.t)>48?'来球落台':'',X(ib.t)-left<48?'left':'right');
-    if(bounce?.kind==='table' && X(bounce.t)-X(0)>44) marker(bounce.t,'回球落台',X(bounce.t)>right-46?'right':'left');
+    if(bounce?.kind==='table' && X(bounce.t)-X(0)>44) marker(bounce.t,!P.isPlayingSurface(bounce.normal)?'触及台侧':sim.hit.hit?'回球落台':'来球落台',X(bounce.t)>right-46?'right':'left');
     function trace(states,color,dash,axis=-1) {
       if(!states.length) return;
       c.setLineDash(dash);c.strokeStyle=color;c.lineWidth=1.8;c.beginPath();
@@ -597,8 +619,10 @@
       if(isSpin) trace(points,'#58624f',[2,3]);
       Spin.axes.forEach((axis,i)=>{
         trace(sim.incoming,axis.color,[4,3],i);
-        trace([lastIncoming,...outgoing],axis.color,[],i);
+        trace([lastIncoming,...outgoing],axis.color,sim.hit.hit?[]:[4,3],i);
       });
+    }else if(!sim.hit.hit) {
+      trace(points,'#b57750',[4,3]);
     }else if(court.showBounce && bounce?.after) {
       trace(sim.incoming,'#b57750',[4,3]);
       trace([lastIncoming,...outgoing.filter(s=>s.t<bounce.t),bounce.before],'#688a42',[]);
@@ -687,6 +711,9 @@
   $('library-list').addEventListener('click',e=>{
     if(!e.target.dataset.stroke) return;
     preset(e.target.dataset.stroke);$('strokes-dialog').close();
+  });
+  $('open-optical').addEventListener('click',()=>{
+    openDialog($('optical-dialog'));window.RubberOpticalView.refresh({air:config.air,tableE:config.tableE,tableMu:config.tableMu});
   });
   $('open-guide').addEventListener('click',()=>openDialog($('guide')));
   $('open-environment').addEventListener('click',()=>{

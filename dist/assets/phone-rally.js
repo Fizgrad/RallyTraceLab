@@ -5,7 +5,9 @@
   const P=typeof window!=='undefined'?window.RubberPhysics:require('./physics.js');
   const {plus,minus,scale,dot,cross,length,unit,clamp,lerp}=P.vec;
   // Match Court.drawPaddle: the tracked centre lies on the front rubber.
-  const width=.077, height=.091, depth=.013, size=Math.hypot(height,depth);
+  const width=.077, height=.091, depth=.013, handleZ=-.005;
+  const size=Math.max(...P.RACKET_HANDLE.map(([x,y])=>Math.hypot(x,y,handleZ)),Math.hypot(height,depth));
+  const maxContactInterval=.05; // Sampling policy for swept incoming racket contacts, in seconds.
   const zero=()=>[0,0,0],finite=v=>Array.isArray(v)&&v.length===3&&v.every(Number.isFinite);
   const mix=(a,b,f)=>a.map((x,i)=>lerp(x,b[i],f));
   const feeds={slow:{speed:3.6,spin:6},fast:{speed:6.7,spin:27}};
@@ -29,9 +31,7 @@
     if(!p?.valid || !finite(p.center)||!finite(p.normal)||!finite(p.up)) return null;
     const n=unit(p.normal),right=unit(cross(p.up,n));
     if(length(n)<.99 || length(right)<.99) return null;
-    return {center:p.center.slice(),q:quaternion(right,cross(n,right),n),
-      velocity:finite(p.velocity)?p.velocity.slice():null,
-      omega:finite(p.angularVelocity)?scale(p.angularVelocity,Math.PI/180):null};
+    return {center:p.center.slice(),q:quaternion(right,cross(n,right),n)};
   }
   function rotate(q,v) {
     const axis=q.slice(0,3),twice=scale(cross(axis,v),2);
@@ -49,10 +49,9 @@
       centreAt:f=>mix(a.center,b.center,f), maxSpeed:length(derivedV)+2*angle/dt*size,
       at(f) {
         const q=sine<1e-7?a.q:a.q.map((v,i)=>(v*Math.sin((1-f)*angle)+qb[i]*Math.sin(f*angle))/sine);
-        const v=a.velocity && b.velocity?mix(a.velocity,b.velocity,f):derivedV;
-        const omega=a.omega && b.omega?mix(a.omega,b.omega,f):derivedOmega;
+        // Differentiate the same sampled centre path and orientation used in the sweep.
         return {center:mix(a.center,b.center,f),n:rotate(q,[0,0,1]),right:rotate(q,[1,0,0]),
-          up:rotate(q,[0,1,0]),v,omega};
+          up:rotate(q,[0,1,0]),v:derivedV,omega:derivedOmega};
       }
     };
   }
@@ -71,10 +70,27 @@
       }
       x=u*a2/(a2+hi);y=v*b2/(b2+hi);
     }
-    const surface=plus(pose.center,plus(scale(pose.right,x),plus(scale(pose.up,y),scale(pose.n,clamp(z,-depth,0)))));
-    const delta=minus(ball,surface),dist=length(delta);
-    return {gap:dist-P.R,point:surface,n:dist?scale(delta,1/dist):pose.n,
-      face:(u/width)**2+(v/height)**2>1?'edge':z>=-depth/2?'front':'back'};
+    let face=(u/width)**2+(v/height)**2>1?'edge':z>=-depth/2?'front':'back';
+    let d=clamp(z,-depth,0);
+    const bladeDistSq=(u-x)**2+(v-y)**2+(z-d)**2;
+    // The visible handle is a flat polygon behind the front rubber. Use the
+    // same outline for contact, including the tapered shoulders and pommel.
+    if(v<-.05 && (z-handleZ)**2<bladeDistSq) {
+      const points=P.RACKET_HANDLE;
+      let inside=false,best=Infinity,hx=0,hy=0;
+      for(let i=0,j=points.length-1;i<points.length;j=i++) {
+        const [a,b]=points[j],[c,e]=points[i],dx=c-a,dy=e-b;
+        if((b>v)!==(e>v) && u<a+(v-b)*dx/dy) inside=!inside;
+        const f=clamp(((u-a)*dx+(v-b)*dy)/(dx*dx+dy*dy),0,1);
+        const px=a+f*dx,py=b+f*dy,ds=(u-px)**2+(v-py)**2;
+        if(ds<best){hx=px;hy=py;best=ds;}
+      }
+      if(inside){hx=u;hy=v;best=0;}
+      if(best+(z-handleZ)**2<bladeDistSq){x=hx;y=hy;d=handleZ;face='handle';}
+    }
+    const point=plus(pose.center,plus(scale(pose.right,x),plus(scale(pose.up,y),scale(pose.n,d))));
+    const delta=minus(ball,point),dist=length(delta);
+    return {gap:dist-P.R,point,n:dist?scale(delta,1/dist):pose.n,face};
   }
   function bladeImpact(s,h,frame,frameAt,frameStep,rho) {
     const f0=clamp(frameAt/frameStep,0,1),center=frame.centreAt(f0);
@@ -139,12 +155,12 @@
       this.config={...P.defaults,...P.rubberDefaults(material)};
       this.stop();
     }
-    stop() {this.state=empty();this.previous=null;return this.state;}
-    start(pose) {
+    stop() {this.state=empty();this.previous=null;this.sampleTime=null;return this.state;}
+    start(pose,time=0) {
       this.stop();
-      const next=samplePose(pose);if(!next) return false;
+      const next=samplePose(pose);if(!next || !Number.isFinite(time)) return false;
       const feed=makeFeed(next.center,feeds[this.feed]);if(!feed) return false;
-      this.previous=next;
+      this.previous=next;this.sampleTime=time;
       Object.assign(this.state,{phase:'incoming',ball:feed.initial,target:feed.target,targetTime:feed.targetTime,feed:this.feed});
       this.remember(true);
       return true;
@@ -160,6 +176,11 @@
     }
     strike(impact) {
       const g=this.state,{ball,at,u,pose,contact}=impact;
+      if(at.face==='edge' || at.face==='handle') {
+        g.ball=ball;g.fault=at.face;
+        g.events.push({kind:at.face,t:ball.t,p:ball.p,point:at.point,normal:at.n});
+        this.finish('unassessed');return;
+      }
       const response=P.materialResponse(this.config,-contact.vn,contact.slip);
       const after=P.collide(ball,at.n,u,response);
       g.ball=after;g.phase='outgoing';
@@ -170,10 +191,10 @@
       g.events.push({kind:'racket',t:ball.t,p:ball.p});this.remember(true);
     }
     surface(impact,kind) {
-      const g=this.state,b=impact.state,normal=impact.normal,top=normal[2]>.01;
+      const g=this.state,b=impact.state,normal=impact.normal,top=P.isPlayingSurface(normal);
       const event={kind,t:b.t,p:b.p,normal,before:b,after:null};
       g.events.push(event);g.ball=b;this.remember(true);
-      if(kind==='net') {this.finish(g.outcome||(g.hit?'net':'miss'));return;}
+      if(kind==='net') {this.finish(g.outcome||'net');return;}
       if(kind==='floor') {
         if(g.hit && !g.landing) {g.landing=event;g.fault=g.fault||'floor';}
         this.finish(g.outcome||(g.hit?'out':'miss'));return;
@@ -192,16 +213,22 @@
         g.outcome=g.outcome||(b.p[0]>0?'in':'out');
       }
     }
+    sample(time,pose) {
+      if(!Number.isFinite(time) || this.sampleTime===null || time<=this.sampleTime) return this.state;
+      const dt=time-this.sampleTime;
+      this.sampleTime=time;
+      return this.step(dt,pose);
+    }
     step(dt,pose) {
       const g=this.state;
       if(g.phase==='idle'||g.phase==='ended') return g;
       const next=samplePose(pose);
-      if(!next || !Number.isFinite(dt) || dt>.25) return this.finish('interrupted');
+      if(!Number.isFinite(dt) || (!g.hit && (!next || dt>maxContactInterval+1e-9))) return this.finish('interrupted');
       if(dt<=0) return g;
       // Recentring or a lost sensor frame can teleport the tracked origin.
       // Such a discontinuity must never drive a high-speed sweep through a ball.
-      if(length(minus(next.center,this.previous.center))>.10+45*dt) return this.finish('interrupted');
-      const frame=sweep(this.previous,next,dt),start=g.ball.t,end=start+dt;
+      if(!g.hit && length(minus(next.center,this.previous.center))>.10+45*dt) return this.finish('interrupted');
+      const frame=g.hit?null:sweep(this.previous,next,dt),start=g.ball.t,end=start+dt;
       this.previous=next;
       while(g.phase!=='ended' && g.ball.t<end-1e-11) {
         const b=g.ball,h=Math.min(P.STEP,end-b.t),full=P.advance(b,h,this.config.air);
@@ -217,7 +244,7 @@
       return g;
     }
   }
-  const api={Session};
+  const api={Session,maxContactInterval};
   if(typeof module!=='undefined'&&module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberPhoneRally=api;
 })();

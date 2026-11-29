@@ -14,7 +14,7 @@ function loadLocale(language) {
   };
   browser.window=browser;
   const sandbox=vm.createContext(browser);
-  for(const file of ['i18n','en-markup','en-lab','en-rallies','en-phone'])
+  for(const file of ['i18n','en-markup','en-lab','en-rallies','en-phone','en-optical'])
     vm.runInContext(readFileSync(path.join(__dirname,'../dist/assets',file+'.js'),'utf8'),sandbox);
   return {locale:sandbox.RubberI18n,storage};
 }

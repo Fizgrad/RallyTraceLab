@@ -154,16 +154,37 @@
   function mixResponse(a,b,f) {
     return Object.fromEntries(Object.keys(a).map(k=>[k,lerp(a[k],b[k],f)]));
   }
+  function referenceWeights(c) {
+    if(!c.sample) return [];
+    if(c.rubber!=='long') return [{id:c.sample,weight:1}];
+    // OX and the 1.2 mm specimen share the same rubber and blade.
+    const fraction=clamp(c.sponge/references['05'][3],0,1);
+    return [{id:'06',weight:1-fraction},{id:'05',weight:fraction}].filter(ref=>ref.weight>0);
+  }
+  function referenceCoverage(c,normalSpeed,slip) {
+    const referenceSamples=referenceWeights(c);
+    const outsideSamples=normalSpeed>CONTACT_EPS?referenceSamples.filter(({id})=>{
+      const [minN,maxN,minS,maxS]=fit.samples[id].range;
+      return normalSpeed<minN || normalSpeed>maxN || slip<minS || slip>maxS ||
+        normalSpeed<fit.normal[0] || normalSpeed>fit.normal.at(-1) || slip>fit.slip.at(-1);
+    }).map(ref=>ref.id):[];
+    return {referenceSamples,outsideSamples};
+  }
   function baseResponse(c,normal,slip) {
-    const id=c.sample;
-    if(!id) return {e:0.85-0.018*normal,et:0.19-0.01*slip,mu:0.57,twist:0.89,bladeEI:nominalEI.allround,sponge:1.8};
-    const ref=references[id], lookup=k=>measuredSample(k,normal,slip);
-    let response=lookup(id), sponge=ref[3];
-    if(c.rubber==='long') {
-      sponge=clamp(c.sponge,0,1.2);
-      response=mixResponse(lookup('06'),lookup('05'),sponge/1.2);
-    }
-    return {...response,sponge,bladeEI:ref[4]};
+    const refs=referenceWeights(c);
+    if(!refs.length) return {e:0.85-0.018*normal,et:0.19-0.01*slip,mu:0.57,twist:0.89,bladeEI:nominalEI.allround,sponge:1.8};
+    const first=refs[0], ref=references[first.id];
+    const a=measuredSample(first.id,normal,slip);
+    const response=refs.length===1?a:mixResponse(a,measuredSample(refs[1].id,normal,slip),refs[1].weight);
+    return {...response,sponge:refs.reduce((mm,{id,weight})=>mm+references[id][3]*weight,0),bladeEI:ref[4]};
+  }
+  function coefficientBasis(c) {
+    if(c.calibrated) return {'model':'固定模型系数','manual':'手动固定系数'}[c.coefficientSource]||'固定系数（来源未记录）';
+    const refs=referenceWeights(c),base=materials[c.rubber];
+    if(refs.length!==1 || (c.rubber==='long' && c.pipDwell!==1)) return '材料估算';
+    const ref=references[refs[0].id];
+    const stock=materialKeys.every(k=>k==='sponge'||(k==='spongeHard' && c.sponge===0)||c[k]===base[k]);
+    return stock && c.bladeEI===ref[4] && c.sponge===ref[3]?'实验基准':'材料估算';
   }
   // Gent's empirical small-strain modulus (MPa) for homogeneous rubber
   // specimens, measured on Shore A. doi:10.5254/1.3542351.
@@ -213,20 +234,29 @@
     const vn=dot(relative,normal), tangent=minus(relative,scale(normal,vn));
     return {arm,vn,tangent,slip:length(tangent)};
   }
+  const CONTACT_EPS=1e-9; // m/s, suppress roundoff at exactly tangent contact.
   function collide(s,n,u,response) {
     const {arm,vn,tangent,slip}=contactState(s,n,u);
-    if(vn>=0) return s;
+    if(vn>=-CONTACT_EPS) return s;
     const normalDelta=-(1+response.e)*vn;
     const tangentialDelta=Math.min((1+response.et)/(1+KAPPA)*slip,response.mu*normalDelta);
     const jt=slip>1e-10 ? scale(tangent,-tangentialDelta/slip) : [0,0,0];
     const spin=plus(s.w,scale(cross(arm,jt),KAPPA/(R*R)));
-    return {...s,v:plus(s.v,plus(scale(n,normalDelta),jt)),w:plus(spin,scale(n,(response.twist-1)*dot(spin,n)))};
+    // A twist impulse cannot exceed mu * Jn * R even if the contact
+    // patch spans the entire radius. I = m R² / KAPPA for the thin shell.
+    const maxTwist=KAPPA*response.mu*normalDelta/R;
+    const deltaTwist=clamp((response.twist-1)*dot(spin,n),-maxTwist,maxTwist);
+    return {...s,v:plus(s.v,plus(scale(n,normalDelta),jt)),w:plus(spin,scale(n,deltaTwist))};
   }
   // Referenced to the normal speed of the 30 cm drop test.
   const tableLossPerSpeed=0.02,tableTestSpeed=2.37;
   function tableRestitution(c,approach) {
     return clamp(c.tableE-tableLossPerSpeed*(approach-tableTestSpeed),0.3,0.98);
   }
+  // Positive vertical normals above this tolerance hit the top or its upper rim.
+  // In the sharp-edged table geometry, an upward normal at the top rim
+  // is distinct from a purely vertical wall. Ignore numerical roundoff.
+  const isPlayingSurface=normal=>normal[2]>1e-7;
   function tableRebound(s,normal,c) {
     const e=tableRestitution(c,-dot(s.v,normal));
     return collide(s,normal,[0,0,0],{e,mu:c.tableMu,et:0,twist:1});
@@ -273,7 +303,7 @@
     // legacy replay at the default stance retains its exact contact position.
     const contact=override.map((r,i)=>r==null?legacy[i]+(shoulder[i]-base[i]):shoulder[i]+r);
     return {feet,stature,armLength,shoulderHeight,shoulder,reachForward,reachAcross,reachVertical,contact,
-      placementIssue:placementIssue(feet,contact)};
+      outsideReach:length(minus(contact,shoulder))>armLength+.15, placementIssue:placementIssue(feet,contact)};
   }
   function initialStates(c) {
     const yaw=rad(c.approach), axis=rad(c.spinAxis);
@@ -285,14 +315,15 @@
     const w=scale(plus(scale(transverse,Math.cos(tilt)),scale(travel,Math.sin(tilt))),2*Math.PI*c.spin);
     const player=playerGeometry(c),before={p:player.contact,v:scale(travel,c.incoming),w,t:0};
     const surface=contactState(before,n,u);
-    const normalSpeed=player.placementIssue?0:Math.max(0,-surface.vn),hit=normalSpeed>0;
+    const hit=!player.placementIssue && surface.vn < -CONTACT_EPS;
+    const normalSpeed=hit?-surface.vn:0;
     const {pipDeformation=null,...response}=materialResponse(c,normalSpeed,surface.slip,true);
     if(pipDeformation) pipDeformation.shearDirection=pipDeformation.peakTangentialForceN>0?unit(surface.tangent):null;
-    const support=fit.samples[c.sample]?.range;
-    const beyondSample=hit && support && (normalSpeed<support[0] || normalSpeed>support[1] || surface.slip<support[2] || surface.slip>support[3] || normalSpeed>fit.normal.at(-1) || surface.slip>fit.slip.at(-1));
+    const {referenceSamples,outsideSamples}=referenceCoverage(c,normalSpeed,surface.slip);
+    const beyondSample=outsideSamples.length>0;
     return {motionKey:c.motionKey,presetKey:c.presetKey,player,before,after:hit?collide(before,n,u,response):before,normal:n,racketVelocity:u,contactPoint:minus(before.p,scale(n,R)),
       face:c.face,faceYaw:c.faceYaw,faceBack:c.faceBack??defaults.faceBack,faceFollow:c.faceFollow??defaults.faceFollow,
-      response,pipDeformation,normalSpeed,slip:surface.slip,beyondSample,hit};
+      response,pipDeformation,normalSpeed,slip:surface.slip,referenceSamples,outsideSamples,beyondSample,hit};
   }
   // Sweep the ball, including the rounded Minkowski boundary at net tapes and
   // table edges. Distance is convex along a chord. Conservative advancement
@@ -354,6 +385,31 @@
     const w=plus(after.w,scale(cross(contact.arm,undoShear),KAPPA/(R*R)));
     return {...after,v,w};
   }
+  // Sensitivity examples at a rolling exit: the tangential impulse may point
+  // either way within the Coulomb disc. Preserve the measured centre velocity
+  // and project spin to rolling only within the displayed 0.10 m/s slip band.
+  function rollingAlternatives(after,n,c,step=STEP) {
+    if(!Number.isFinite(step) || step<=0) throw RangeError('The integration step must be finite and positive.');
+    const contact=contactState(after,n,[0,0,0]);
+    if(contact.slip>.10 || dot(after.v,n)<=0 || c.tableMu<=0) return [];
+    const rolling={...after,w:plus(after.w,scale(cross(n,contact.tangent),1/R))};
+    const incident=beforeTableBounce(rolling,n,c);
+    if(!incident) return [];
+    const along=minus(after.v,scale(n,dot(after.v,n)));
+    const tangent=length(along)>1e-7?unit(along):unit(cross(n,[0,1,0]));
+    const limit=c.tableMu*(dot(after.v,n)-dot(incident.v,n));
+    return [-1,1].map(sign=>{
+      const delta=scale(tangent,sign*limit);
+      let s={...incident,v:plus(incident.v,delta),w:plus(incident.w,scale(cross(contact.arm,delta),KAPPA/(R*R)))};
+      const points=[sample(s)],until=after.t-.15;
+      while(s.t-until>1e-9) {
+        const h=-Math.min(step,s.t-until),next=advance(s,h,c.air),event=nextEvent(s,next);
+        if(event) {points.push(sample(impactState(s,h,event,c.air).state));break;}
+        s=next;points.push(sample(s));
+      }
+      return points.reverse();
+    });
+  }
   function incomingPath(start,c,step) {
     const points=[sample(start)];
     let s=start,bounce=null,dt=step,boundary='preview';
@@ -362,10 +418,11 @@
       if(!event){points.push(sample(b));s=b;dt=step;continue;}
       const {state:after,normal}=impactState(s,-dt,event,c.air);
       points.push(sample(after));
-      if(bounce || event.kind!=='table' || normal[2]<.999999 || after.p[0]>=0) {boundary=event.kind;break;}
+      if(bounce || event.kind!=='table' || !isPlayingSurface(normal) || after.p[0]>=0) {boundary=event.kind;break;}
       const before=beforeTableBounce(after,normal,c);
       if(!before) break;
-      bounce={kind:'table',t:after.t,p:after.p,normal,before:sample(before),after:sample(after)};
+      bounce={kind:'table',t:after.t,p:after.p,normal,before:sample(before),after:sample(after),
+        alternatives:rollingAlternatives(after,normal,c,step)};
       points.push(bounce.before);s=before;
       const az=dot(acceleration(s.v,s.w,c.air),normal);
       dt=az<0?Math.min(step,dot(s.v,normal)/az):step;
@@ -379,7 +436,7 @@
     const points=[sample(hit.after)], events=[];
     let s=hit.after, clearance=null, peak=s.p[2], landing=null, status=hit.hit?'unfinished':invalid?'invalidPlacement':'miss';
     let endReason=hit.hit?'timeLimit':status,dt=step;
-    while(hit.hit && s.t<10) {
+    while(!invalid && s.t<10) {
       let b=advance(s,dt,c.air);
       const event=nextEvent(s,b);
       if(event) {
@@ -387,7 +444,7 @@
         b=impact.state;event.normal=impact.normal;
       }
       dt=step;
-      if(!landing && s.p[0]<0 && b.p[0]>=0) {
+      if(hit.hit && !landing && s.p[0]<0 && b.p[0]>=0) {
         const f=-s.p[0]/(b.p[0]-s.p[0]);
         if(Math.abs(lerp(s.p[1],b.p[1],f))<=TABLE.netHalf) clearance=lerp(s.p[2],b.p[2],f)-TABLE.net-R;
       }
@@ -398,15 +455,15 @@
       events.push(item);
       if(event.kind==='net') {
         endReason='net';
-        if(!landing) {status='net'; clearance=b.p[2]-R-TABLE.net;}
+        if(hit.hit && !landing) {status='net'; clearance=b.p[2]-R-TABLE.net;}
         break;
       }
-      if(event.kind==='floor') { endReason='floor'; if(!landing) {landing=item;status='out';} break; }
-      if(!landing) {
+      if(event.kind==='floor') { endReason='floor'; if(!landing && hit.hit) {landing=item;status='out';} break; }
+      if(!landing && hit.hit) {
         landing=item;
-        status=event.normal[2]<=0.01?'edgeSide':b.p[0]<0?'own':'in';
+        status=!isPlayingSurface(event.normal)?'edgeSide':b.p[0]<0?'own':'in';
       }
-      if(event.normal[2]<=0.01) {endReason='tableSide';break;}
+      if(!isPlayingSurface(event.normal)) {endReason='tableSide';break;}
       s=tableRebound(b,event.normal,c);
       item.after=sample(s);points.push(item.after);
       // Approaching sustained table contact: stop if the next normal excursion
@@ -430,9 +487,10 @@
     const a=points[lo], b=points[hi], f=(t-a.t)/(b.t-a.t || 1);
     return {...a,p:a.p.map((v,i)=>lerp(v,b.p[i],f)),v:a.v.map((v,i)=>lerp(v,b.v[i],f)),t};
   }
-  const api={R,MASS,G,TABLE,STEP,materials,defaults,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,
-    simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,beforeTableBounce,sweepBox,nextEvent,impactState,
+  const api={R,MASS,G,TABLE,STEP,materials,defaults,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,referenceWeights,referenceCoverage,coefficientBasis,
+    simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,isPlayingSurface,beforeTableBounce,rollingAlternatives,sweepBox,nextEvent,impactState,
     vec};
+  api.RACKET_HANDLE=[[-.015,-.071],[.012,-.072],[.016,-.114],[.021,-.192],[.015,-.200],[-.019,-.198],[-.021,-.189],[-.014,-.108]];
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberPhysics=api;
 })();

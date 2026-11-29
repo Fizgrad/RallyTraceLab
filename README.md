@@ -29,3 +29,18 @@ node --test tests/*.test.cjs
 ## GitHub Pages
 
 Changes pushed to `main` run the tests and deploy the browser files and bilingual rally videos. You can also start a deployment manually from [GitHub Actions](https://github.com/Fizgrad/RallyTraceLab/actions/workflows/pages.yml).
+
+## 实测数据与复核 / Measured-data validation
+
+在单人界面的「对照实测球路」中可以查看 SpinDOE 的三条原始球路，也可以导入自己的球心坐标与三轴自旋。对照视图和发布检查共用同一套预测代码。前七帧用于估计平移速度，其余位置用于检验预测。球馆数据需先独立标定台面坐标、长度和时间。
+
+In the single-shot view, **Compare measured flight** plots measured and predicted trajectories. Import a local `t,x,y,z` CSV in seconds and metres and enter measured spin components in rev/s. Use a right-handed table frame with X towards the opponent and Z up. The three bundled records are from [SpinDOE](https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories), distributed under the [original Apache licence](dist/assets/SpinDOE-LICENSE.txt).
+
+Reproduce the release checks against the immutable source data with the following commands. The thresholds in the validation scripts detect software regressions on these fixed datasets. Field accuracy for an individual player's racket, stroke or phone requires separate measurements.
+
+```sh
+python3 tests/fetch-benchmarks.py /tmp/rallytrace-benchmarks
+node tests/validate-contacts.cjs /tmp/rallytrace-benchmarks/rackets --check
+node tests/validate-flight.cjs /tmp/rallytrace-benchmarks/flight --check
+python3 model/extract-rally-cadence.py /tmp/rallytrace-benchmarks/cadence --check
+```

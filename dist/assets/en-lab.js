@@ -4,6 +4,11 @@
   const i18n = window.RubberI18n;
   const t = text => i18n.t(text);
   i18n.add({
+    '正手直线攻上旋 · 实球速度参照':'Down-the-line forehand drive · measured speed reference',
+    '反手直线攻上旋 · 实球速度参照':'Down-the-line backhand drive · measured speed reference',
+    'Huang 等 · 精英大学选手直线攻上旋的实球测量（表 1）':'Huang et al. · Elite collegiate drives against topspin, Table 1',
+    '以 6 名精英大学选手的直线攻出球初速 17.91 ± 1.61 m/s 为演示目标。入球、反胶、站位与拍面由仿真设定。':'Targets a down-the-line outgoing speed of 17.91 ± 1.61 m/s measured in six elite collegiate players. Incoming ball, inverted rubber, stance and face angle are simulation settings.',
+    '以同组反手直线攻的出球初速 13.55 ± 1.79 m/s 为演示目标。与正手使用相同来球、套胶和击球高度，左右线路对称。':'Targets the same group’s down-the-line backhand outgoing speed of 13.55 ± 1.79 m/s. Both presets share the same incoming conditions, rubber and contact height, with mirrored lanes.',
     '海绵厚度':'Sponge thickness','海绵硬度':'Sponge hardness',
     '面胶厚度':'Topsheet thickness','面胶胶料硬度':'Topsheet hardness',
     '颗粒长度':'Pip length','颗粒直径':'Pip diameter','颗粒净间距':'Gap between pips','颗粒胶料硬度':'Pip hardness',
@@ -40,6 +45,24 @@
     '实测读数须在 10–90 ASKER C 之间。':'Measured hardness must be between 10 and 90 ASKER C.',
     '上旋':'Topspin','下旋':'Backspin','左侧旋':'Left sidespin','右侧旋':'Right sidespin','轴旋':'Axial spin','不转':'No spin','混合旋转':'Mixed spin',
     '侧上旋':'Topspin with sidespin','侧下旋':'Backspin with sidespin','近乎不转':'Negligible spin','旋转类型':'Spin type',
+    '逐拍误差的第 90 百分位分别为 0.556 m/s 和 7.447 转/秒。按速度和自旋分别排序，各取第 1,461 条。改装器材或移动球拍在实战中的误差仍需单独测量。':'The 90th-percentile errors are 0.556 m/s and 7.447 revolutions/s. For each metric, this is the 1,461st error in ascending order. Modified equipment and moving rackets in play need separate measurements.',
+    '设定球心坐标':'Configured ball-center coordinates','实际球拍接触点':'Actual racket contact point',
+    '未发生碰拍，无实测接触量。':'No racket contact occurred. No impact measurements are available.',
+    '固定接触系数':'Hold contact coefficients fixed',
+    '开启时保留当前模型的完整系数。可再手动输入独立测量值；更改入射速度后，固定系数仍保持原值。':'Starts with the full-precision model values. You may enter independently measured values. The coefficients stay fixed as incoming speed changes.',
+    '固定模型系数':'Fixed model coefficients','手动固定系数':'Manually set coefficients','固定系数（来源未记录）':'Fixed coefficients (source unrecorded)',
+    '材料参考样品及插值权重':'Material reference specimens and interpolation weights',
+    '参考样品 #':'Reference specimen #','材料基准权重':'Material reference weight',
+    '训练集法向速度下限':'Training normal speed minimum','训练集法向速度上限':'Training normal speed maximum',
+    '训练集滑速下限':'Training slip speed minimum','训练集滑速上限':'Training slip speed maximum',
+    '原样品留出数':'Original specimen hold-out count','原样品平均速度矢量误差':'Original specimen mean velocity vector error','原样品平均自旋矢量误差':'Original specimen mean spin vector error','超出范围的参考样品':'Specimens outside their calibration range',
+    '训练集法向速度范围':'Training normal speed range','滑速范围':'Slip speed range',
+    '原样品留出误差（向量差模长的平均值）':'Original specimen hold-out errors (mean vector error norms)',
+    '上述误差只适用于原样品；当前改装或固定系数的误差需另测。':'These errors apply to the original specimen. Modified equipment and fixed coefficients require separate validation.',
+    '法向撞击速度':'Normal impact speed','触球点切向滑速':'Tangential slip speed at contact',
+    '标称法向自旋保留比例':'Nominal normal-axis spin retention','实际法向自旋保留比例':'Applied normal-axis spin retention',
+    '假定时长与峰值倾角':'Assumed contact duration and peak tip angle',
+    '对同一击球改变假定触球时长，比较峰值顶部倾角。真实颗粒形变仍需高速影像验证。':'Compare peak tip angle for the same impact with different assumed contact durations. High-speed imaging is needed to validate the estimated pip shape.',
     '实测输入':'Measured inputs','材料估算':'Material estimate','实验基准':'Experimental reference','实验参考样品':'Reference specimen',
     '生胶 · 等效材料估算':'Soft short pips · Equivalent material estimate','OX 无海绵':'OX, no sponge',
     '选择样品会载入实验对应的套胶、海绵厚度和底板。海绵、胶料硬度与底板刚度的起始值为模型假设。':'Choosing a specimen loads the rubber, sponge thickness and blade used in the experiment. Initial sponge hardness, rubber hardness and blade stiffness are model assumptions.',
@@ -131,3 +154,13 @@
   i18n.rule(/^(位置待修正|击球点|设定位置) · (台面|台面上|台面下) (.+ cm)$/, (_, kind, side, height) => t(kind) + ' · ' + (side === '台面' ? 'at table height' : height + (side === '台面下' ? ' below table' : ' above table')));
   i18n.rule(/^X (.+) m，Y (.+) m$/, (_, x, y) => 'X ' + x + ' m, Y ' + y + ' m');
 })();
+
+window.RubberI18n.add({
+    '未击中 · 来球继续飞行':'Miss · incoming ball continues','触网 · 后续未判定':'Net contact · outcome unresolved',
+    '落台后滑速 ≤ 0.10 m/s。橙色点线展示两个纯滚动假设下的来球。构造示例保留球心速度，最多调整 0.80 转/秒自旋；仅在恰好纯滚动时，多条来球可产生完全相同的反弹状态。':'Exit slip ≤ 0.10 m/s. Orange dotted lines show two approaches assuming pure rolling, with unchanged centre velocity and spin adjusted by up to 0.80 rev/s. At exactly zero slip, different approaches can produce an identical rebound.',
+    '击球点超出当前身高和站位估算的伸拍范围。':'The contact point exceeds the estimated reach for this height and stance.',
+    '碰网时计算停在首次网接触。后续球路和这一分的结果仍待判定。':'Simulation stops at first net contact. The subsequent trajectory and point outcome are unresolved.',
+    '国际乒联规则 2.7 与 2.9 ↗':'ITTF clauses 2.7 and 2.9 ↗'
+  });
+
+window.RubberI18n.rule(/^(.+)，相对设定时刻 ([\d.-]+) 秒$/, (_, phase, seconds) => window.RubberI18n.t(phase) + ', ' + seconds + ' s relative to the set instant');

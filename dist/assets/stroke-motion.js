@@ -3,13 +3,14 @@
 (() => {
   'use strict';
   const presetKeys={
-    loop:'loop',openLoop:'loop',counter:'drive',flatHit:'drive',rawPunch:'drive',
-    chop:'chop',longChop:'chop',shortPush:'push',antiPress:'push',mediumLift:'flick',
+    loop:'loop',openLoop:'loop',counter:'backhandDrive',flatHit:'drive',rawPunch:'backhandDrive',
+    forehandSpeedRef:'drive',backhandSpeedRef:'backhandDrive',
+    chop:'chop',longChop:'chop',shortPush:'push',antiPress:'antiPush',mediumLift:'pipsLift',
     block:'block',rawBlock:'block',longOx:'block',mediumAngle:'block',antiPassive:'block'
   };
   // Grip roll is a right-handed shakehand illustration. The research profiles
   // give the phase and motion envelope; they do not identify a player's grip.
-  const gripRoll={loop:-40,drive:-35,serve:-58,chop:48,block:45,flick:62,push:-49};
+  const gripRoll={loop:-40,drive:-35,backhandDrive:43,antiPush:-49,pipsLift:-35,serve:-58,chop:48,block:45,flick:62,push:-49};
   const neutral={pre:.24,post:.24,arc:[0,0],turn:[0,0,0,0]};
   const smooth=u=>u*u*u*(10+u*(-15+6*u));
   const slopeBasis=u=>u*(1-u)**3*(1+3*u);
@@ -26,11 +27,23 @@
       const before=Math.min(profile.pre,2*reach/Math.max(speed,.001));
       const after=Math.min(profile.post,2*reach/Math.max(speed,.001));
       const y=rad(hit.faceYaw),lateral=[-Math.sin(y),Math.cos(y),0];
-      const isBackhandDrive=key==='drive'&&['counter','rawPunch'].includes(hit.presetKey);
-      const handed=isBackhandDrive?-1:1;
-      const turn=profile.turn.map(a=>a*handed);
-      const grip=isBackhandDrive?43:gripRoll[key]??Math.atan2(.48,.88)*180/Math.PI;
-      const result={key,profile,before,after,speed,lateral,turn,grip,handed};
+      // Tang & Wu, section 3.1: high preparation against incoming topspin.
+      // The virtual shoulder is estimated from stature. Retain the current
+      // contact, swing direction, and working reach for slower/shorter strokes.
+      let chopLift=0;
+      if(key==='chop' && hit.player?.shoulder && hit.racketVelocity[2]<0 && hit.before) {
+        const [vx,vy]=hit.before.v,spin=dot(hit.before.w,[-vy,vx,0]);
+        if(spin>0) {
+          const amp=Math.min(1,speed*before/.48);
+          const back=plus(plus(hit.contactPoint,scale(hit.racketVelocity,-before/2)),scale(lateral,amp*profile.arc[0]));
+          back[2]+=amp*profile.arc[1];
+          const shoulder=hit.player.shoulder;
+          const radius=Math.max(0,reach*reach-(back[0]-shoulder[0])**2-(back[1]-shoulder[1])**2);
+          if(radius>0)chopLift=amp*Math.min(Math.max(0,shoulder[2]-back[2]),speed*before/2);
+        }
+      }
+      const grip=gripRoll[key]??Math.atan2(.48,.88)*180/Math.PI;
+      const result={key,profile,before,after,speed,lateral,turn:profile.turn,grip,chopLift};
       cache.set(hit,result);return result;
     }
     function timing(hit) {
@@ -86,8 +99,8 @@
       // The quintic vanishes with zero velocity and acceleration at impact.
       const amplitude=Math.min(1,speed*duration/.48);
       const level=-sign*shape*amplitude;
-      origin=plus(origin,scale(lateral,level*profile.arc[0]*state.handed));
-      origin[2]+=level*profile.arc[1];
+      origin=plus(origin,scale(lateral,level*profile.arc[0]));
+      origin[2]+=level*profile.arc[1]+(back?shape*state.chopLift:0);
       const phase=activityPhase(profile,u,back);
       const face=hit.face+offset(hit.faceBack,hit.faceFollow,state,phase,back);
       const yaw=hit.faceYaw+offset(turn[0],turn[1],state,phase,back);
@@ -97,7 +110,7 @@
       const rollRad=rad(roll),right=unit(plus(scale(side,Math.cos(rollRad)),scale(vertical,-Math.sin(rollRad))));
       const base={origin,normal,right,up:cross(normal,right),face,yaw,roll,
         phase:time< -before?'backswing':time<0?'forward':time===0?'impact':time<after?'follow':'finish'};
-      return state.handed===1?addRecordedRotation(base,state.key,sign*u):base;
+      return addRecordedRotation(base,state.key,sign*u);
     }
     return {pose,timing,keyForPreset:key=>presetKeys[key]||key};
   }

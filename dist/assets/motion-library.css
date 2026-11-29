@@ -16,7 +16,7 @@
 .motion-readouts div { display: flex; align-items: baseline; gap: 4px; }
 .motion-readouts dt { font-size: 11px; color: var(--muted); }
 .motion-readouts dd { font: 600 11px var(--mono); margin: 0; }
-@media(max-width:640px){.motion-layout { grid-template-columns: 1fr; gap: 15px; } .motion-techniques button { padding: 4px 7px; }}
+@media(max-width:640px){.motion-layout { grid-template-columns: minmax(0,1fr); gap: 15px; } .motion-techniques button { padding: 4px 7px; }}
 #motion-wave { margin: 12px 0; padding: 8px; border: 1px solid #dce5d4; border-radius: 5px; background: #f3f7ee; }
 #motion-wave figcaption { font-size: 12px; font-weight: 650; }
 #motion-envelope { display: block; width: 100%; height: auto; }
@@ -25,3 +25,12 @@
 #motion-modes { margin-block: 0 4px; }
 #motion-modes button { padding: 5px 10px; }
 #motion-mode-note { font-size: 11px; line-height: 1.55; color: #62705d; margin: 2px 0 6px; }
+#motion-compare { margin-top: 16px; }
+#motion-compare h3 { font-size: 14px; margin: 0; }
+#motion-compare p { margin: 4px 0; font-size: 11px; line-height: 1.55; color: var(--muted); }
+#motion-compare table { width: 100%; margin: 6px 0; border-collapse: collapse; font-size: 12px; overflow-wrap: anywhere; }
+#motion-compare th, #motion-compare td { padding: 5px; border-bottom: 1px solid var(--line); text-align: left; }
+#motion-compare td { font-variant-numeric: tabular-nums; }
+
+.motion-layout > div, .motion-stages button { min-width: 0; }
+.motion-stages { grid-template-columns: repeat(3,minmax(0,1fr)); }

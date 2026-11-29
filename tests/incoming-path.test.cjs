@@ -36,3 +36,26 @@ test('single-shot replay includes the incoming over-net arc, own-half impact and
     near(advanced.p,current.p);near(advanced.v,current.v);
   }
 });
+
+test('pure rolling has distinct incident histories with an identical forward rebound',()=>{
+  const after={p:[-.7,.1,P.R],v:[-4,0,2],w:[0,-200,20],t:0};
+  const alternatives=P.rollingAlternatives(after,normal,P.defaults);
+  assert.equal(alternatives.length,2);
+  for(const history of alternatives) {
+    const before=history.at(-1),check=P.tableRebound(before,normal,P.defaults);
+    near(check.v,after.v);near(check.w,after.w);near(check.p,after.p);
+    assert.ok(history[0].t<-.10);
+  }
+  assert.ok(P.vec.length(P.vec.minus(alternatives[0][0].p,alternatives[1][0].p))>.15);
+  assert.deepEqual(P.rollingAlternatives({...after,w:[0,-190,20]},normal,P.defaults),[]);
+  assert.throws(()=>P.rollingAlternatives(after,normal,P.defaults,0),RangeError);
+});
+
+test('a moving ball continues after a missed stroke, without return metrics or an injected impulse',()=>{
+  const sim=P.simulate({...P.defaults,elevation:-50,face:40,swing:0});
+  assert.equal(sim.status,'miss');assert.equal(sim.landing,null);assert.equal(sim.clearance,null);
+  assert.ok(sim.duration>.1 && sim.events.length>=1);assert.deepEqual(sim.hit.before,sim.hit.after);
+  near(sim.points[1].p,P.advance(sim.hit.before,P.STEP,P.defaults.air).p);
+  const g=P.playerGeometry({...P.defaults,playerX:-3.5,playerY:-.6,reachForward:1.5,reachAcross:1.5,reachVertical:0});
+  assert.ok(g.outsideReach);
+});

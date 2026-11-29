@@ -62,3 +62,27 @@ test('recorded three-axis detail rotates the racket around its center and preser
     else assert.ok(largest<1e-10,key+' modeled technique');
   }
 });
+
+test('drive forward-swing windows reflect the observed forehand/backhand difference and keep equipment-only presets separate',()=>{
+  const captures=require('../dist/assets/recorded-motion.js').records;
+  for(const [name,key,pre] of [['flatHit','drive',.170],['counter','backhandDrive',.105],['rawPunch','backhandDrive',.105],
+      ['mediumLift','pipsLift',.06],['antiPress','antiPush',.0825]]) {
+    const hit=P.initialStates(P.makePreset(name)),timing=P.strokeTiming(hit);
+    assert.equal(hit.motionKey,key);
+    assert.equal(timing.before,pre);
+    if(key!=='drive')assert.equal(captures[key],undefined);
+    near(scale(minus(P.racketPose(hit,1e-6).origin,P.racketPose(hit,-1e-6).origin),5e5),hit.racketVelocity,1e-5);
+  }
+  assert.equal(P.strokeTiming(examples.get('drive')).before,.170);
+});
+
+test('a downward backhand chop against topspin prepares to the left and at estimated shoulder height',()=>{
+  const h=P.initialStates(P.makePreset('longChop')),start=P.strokeTiming(h).before;
+  const hand=P.racketPose(h,-start).origin;
+  const side=[-Math.sin(P.vec.rad(h.faceYaw)),Math.cos(P.vec.rad(h.faceYaw)),0];
+  assert.ok(dot(minus(hand,h.contactPoint),side)>0);
+  assert.ok(Math.abs(hand[2]-h.player.shoulder[2])<1e-8);
+  const noSpin={...h,before:{...h.before,w:[0,0,0]}};
+  assert.ok(hand[2]>P.racketPose(noSpin,-start).origin[2]);
+  near(P.racketPose(noSpin,0).origin,P.racketPose(h,0).origin,1e-10);
+});

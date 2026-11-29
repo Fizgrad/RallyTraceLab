@@ -16,7 +16,7 @@
   ];
   function results(sim,statuses) {
     const s=sim.hit.hit?sim:null, spin=s?Spin.summarize(s.hit.after):null,e=s?.landing;
-    const surface=!e?null:e.kind==='floor'?'地面':e.normal[2]<=.01?'台侧':'台面';
+    const surface=!e?null:e.kind==='floor'?'地面':!P.isPlayingSurface(e.normal)?'台侧':'台面';
     const rebound=e?.after;
     return {status:statuses[sim.status],speed:s?.speed,angle:s?.angle,spin:s?.spin,
       top:spin?.top,side:spin?.side,axial:spin?.axial,clearance:s?.clearance!=null?s.clearance*100:null,
@@ -50,7 +50,8 @@
     const body=$('compare-body'),caption=$('compare-caption'),set=$('compare-set'),show=$('compare-show');
     const emptyCaption=caption.textContent;
     let current=null,base=null,restored=false;
-    function snapshot(c,sim,basis,custom) {
+    function snapshot(c,sim,custom) {
+      const basis=P.coefficientBasis(c)+(sim.hit.beyondSample?' · 超出样品实验速度范围':'');
       const config={...c},preset=P.presets[config.presetKey].name;
       return {config,sim,basis,custom,name:(custom?'自定义 · ':'')+preset,metrics:results(sim,statuses)};
     }
@@ -59,8 +60,12 @@
       const values=new Map(),add=(key,name,value,unit='',digits)=>values.set(key,{name,value,unit,digits});
       add('preset','技术预设',P.presets[c.presetKey].name);
       add('rubber','套胶类别',P.materials[c.rubber].name);
-      add('sample','实验参考样品',c.sample?'#'+c.sample+' '+P.references[c.sample].slice(1,3).join(' / '):'无');
-      add('calibrated','接触系数输入',c.calibrated?'使用实测输入':'由模型计算');
+      const refs=sim.hit.referenceSamples;
+      add('sample','材料参考样品及插值权重',refs.length?refs.map(({id,weight})=>'#'+id+' '+P.references[id].slice(1,3).join(' / ')+' ('+Number((weight*100).toFixed(2))+'%)').join(' + '):'无');
+      add('outside','超出范围的参考样品',sim.hit.outsideSamples.map(id=>'#'+id).join(' / ')||'无');
+      add('calibrated','接触系数输入',P.coefficientBasis(c));
+      add('normalSpeed','法向撞击速度',sim.hit.hit?sim.hit.normalSpeed:null,'m/s',3);
+      add('slipSpeed','触球点切向滑速',sim.hit.hit?sim.hit.slip:null,'m/s',3);
       for(const [key,[name,options]] of Object.entries(choices)) add(key,name,options[c[key]]);
       for(const key of Object.keys(fields)) {
         if(key==='contactHeight') continue; // Fully represented by stance and reach.
@@ -75,7 +80,7 @@
     }
     function archive() {
       try {
-        if(base) sessionStorage.setItem(sessionKey,JSON.stringify({config:base.config,basis:base.basis,custom:base.custom,overlay:show.checked}));
+        if(base) sessionStorage.setItem(sessionKey,JSON.stringify({config:base.config,custom:base.custom,overlay:show.checked}));
         else sessionStorage.removeItem(sessionKey);
       } catch { /* Private or local-file sessions can disable Web Storage. */ }
     }
@@ -91,7 +96,7 @@
         for(const [k,v] of Object.entries(original)) {
           if(v!=null && typeof v==='number' && !Number.isFinite(c[k])) return;
         }
-        const sim=P.simulate(c);base=snapshot(c,sim,item.basis,!!item.custom);
+        const sim=P.simulate(c);base=snapshot(c,sim,!!item.custom);
         show.checked=item.overlay!==false;
       } catch {base=null;}
     }
@@ -138,22 +143,45 @@
         ['元数据','球半径','m',P.R,P.R,0]];
       const a=parameters(base),b=parameters(current);
       for(const [key,p] of a) rows.push(['实验条件',p.name,p.unit,p.value,b.get(key).value,difference(p.value,b.get(key).value)]);
-      for(let i=0;i<3;i++) {
-        const x=base.sim.hit.before.p[i],y=current.sim.hit.before.p[i];
-        rows.push(['触球坐标','球心 '+'XYZ'[i],'m',x,y,y-x]);
+      const benchmark=window.RubberContactBenchmark;
+      const refs=run=>new Map(run.sim.hit.referenceSamples.map(ref=>[ref.id,ref.weight]));
+      const baseRefs=refs(base),currentRefs=refs(current);
+      for(const id of new Set([...baseRefs.keys(),...currentRefs.keys()])) {
+        const group='参考样品 #'+id,range=window.RubberContactData.samples[id].range;
+        const [n,v,w]=benchmark[id];
+        const weightA=100*(baseRefs.get(id)||0),weightB=100*(currentRefs.get(id)||0);
+        rows.push([group,'材料基准权重','%',weightA,weightB,weightB-weightA]);
+        for(const [label,unit,value] of [
+          ['训练集法向速度下限','m/s',range[0]],['训练集法向速度上限','m/s',range[1]],
+          ['训练集滑速下限','m/s',range[2]],['训练集滑速上限','m/s',range[3]],
+          ['原样品留出数','',n],['原样品平均速度矢量误差','m/s',v],['原样品平均自旋矢量误差','r/s',w]
+        ]) rows.push([group,label,unit,weightA?value:null,weightB?value:null,'']);
       }
-      for(const [key,label] of [['e','法向恢复系数'],['et','切向恢复系数'],['mu','摩擦系数'],['twist','绕拍面法向自旋保留比例']]) {
+      for(let i=0;i<3;i++) {
+        const a=base.sim.hit,b=current.sim.hit,axis='XYZ'[i];
+        const x=a.before.p[i],y=b.before.p[i];
+        rows.push(['设定球心坐标','球心 '+axis,'m',x,y,y-x]);
+        const contactA=a.hit?a.contactPoint[i]:null, contactB=b.hit?b.contactPoint[i]:null;
+        rows.push(['实际球拍接触点',axis,'m',contactA,contactB,difference(contactA,contactB)]);
+      }
+      for(const [key,label] of [['e','法向恢复系数'],['et','切向恢复系数'],['mu','摩擦系数'],['twist','标称法向自旋保留比例']]) {
         const a=base.sim.hit.hit?base.sim.hit.response[key]:null,b=current.sim.hit.hit?current.sim.hit.response[key]:null;
         rows.push(['碰撞采用值',label,'',a,b,difference(a,b)]);
       }
+      function axialRetention(hit) {
+        const before=P.vec.dot(hit.before.w,hit.normal);
+        return hit.hit && Math.abs(before)>1e-8?P.vec.dot(hit.after.w,hit.normal)/before:null;
+      }
+      const axialA=axialRetention(base.sim.hit),axialB=axialRetention(current.sim.hit);
+      rows.push(['碰撞采用值','实际法向自旋保留比例','',axialA,axialB,difference(axialA,axialB)]);
       for(const [key,label,unit] of resultFields) {
         const a=base.metrics,b=current.metrics;
         rows.push(['模型结果',label,unit,a[key],b[key],difference(a[key],b[key],sameSurface(key,a,b))]);
       }
       download(rows);
     });
-    function update(c,sim,basis,custom) {
-      current=snapshot(c,sim,basis+(!c.calibrated && sim.hit.beyondSample?' · 超出样品实验速度范围':''),custom);
+    function update(c,sim,custom) {
+      current=snapshot(c,sim,custom);
       if(!restored){restore();restored=true;if(base && show.checked) setOverlay(base.sim);}
       render();
     }

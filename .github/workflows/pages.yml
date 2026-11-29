@@ -31,6 +31,13 @@ jobs:
       - name: Run tests
         run: node --test tests/*.test.cjs
 
+      - name: Check the optical, racket and stroke annotation datasets
+        run: |
+          python3 tests/fetch-benchmarks.py "$RUNNER_TEMP/benchmarks"
+          node tests/validate-contacts.cjs "$RUNNER_TEMP/benchmarks/rackets" --check
+          node tests/validate-flight.cjs "$RUNNER_TEMP/benchmarks/flight" --check
+          python3 model/extract-rally-cadence.py "$RUNNER_TEMP/benchmarks/cadence" --check
+
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 

@@ -66,7 +66,7 @@
         (h.after!==h.before?fmt(b):'—')+'</td></tr>').join('')+'</tbody></table>';
   }
   function eventLabel(e) {
-    return e.kind==='table'?(e.normal[2]>.9999?side(e.side)+'落台':'触及台边'):e.kind==='floor'?'落地':'触网';
+    return e.kind==='table'?(!P.isPlayingSurface(e.normal)?'触及台侧':e.normal[2]>.9999?side(e.side)+'落台':'触及台面上沿'):e.kind==='floor'?'落地':'触网';
   }
   function landings(h) {
     const end=rally.attempts[activeStroke+1]?.t??Infinity;
@@ -82,7 +82,8 @@
   }
   function instrumentPanel() {
     const h=rally?.attempts[activeStroke];if(!h) return;
-    const c=h.config;
+    const c=h.config,coverage=P.referenceCoverage(c,-h.contact.vn,h.contact.slip);
+    const warning=coverage.outsideSamples.length?'<p class="rally-help"><span>当前入射条件超出参考样品的标定范围。</span> '+coverage.outsideSamples.map(id=>'#'+id).join(' / ')+'</p>':'';
     if(currentTab==='racket') {
       panel.innerHTML=numberInput('face','触球拍面角',h.face,'°',35,150,.001)+
         numberInput('speed','挥拍速度',h.speed,'m/s',0,16,.001)+
@@ -91,17 +92,18 @@
         '<p class="rally-help">拍面角 90° 为竖直。水平角以击球方朝向对方为 0°。</p>';
     } else if(currentTab==='rubber') {
       const material=P.materials[h.rubber],surface={low:'低摩擦',grip:'涩性',tacky:'黏性'},top={flat:'平顶',round:'圆顶',taper:'锥台'},texture={smooth:'光面',ribbed:'条纹',dotted:'点纹'};
+      const refs=coverage.referenceSamples.map(({id,weight})=>'#'+id+' '+P.references[id][1]+' ('+Number((100*weight).toFixed(2))+'%)');
       panel.innerHTML='<label class="rally-input"><span>胶皮类别</span><select data-rally-setting="rubber">'+
         Object.entries(P.materials).map(([id,m])=>'<option value="'+id+'"'+(h.rubber===id?' selected':'')+'>'+m.name+'</option>').join('')+'</select></label>'+
         numberInput('sponge','海绵厚度',c.sponge,'mm',0,2.5,.1)+numberInput('spongeHard','海绵硬度',c.spongeHard,'ASKER C',10,90,.1)+
         statList([['底板抗弯刚度 EI',fmt(c.bladeEI)+' N·m²'],['面胶厚度 / 硬度',fmt(c.sheet,2)+' mm / '+c.sheetHard+' Shore A'],
           ['胶面特性',surface[c.surface]],['颗粒朝向',material.inward?'向内':'向外'],['颗粒长 / 直径 / 净间距',[c.pipLength,c.diameter,c.gap].map(v=>fmt(v,2)).join(' / ')+' mm'],
           ['颗粒胶料硬度',c.pipHard+' Shore A'],['顶部 / 纹理',top[c.top]+' / '+texture[c.texture]]])+
-        '<p class="rally-help">'+(h.sample?'碰撞参考样品为 '+P.references[h.sample][1]+'。':'此胶皮使用模型参考系数。')+'硬度取模型设定值。</p>';
+        '<p class="rally-help">'+(refs.length?'碰撞参考样品为 '+refs.join(' + ')+'。':'此胶皮使用模型参考系数。')+'硬度取模型设定值。</p>'+warning;
     } else if(currentTab==='impact') {
       panel.innerHTML=impactTable(h)+statList([['法向接近速度',fmt(Math.max(0,-h.contact.vn),2)+' m/s'],
         ['接触点切向滑速',fmt(h.contact.slip,2)+' m/s'],['法向恢复系数 eₙ',fmt(h.response.e,3)],
-        ['切向恢复系数 eₜ',fmt(h.response.et,3)],['动摩擦系数 μ',fmt(h.response.mu,3)]]);
+        ['切向恢复系数 eₜ',fmt(h.response.et,3)],['有效摩擦上限 μ',fmt(h.response.mu,3)]])+warning;
     } else panel.innerHTML=landings(h);
   }
   function selectStroke(i,inFlight) {
@@ -163,7 +165,7 @@
     const endpoints=[rally.points[0],...rally.strokes.map(s=>s.after),...rally.events.map(e=>e.after).filter(Boolean)];
     momentumLimit=Math.max(50,Math.ceil(Math.max(...endpoints.map(s=>Spin.summarize(s).magnitude))/50)*50);
     timeline.max=rally.duration;strokeTable();
-    const endText={net:'触网',floor:'落地前未能接到',table:'未能在规定落台次数内回击',miss:'球与拍面分离',timeout:'飞行时间超出计算窗口'};
+    const endText={net:'触网 · 后续未判定',floor:'落地前未能接到',table:'未能在规定落台次数内回击',miss:'球与拍面分离',timeout:'飞行时间超出计算窗口'};
     $('rally-reset').disabled=!rally.custom;
     const notice=$('rally-edit-status');notice.hidden=!rally.custom;
     notice.textContent=rally.custom?'已重算 · '+rally.strokes.length+' 次触拍'+(rally.endReason?' · '+endText[rally.endReason]:''):'';
@@ -264,7 +266,9 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   $('open-guide').addEventListener('click',stop);
   document.addEventListener('rubberbox:inspect-motion',e=>{
-    if(rally && !$('rally-workspace').hidden) {stop();e.detail.hit=rally.attempts[activeStroke];}
+    if(rally && !$('rally-workspace').hidden) {
+      stop();e.detail.hit=rally.attempts[activeStroke];e.detail.previous=rally.strokes[activeStroke-1];
+    }
   });
   window.addEventListener('rubberbox:language',()=>{
     if(!rally)return;

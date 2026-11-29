@@ -8,6 +8,33 @@
 (() => {
   'use strict';
   const sources={
+    driveCapture:{
+      title:'Huang 等 · 精英大学选手的正反手攻球（2013）',
+      url:'https://isbweb.org/images/conferences/isb-congresses/2013/poster/ps1-12d.pdf',
+      summary:'6 名台湾男子精英大学选手，以 250 Hz 光学系统记录接上旋或下旋发球后直线、斜线攻球。表 1 分别报告出球初速、拍头峰速与向上挥拍时间。'
+    },
+    pipsLift:{
+      title:'Dr. Neubauer · Diamant 中颗粒器材说明',
+      url:'https://www.drneubauer.com/shop.php?cat=2&cat_s=0&lang=en&prod=40'
+    },
+    antiPush:{
+      title:'Dr. Neubauer · A-B-S 2 Soft 器材说明',
+      url:'https://www.drneubauer.com/shop.php?cat=1&cat_s=8&lang=&prod=138'
+    },
+    annotatedGames:{
+      title:'Extended OpenTTGames · 120 fps 逐帧击球标注',
+      url:'https://github.com/moamal01/table_tennis_data/tree/36471a76b969a0340df59258a813bf8214e68e7c',
+      summary:'从 12 场侧视比赛提取相邻异侧击球的时间差，按接球技术合并。只计两拍间有一次落台的回球，接发球要求两次。统计按拍加权，球员水平与器材未知。'
+    },
+    proVideo:{
+      title:'LATTE-MV · 王艺迪对佐藤瞳，原片与三维估计',
+      url:'https://sastry-group.github.io/LATTE-MV/static/videos/ppr_recons1_.mp4#t=2,4.2',
+      summary:'第 2.0 至 4.2 秒，左侧选手引拍后向前挥出并退回，右侧选手在近台低位伸拍迎球。左栏是比赛画面，右栏是单目估计。此剪辑以 15 fps 播放，仅作动作次序参照。'
+    },
+    wttMatch:{
+      title:'WTT · 王艺迪对佐藤瞳，新加坡杯赛女单四分之一决赛',
+      url:'https://www.youtube.com/watch?v=SME86ptr1w0'
+    },
     tabrizi:{
       title:'Tabrizi、Javani、Pashazadeh · 正手挥拍原始数据（2020，V2）',
       url:'https://data.mendeley.com/datasets/b7bc9y232m/2',
@@ -49,7 +76,7 @@
   // first. Repeated swings therefore do not increase an athlete's weight.
   const profiles={
     loop:{
-      label:'正手弧圈',basis:'实球触拍分期 + 挥拍传感器',sourceIds:['topspinTime','tabrizi','topspinHeight'],
+      label:'正手弧圈',basis:'实球触拍分期 + 挥拍传感器',sourceIds:['topspinTime','topspinHeight','tabrizi','annotatedGames','proVideo','wttMatch'],
       pre:.10,post:.20,arc:[.055,-.065],turn:[-16,13,-24,17],
       activity:[.4624,.5399,.7146,.8448,1,.7706,.1178,.0532,.0436],
       imu:{trials:128,players:5,windowMs:[115,205],peakDps:1852.3,peakIqrDps:[1289.2,1929.5]},
@@ -58,21 +85,37 @@
       note:'动作先降低拍心，再向前上方加速。转动节奏取自 5 名职业选手的 128 次无球上旋挥拍，空间幅度随仿真拍速调整。'
     },
     drive:{
-      label:'正手快攻',basis:'正手基本攻影子挥拍',sourceIds:['tabrizi'],
-      pre:.080,post:.1225,arc:[.038,-.018],turn:[-12,10,-16,13],
+      label:'正手快攻',basis:'有球攻球时相 + 正手无球转动记录',sourceIds:['tabrizi','driveCapture'],
+      pre:.170,post:.1225,arc:[.038,-.018],turn:[-12,10,-16,13],
       activity:[.359,.4457,.5586,.7527,1,.5133,.1188,.0481,.0368],
       imu:{trials:195,players:6,windowMs:[80,122.5],peakDps:1353.0,peakIqrDps:[979.0,1779.8]},
       observations:['6 名职业选手的 195 次正手基本攻用于计算角速度曲线。运动员峰值中位数的组中位为 1353 °/s。'],
-      note:'采用基本攻的紧凑转动节奏作为快攻参照。把无球练习的角速度峰对齐到模拟触球，拍速由当前回合设定。'
+      note:'前挥示意取 170 ms，依据实球正手攻球四种条件的向上挥拍均值（162–178 ms）。转动波形与随挥时窗取自正手无球记录，模拟触球对齐波形峰值。'
+    },
+    backhandDrive:{
+      label:'反手快拨与弹击',basis:'有球光学测量 · 反手攻球参照',sourceIds:['driveCapture'],
+      pre:.105,post:.12,arc:[-.038,-.018],turn:[12,-10,16,-13],
+      observations:['6 名精英大学选手的反手攻球，四种来球旋转及线路条件下，向上挥拍阶段的组均值为 100–111 ms。'],
+      note:'预设采用 105 ms 前挥作为近似。研究测量了反手攻球；短颗粒快拨和生胶弹击的握拍、随挥及空间幅度仍为示意。'
+    },
+    pipsLift:{
+      label:'中颗粒托挑',basis:'器材预设 · 动作重建',sourceIds:['pipsLift'],
+      pre:.06,post:.09,arc:[.015,-.018],turn:[-6,4,-8,6],observations:[],
+      note:'按当前设定向前上方托起下旋球。此动作缺少对应的实球姿态和时相测量，前挥、随挥与拍面转动均为示意。'
+    },
+    antiPush:{
+      label:'防弧推送',basis:'器材预设 · 动作重建',sourceIds:['antiPush'],
+      pre:.0825,post:.1775,arc:[.015,0],turn:[-6,4,-8,6],observations:[],
+      note:'按当前设定向前推送，拍速和拍面由操作者指定。此动作缺少对应的球拍传感器记录。'
     },
     chop:{
-      label:'反手削球',basis:'运动员录像分析 + 关节角参照',sourceIds:['chopVideo'],
-      pre:.19,post:.22,arc:[-.070,.090],turn:[17,-11,19,-14],
+      label:'反手削球',basis:'运动员录像分析 + 关节角参照',sourceIds:['chopVideo','proVideo','wttMatch','annotatedGames'],
+      pre:.19,post:.22,arc:[.070,.090],turn:[17,-11,19,-14],
       observations:['三位削球手对强上旋时，研究报道引拍顶点、触球与随挥末的肘角约为 70°、110°、150°。'],
-      note:'从身体左侧较高位置引拍，向前、向下方削球并伸肘。资料给出肘角和运动方向，拍面角与挥拍时长按本回合建模。'
+      note:'录像研究描述了对强上旋时举拍高过左肩，再向前右下方挥拍。模型对向下削上旋的动作以估计肩高作为引拍参考，受手臂长度和拍速限制。未实测每位选手的肩位与拍面角。'
     },
     block:{
-      label:'反手快挡',basis:'有球光学分期',sourceIds:['blockCapture'],
+      label:'反手快挡',basis:'有球光学分期',sourceIds:['blockCapture','annotatedGames'],
       pre:.10,post:.09,arc:[-.012,.012],turn:[5,-4,5,-3],
       observations:['拧拉后接反手快挡的击球阶段为 100 ± 10 ms，随挥为 90 ± 30 ms，数值为 10 人均值 ± 标准差。'],
       note:'以接近来球的短动作迎击，触球后快速收拍。时间参考拧拉之后的反手快挡，当前回合的拍速、幅度随来球变化。'
@@ -84,13 +127,13 @@
       note:'抛球下降后，球拍向侧前下方摩擦。不同选手可用不同随挥产生相近效果，这里展示一种侧下旋发球路径。'
     },
     flick:{
-      label:'台内反手拧拉',basis:'小样本实球光学分期 · 预印本',sourceIds:['flickCapture'],
+      label:'台内反手拧拉',basis:'小样本实球光学分期 · 预印本',sourceIds:['flickCapture','annotatedGames'],
       pre:.06,post:.09,arc:[-.044,.018],turn:[27,-23,32,-26],
       observations:['4 人反手组从引拍末到触球的中位数为 60 ms，触球到随挥末为 90 ms，后者四分位范围 70–90 ms。'],
       note:'台内引拍空间较小，前臂转动带动拍头从侧方绕向前上。此处使用反手拧拉对照组的时相。'
     },
     push:{
-      label:'搓下旋',basis:'正手搓影子挥拍',sourceIds:['tabrizi'],
+      label:'搓下旋',basis:'正手搓影子挥拍',sourceIds:['tabrizi','annotatedGames'],
       pre:.0825,post:.1775,arc:[.015,.022],turn:[-6,4,-8,6],
       activity:[.5218,.6152,.7476,.8471,1,.6101,.1645,.0594,.0436],
       imu:{trials:155,players:6,windowMs:[82.5,177.5],peakDps:962.6,peakIqrDps:[835.4,1030.8]},
@@ -98,7 +141,20 @@
       note:'开放拍面向前下方送切。转动节奏取自无球正手搓的记录，用于近台搓球示意。'
     }
   };
-  const api={profiles,sources};
+  // Q1, median and Q3 rounded to milliseconds; see model/extract-rally-cadence.py.
+  // The hand and technique must match the source label for the receiving stroke.
+  const cadence={
+    loop:{n:217,clips:11,ms:[542,717,825]},chop:{n:10,clips:4,ms:[694,750,790]},
+    block:{n:88,clips:7,ms:[365,396,471]},flick:{n:42,clips:9,ms:[510,683,715]},
+    push:{n:69,clips:9,ms:[683,742,792]}
+  };
+  // Initial ball speed, not peak racket-head velocity. Table 1, Huang et al.
+  // Pairs are mean and SD in m/s; columns are straight and diagonal drives.
+  const driveBallSpeed={
+    drive:{top:[[17.905,1.609],[18.711,1.236]],back:[[15.857,2.031],[17.428,1.057]]},
+    backhandDrive:{top:[[13.546,1.791],[15.244,.773]],back:[[14.202,1.203],[14.288,.815]]}
+  };
+  const api={profiles,sources,cadence,driveBallSpeed};
   if(typeof module!=='undefined'&&module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberStrokeMotionData=api;
 })();

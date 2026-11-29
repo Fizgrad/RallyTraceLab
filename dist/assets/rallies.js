@@ -100,7 +100,11 @@
     while(s.t-start.t<3) {
       const b=P.advance(s,step,P.defaults.air),e=P.nextEvent(s,b);
       const dx=b.p[0]-s.p[0],f=receiveX===null?Infinity:(receiveX-s.p[0])/dx;
-      if(s.p[0]*b.p[0]<=0 && dx!==0) clearance=s.p[2]+(b.p[2]-s.p[2])*(-s.p[0])/dx-P.R-P.TABLE.net;
+      if(s.p[0]*b.p[0]<=0 && dx!==0) {
+        const fNet=-s.p[0]/dx;
+        if(Math.abs(s.p[1]+(b.p[1]-s.p[1])*fNet)<=P.TABLE.netHalf)
+          clearance=s.p[2]+(b.p[2]-s.p[2])*fNet-P.R-P.TABLE.net;
+      }
       if(bounces.length===required && dx*side<0 && f>=0 && f<=1 && (!e||f<e.fraction)) {
         const intercept=planeTime(s,step,f,0,receiveX);
         // In an edited run the receiver still has the nominal reach at the
@@ -111,14 +115,14 @@
         receiveX=null;
       }
       if(!e){s=b;points?.push(s);continue;}
-      const top=e.kind==='table' && e.normal[2]>.999999;
-      s=top||e.kind==='floor'?planeTime(s,step,e.fraction,2,top?P.R:-P.TABLE.height+P.R):
-        P.advance(s,step*e.fraction,P.defaults.air);
+      const impact=P.impactState(s,step,e,P.defaults.air);
+      s=impact.state;
+      const top=e.kind==='table' && P.isPlayingSurface(impact.normal);
       points?.push(s);
-      const entry={kind:e.kind,t:s.t,p:s.p,normal:e.normal,side:s.p[0]<0?-1:1,before:s,after:null};
+      const entry={kind:e.kind,t:s.t,p:s.p,normal:impact.normal,side:s.p[0]<0?-1:1,before:s,after:null};
       events?.push(entry);
       if(!top) return {kind:e.kind,s,bounces,clearance};
-      bounces.push(entry);s=P.tableRebound(s,e.normal,P.defaults);entry.after=s;points?.push(s);
+      bounces.push(entry);s=P.tableRebound(s,impact.normal,P.defaults);entry.after=s;points?.push(s);
       const correctSide=serve && bounces.length===1?side:-side;
       if(entry.side!==correctSide || bounces.length>required) return {kind:'table',s,bounces,clearance};
     }

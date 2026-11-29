@@ -19,7 +19,7 @@
   let startedAt = 0, lastMotion = 0, lastPose = 0, channel = '', lastEngineTime = null;
   let timer = 0, frame = 0, lastReadout = 0, samplePeriod = 0;
   let trail = [], view = 'perspective', routeMode = '', moved = false, centeredUntil = 0;
-  let game = null, gameFrame = 0, serveAt = 0, gameClock = 0, practiceNote = '';
+  let game = null, serveAt = 0, practiceNote = '';
   let epoch=0, shotId=0, displayMode=false, savedSettings=null;
   const pairRole=hash=>hash==='#phone-display'?'display':hash==='#phone-controller'||hash.startsWith('#phone-join=')?'controller':'';
   const mirror=window.RubberLanDisplay.create({
@@ -118,6 +118,10 @@
     timer = setInterval(checkFeed,500);
     render(true);
   }
+  function eventTime(e) {
+    // Older WebKit timestamps can use Unix time instead of the document time origin.
+    return e.timeStamp>1e12 ? e.timeStamp-performance.timeOrigin : e.timeStamp;
+  }
   function orientation(e) {
     if (!listening) return;
     const valid = [e.alpha,e.beta,e.gamma].every(Number.isFinite);
@@ -126,22 +130,23 @@
     // headings have different zeros; switching them would rotate a whole stroke.
     if (valid) {
       channel = e.type;
-      lastPose = performance.now();
+      lastPose = eventTime(e);
     }
-    tracker.orientation(e,e.timeStamp / 1000);
+    tracker.orientation(e,eventTime(e) / 1000);
     queueDraw();
   }
   function motion(e) {
     if (!listening) return;
-    const t = e.timeStamp / 1000;
+    const stamp=eventTime(e),t=stamp/1000;
+    if(!Number.isFinite(t) || (lastEngineTime!==null && t<=lastEngineTime)) return;
+    const dt=lastEngineTime===null?0:t-lastEngineTime;
+    lastEngineTime=t;
     const valid = hasVector(e.acceleration) || (hasVector(e.accelerationIncludingGravity) &&
       Math.hypot(e.accelerationIncludingGravity.x,e.accelerationIncludingGravity.y,e.accelerationIncludingGravity.z) > .1);
     if (valid) {
-      lastMotion = performance.now();
-      const dt = lastEngineTime === null ? 0 : t-lastEngineTime;
+      lastMotion = stamp;
       if (dt>0 && dt<=.22) samplePeriod = samplePeriod ? .90*samplePeriod+.10*dt : dt;
       if (dt>.22) samplePeriod = 0;
-      lastEngineTime = t;
     }
     const state = tracker.motion(e,t);
     if (state.status==='tracking' && state.reason==='ready') {
@@ -150,11 +155,16 @@
       while (trail.length && trail[0].t<cutoff) trail.shift();
       if (!trail.length || t-trail.at(-1).t>=.012) trail.push({t,p:center()});
     } else trail = [];
+    if(game) sampleGame(stamp,valid && state.reason==='ready');
     queueDraw();
   }
   function checkFeed() {
     if (!listening) return;
     const now = performance.now();
+    // A delayed delivery can contain continuous, properly timestamped samples.
+    // While waiting for them, only an already struck, freely flying ball can advance.
+    if(game?.state.phase==='outgoing' && now-lastMotion>500) game.sample(now/1000,null);
+    render(false);
     if (!lastPose && now-startedAt>5000) {
       fail('尚未收到完整的姿态数据。请检查手机的传感器权限或用手机系统浏览器重试。');
     } else if (now-(lastMotion||startedAt)>4500) {
@@ -168,10 +178,10 @@
   function gamePose(now) {
     const s=tracker.state;
     return {center:center(),normal:s.normal,up:s.longAxis,velocity:s.velocity,angularVelocity:s.angularVelocity,
-      valid:listening && s.status==='tracking' && s.reason==='ready' && lastMotion>0 && now-lastMotion<320};
+      valid:listening && s.status==='tracking' && s.reason==='ready' && lastMotion>0 && now-lastMotion<=window.RubberPhoneRally.maxContactInterval*1000};
   }
   function stopGame(note='') {
-    cancelAnimationFrame(gameFrame); gameFrame=0; serveAt=0; gameClock=0;
+    serveAt=0;
     game?.stop();game=null;practiceNote=note;
   }
   function feed() {
@@ -181,41 +191,38 @@
     serveAt=performance.now()+1500;
     if(canvas.getBoundingClientRect().top<0 || canvas.getBoundingClientRect().top>innerHeight*.45)
       canvas.scrollIntoView({block:'start'});
-    gameFrame=requestAnimationFrame(gameTick);
+    render(true);
   }
-  function gameTick(now) {
-    gameFrame=0;
-    if(!game || !listening || workspace.hidden) return;
-    const pose=gamePose(now);
-    if(serveAt && now>=serveAt) {
-      serveAt=0;gameClock=now;
-      if(!pose.valid || !game.start(pose)) {
+  function sampleGame(stamp,valid) {
+    const pose=gamePose(stamp);
+    pose.valid=pose.valid && valid;
+    if(serveAt) {
+      if(stamp<serveAt) return;
+      serveAt=0;
+      if(!pose.valid || !game.start(pose,stamp/1000))
         stopGame('这次发球未开始。把拍移回己方准备位置，等传感器恢复后再发球。');
-        render(true);return;
-      }
-    } else if(!serveAt) {
-      game.step(Math.max(0,(now-gameClock)/1000),pose);gameClock=now;
+    } else {
+      // The physics clock follows each original IMU event even when several
+      // arrive between paints. A renderer (including a LAN peer) only reads it.
+      game.sample(stamp/1000,pose);
     }
-    render(false);
-    if(serveAt || game.state.phase!=='ended') gameFrame=requestAnimationFrame(gameTick);
-    else render(true);
   }
   function localState(now) {
     const s=tracker.state, cm=origin.valueAsNumber;
     return {s,origin:Number.isFinite(cm)?cm:2,phase,message,epoch,shotId,moved,
-      hz:listening && samplePeriod?1/samplePeriod:0,centered:now<centeredUntil,
+      hz:listening && samplePeriod && now-lastMotion<=500?1/samplePeriod:0,centered:now<centeredUntil,
       game:game?.state||null,countdown:serveAt?Math.max(1,Math.ceil((serveAt-now)/1000)):0,
       feed:$('phone-feed').value,rubber:$('phone-rubber').value,practiceNote,
       canServe:gamePose(now).valid && !serveAt && !['incoming','outgoing'].includes(game?.state.phase)};
   }
   function practiceReadouts(f) {
     const tracking=f.s.status==='tracking', state=f.game;
-    const outcome={in:'回球落在对方台内',net:'回球触网',out:'回球出界',miss:'未接到来球',interrupted:'采样中断，请重新发球'};
-    const fault={ownTable:'回球先落在己方台面',floor:'回球直接落地',tableSide:'回球碰到台侧',volley:'来球在己方落台前被截击'};
+    const outcome={in:'回球落在对方台内',net:'触网，后续落点未判定',out:'回球出界',miss:'未接到来球',interrupted:'接球时采样中断，本球未判定。连续采样后可再发球。'};
+    const fault={edge:'触及拍边，缺少拍边碰撞数据，回球未判定。',handle:'触及拍柄，缺少拍柄碰撞数据，回球未判定。',ownTable:'回球先落在己方台面',floor:'回球直接落地',tableSide:'回球碰到台侧',volley:'来球在己方落台前被截击'};
     let phase='待发球',note=tracking ? '拿起手机，在近端准备好后点「发一球」。' : '等待手机球拍完成水平校准。';
     if(f.practiceNote) note=f.practiceNote;
     if(f.countdown) {phase='准备';note='准备接球 · '+f.countdown+' 秒后发球';}
-    else if(state?.phase==='incoming'){phase='来球';note=state.incomingBounce?'已在己方落台，可以挥拍。':'来球正飞向己方，十字标记是预计接球点。';}
+    else if(state?.phase==='incoming'){phase='来球';note=!f.hz?'等待运动样本，来球已暂停。':state.incomingBounce?'已在己方落台，可以挥拍。':'来球正飞向己方，十字标记是预计接球点。';}
     else if(state?.phase==='outgoing'){phase='已触拍';note='回球飞行中。';}
     else if(state?.phase==='ended'){phase='本球结束';note=fault[state.fault]||outcome[state.outcome]||'本球结束，可以再发一球。';}
     setText('phone-game-phase',phase);setText('phone-game-status',note);setText('phone-quick-status',note);
@@ -290,10 +297,11 @@
       s.gyroAvailable ? '已收到陀螺仪数据，等候姿态校正后显示球台坐标系角速度。' :
       '尚未收到完整的三轴陀螺仪读数，当前拍面使用浏览器姿态。');
     const source = s.source==='gravity' ? '由含重力读数扣除重力' : '浏览器线性加速度';
-    setText('phone-source',tracked ? source+' · 位移相对校准点或最近归零点。' : '拍面倾角以屏幕朝上为 0°，竖直为 90°。');
+    const threshold=Number.isFinite(s.restThreshold)?' · 静止加速度阈值 '+s.restThreshold.toFixed(2)+' m/s²':'';
+    setText('phone-source',tracked ? source+threshold+' · 位移相对校准点或最近归零点。' : '拍面倾角以屏幕朝上为 0°，竖直为 90°。');
   }
   function queueDraw() {
-    if (!frame && !gameFrame) frame = requestAnimationFrame(()=>{
+    if (!frame) frame = requestAnimationFrame(()=>{
       frame = 0;
       render(false);
     });

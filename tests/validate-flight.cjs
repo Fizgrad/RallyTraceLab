@@ -1,7 +1,7 @@
 // External SpinDOE flight benchmark. Extract trajectories.zip from
 // https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories
 // ZIP SHA-256: c2a5e0597117c5af59d0e56a95aa3e35f541ad255b3e2687d92dc3e0c5fb5474
-// then run: node site/tests/validate-flight.cjs /path/to/extracted/csvs
+// then run: node tests/validate-flight.cjs /path/to/extracted/csvs
 // Method and measurement setup: https://arxiv.org/abs/2303.03879, section V.
 // This uses the published position + pre-bounce spin files. No model parameter
 // is fitted or optimized. The launcher table has no raised net in the published
@@ -14,55 +14,9 @@ if(!dir) throw Error('Pass the directory containing SpinDOE index.csv and number
 const {length,minus,lerp}=P.vec;
 const read=(f,sep)=>fs.readFileSync(path.join(dir,f),'utf8').trim().split(/\r?\n/).map(line=>line.split(sep));
 const index=read('index.csv',',').slice(1).map(row=>row.map(Number));
-const table=[[-P.TABLE.halfLength,-P.TABLE.halfWidth,-.025],[P.TABLE.halfLength,P.TABLE.halfWidth,0]];
-// Proper rotation between the published table frame and RubberBox. Z origin
-// is used as published, without vertical recalibration from evaluation shots.
+const {regression,bounceObservation,observedAt,predict}=require('../dist/assets/optical-flight.js');
+const mean=a=>a.reduce((sum,value)=>sum+value,0)/a.length;
 const rotate=([x,y,z])=>[-y,x,z];
-const mean=a=>a.reduce((s,x)=>s+x,0)/a.length;
-function regression(points) {
-  const t=mean(points.map(s=>s.t));
-  const p=[0,1,2].map(i=>mean(points.map(s=>s.p[i])));
-  const dt2=points.reduce((sum,s)=>sum+(s.t-t)**2,0);
-  const v=p.map((p0,i)=>points.reduce((sum,s)=>sum+(s.t-t)*(s.p[i]-p0),0)/dt2);
-  return {t,p,v};
-}
-function bounceObservation(track) {
-  // First resolved V-shaped reversal within the table and 8 cm of its plane.
-  // Require dense descending and ascending samples; no model residual filter.
-  for(let i=2;i<track.length-2;i++) {
-    const a=track.slice(i-2,i+3),p=a[2].p,z=a.map(s=>s.p[2]);
-    if(Math.abs(p[0])>P.TABLE.halfLength || Math.abs(p[1])>P.TABLE.halfWidth || Math.abs(z[2])>.08) continue;
-    if(z[0]>z[1] && z[1]>=z[2] && z[2]<z[3] && z[3]<z[4] && a.every((s,j)=>!j || s.t-a[j-1].t<=.02)) return i;
-  }
-  return null;
-}
-function observedAt(track,t) {
-  const j=track.findIndex(s=>s.t>=t);
-  if(j<1) return null;
-  const a=track[j-1],b=track[j];
-  if(b.t-a.t>.02) return null;
-  return a.p.map((x,i)=>lerp(x,b.p[i],(t-a.t)/(b.t-a.t)));
-}
-function predict(start,end) {
-  let s=start,bounce=null,plane=null;
-  while(s.t<end-1e-9) {
-    const step=Math.min(P.STEP,end-s.t),next=P.advance(s,step,P.defaults.air);
-    if(!plane && s.p[2]>=P.R && next.p[2]<P.R) {
-      const fraction=(P.R-s.p[2])/(next.p[2]-s.p[2]);
-      plane=P.advance(s,step*fraction,P.defaults.air).p;
-    }
-    const evt=P.sweepBox(s.p,next.p,table);
-    if(!evt){s=next;continue;}
-    const dt=step*evt.fraction,impact=P.advance(s,dt,P.defaults.air);
-    // A vertical upper-face hit is the scored class; if the prediction misses,
-    // the ballistic path is still scored at the observed post-bounce timestamp.
-    if(evt.normal[2]<=.01) return {s:null,bounce,plane};
-    if(!bounce) bounce=impact;
-    const rebound=P.tableRebound(impact,evt.normal,P.defaults);
-    s=P.advance(rebound,step-dt,P.defaults.air);
-  }
-  return {s,bounce,plane};
-}
 const metrics={free100:[],free100BeyondInput:[],landingXY:[],landingTime:[],post100:[],observedBounceZ:[]};
 const missed=[];
 const counts={files:0,invalidTime:0,resolved:0,eligible:0,predictedBounces:0,post100Observed:0,post100Terminal:0};
@@ -114,5 +68,17 @@ function summary(values) {
   const quantile=q=>{const i=(sorted.length-1)*q;return lerp(sorted[Math.floor(i)],sorted[Math.ceil(i)],i%1);};
   return {n:values.length,mean:mean(values),median:quantile(.5),p90:quantile(.9)};
 }
-console.log(JSON.stringify({counts,missed,units:{position:'m',time:'s'},metrics:Object.fromEntries(
-  Object.entries(metrics).map(([key,values])=>[key,summary(values)]))},null,2));
+const report=Object.fromEntries(Object.entries(metrics).map(([key,values])=>[key,summary(values)]));
+if(process.argv.includes('--check')) {
+  const assert=require('node:assert/strict');
+  assert.deepEqual([counts.files,counts.invalidTime,counts.resolved,counts.eligible,counts.post100Observed],[232,4,152,148,135]);
+  assert.ok(counts.predictedBounces>=143 && counts.post100Terminal===0,'Flight coverage regressed');
+  for(const [name,minCount,medianMax,p90Max] of [
+    ['free100BeyondInput',77,.026,.067],['landingXY',143,.080,.190],['post100',135,.090,.190],
+    ['landingTime',143,.012,.028]
+  ]) {
+    const m=report[name];
+    assert.ok(m.n>=minCount && m.median<=medianMax && m.p90<=p90Max,name+' release tolerance exceeded');
+  }
+}
+console.log(JSON.stringify({counts,missed,units:{position:'m',time:'s'},metrics:report},null,2));

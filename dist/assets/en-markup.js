@@ -168,7 +168,7 @@ RubberI18n.add({
   "结束练习": "End practice",
   "等待手机球拍完成水平校准。": "Waiting for the phone racket to finish level calibration.",
   "怎样读位移": "Understanding displacement",
-  "位置由线性加速度积分估计，适合看一次短挥拍。连续挥动会积累漂移。把手机移回起始位置并停稳，点「位移归零」可重新对齐。": "Position is estimated by integrating linear acceleration. It works best for a single short swing. Drift accumulates over successive swings. Return the phone to its starting position, hold still and select “Reset position” to realign.",
+  "手机估计一次短挥拍的相对位移。静止阈值取校准噪声均方根的三倍，线性加速度和扣除重力两种模式的下限分别为 0.03 和 0.06 m/s²。很慢的移动可能被当作静止，连续挥拍会积累漂移。把手机移回起点并停稳后可归零。接球时若相邻运动样本间隔超过 50 ms，本球停止判定。": "The phone estimates relative displacement over a short swing. The rest threshold is three times the RMS calibration noise, with a floor of 0.03 m/s² for linear acceleration and 0.06 m/s² when subtracting gravity. Very slow motion can register as rest, and drift accumulates across swings. To reset position, return the phone to the starting point and hold still. A gap longer than 50 ms between motion samples during the incoming flight ends the attempt without a result.",
   "查看轨迹": "View trajectory",
   "触球坐标": "Contact coordinates",
   "原点在台面中心。X 向对方，Y 沿台宽，Z 向上。": "The origin is the center of the tabletop. X points toward your opponent, Y runs across the table and Z points up.",
@@ -225,7 +225,7 @@ RubberI18n.add({
   "球径 40 mm、质量 2.7 g，球台为 2.74 m × 1.525 m，网高 15.25 cm。程序以 1/480 秒为步长，用四阶 Runge–Kutta 法积分重力、阻力与马格努斯力。气动系数随速度和自旋变化，自旋在每段短暂自由飞行中取常量。": "The ball has a 40 mm diameter and a mass of 2.7 g. The table measures 2.74 m × 1.525 m and the net is 15.25 cm high. A fourth-order Runge–Kutta integrator advances the ball under gravity, drag and the Magnus force in steps of 1/480 s. Aerodynamic coefficients vary with speed and spin. Spin is held constant within each short segment of free flight.",
   "碰拍与碰台按薄壁空心球的转动惯量计算法向和切向冲量，并考虑接触点的滑动。球台以 30 cm 自由落球约回弹 23 cm 为参考。反弹时，球底接触点的滑动方向决定摩擦冲量的方向。用碰台后的速度和三轴自旋继续积分，可观察前冲、减速和侧向弯曲。程序检测球体与台面、台边、球网及地面的首次接触，触网时结束本次计算。": "Racket and table contacts use the moment of inertia of a thin spherical shell to calculate normal and tangential impulses, accounting for slip at contact. A ball dropped 30 cm and rebounding about 23 cm provides the table’s bounce reference. The sliding direction at the bottom of the ball determines the direction of the friction impulse. Flight integration continues with the post-bounce velocity and three-axis spin, showing forward kick, deceleration or lateral curvature. The simulation detects first contact with the tabletop, table edge, net and floor. Net contact ends the calculation.",
   "实验基准与误差": "Experimental benchmark and error",
-  "十组球拍的参考接触系数由公开训练集的 6,490 次触拍拟合。按入射法向速度和接触点滑动速度插值，用线动量和角动量共同估计切向冲量。底板法向的自旋阻尼另取参考值。": "Reference contact coefficients for ten racket setups were fitted to 6,490 impacts from the public training set. The model interpolates by incoming normal speed and slip speed at the contact point and estimates tangential impulse from linear and angular momentum together. Spin damping about the normal to the blade uses a separate reference value.",
+  "十组球拍的参考接触系数由公开训练集的 6,490 次触拍拟合。按入射法向速度和接触点滑动速度插值，用线动量和角动量共同估计切向冲量。绕拍面法向的自旋采用经验保留率，并用摩擦系数、法向冲量与球半径限制可传递的角冲量。擦边趋于零载荷时，法向自旋损失也趋于零。": "Reference contact coefficients for ten racket setups were fitted to 6,490 impacts from the public training set. The model interpolates by incoming normal speed and slip speed at the contact point and estimates tangential impulse from linear and angular momentum together. Spin about the racket normal uses an empirical retention factor. Friction, normal impulse and ball radius bound the angular impulse, so spin loss tends to zero as a grazing impact unloads.",
   "在作者单独保留的 1,623 次触拍上，拍迹实验室的平均出球速度矢量误差为": "On the 1,623 impacts held out by the authors, RallyTrace Lab’s mean outgoing velocity vector error was",
   "，平均自旋矢量误差为": ", and its mean spin vector error was",
   "4.46 转/秒": "4.46 rev/s",
@@ -270,4 +270,10 @@ RubberI18n.add({
   "X（m）": "X (m)",
   "Y（m）": "Y (m)",
   "Z（m）": "Z (m)"
+});
+
+window.RubberI18n.add({
+  '球馆训练中怎样使用这些误差':'Using these errors in practice',
+  '教练可以固定来球、站位和拍速，每次只改变一个变量，再比较落点、过网高度和出球自旋。两个器材预设相差几厘米时，先用本馆同一台球台和球拍采集重复来球。当前落点误差是发球机数据上的观测结果，不能直接当作两块胶皮差值的误差界限。':'Keep the feed, stance and racket speed fixed and vary one setting to compare landing, clearance and spin. When two equipment presets differ by only a few centimetres, repeat the shots on the same table with the actual rackets. The measured launcher errors do not bound the difference between two rubbers.',
+  '复核自己的球路时，先用已知长度独立校准相机和台面位置，再同步记录球心与自旋。导入时把原点放在台面中心，保留触台前至少九帧。模型使用最初七帧，其余帧用于检查，近台边的漏判也应保留。实测样本中，首次落台帧的球心 Z 中位数为 −2 mm；模型平面触台时球心为 +20 mm。坐标与采样差异会影响落点时刻。':'Calibrate cameras and table geometry against known lengths before collecting synchronized ball centres and spin. Put the origin at tabletop centre and keep at least nine frames before impact. The first seven initialize the model. Use the remaining frames to evaluate it, including misses at the boundary. In the benchmark the median recorded centre Z at the bounce frame is −2 mm, while model contact with the flat top occurs at +20 mm. Frame timing and spatial calibration affect the apparent impact time.'
 });

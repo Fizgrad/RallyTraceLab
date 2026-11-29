@@ -51,7 +51,9 @@ RubberI18n.add({
   '运动数据已中断。把手机平放，重新开始校准。':'Motion readings stopped. Lay the phone flat and restart calibration.',
   '尚未收到加速度读数。请在装有运动传感器的手机上打开，并检查浏览器权限。':'No acceleration readings yet. Open this page on a phone with motion sensors and check browser permissions.',
   '这次发球未开始。把拍移回己方准备位置，等传感器恢复后再发球。':'The feed did not start. Return the racket to your ready position and feed again once sensor readings resume.',
-  '回球落在对方台内':'Return landed on the far side', '回球触网':'Return hit the net', '回球出界':'Return went long or wide', '未接到来球':'Missed the incoming ball', '采样中断，请重新发球':'Sensor readings stopped. Feed again.',
+  '回球落在对方台内':'Return landed on the far side', '等待运动样本，来球已暂停。':'Incoming ball paused while waiting for motion samples.', '触网，后续落点未判定':'Net contact. The subsequent landing is undetermined.', '回球出界':'Return went long or wide', '未接到来球':'Missed the incoming ball', '接球时采样中断，本球未判定。连续采样后可再发球。':'Sensor readings were interrupted before contact. Resume continuous sampling and feed again.',
+  '触及拍边，缺少拍边碰撞数据，回球未判定。':'Blade edge contact. The rebound is undetermined because edge impact data are unavailable.',
+  '触及拍柄，缺少拍柄碰撞数据，回球未判定。':'Handle contact. The rebound is undetermined because handle impact data are unavailable.',
   '回球先落在己方台面':'Return bounced on your side first', '回球直接落地':'Return hit the floor before the table', '回球碰到台侧':'Return hit the side of the table', '来球在己方落台前被截击':'Volley before the ball bounced on your side',
   '待发球':'Ready to feed', '拿起手机，在近端准备好后点「发一球」。':'Pick up your phone. When you are ready at the near end, tap “Feed a ball”.', '等待手机球拍完成水平校准。':'Waiting for the phone racket to finish level calibration.',
   '准备':'Get ready', '已在己方落台，可以挥拍。':'The ball has bounced on your side. Swing now.', '来球正飞向己方，十字标记是预计接球点。':'The ball is approaching. The cross marks the expected contact point.',
@@ -67,7 +69,7 @@ RubberI18n.add({
   '陀螺仪已接入 · 快速转动时用角速度跟随拍面，再用姿态读数校正。':'Gyroscope connected. Angular velocity tracks fast racket turns; orientation readings correct the estimate.',
   '已收到陀螺仪数据，等候姿态校正后显示球台坐标系角速度。':'Gyroscope readings received. Waiting for orientation correction before displaying angular velocity in table coordinates.',
   '尚未收到完整的三轴陀螺仪读数，当前拍面使用浏览器姿态。':'No complete three-axis gyroscope readings yet. Racket orientation currently uses the browser’s orientation estimate.',
-  '由含重力读数扣除重力':'Gravity removed from measured acceleration', '浏览器线性加速度':'Browser linear acceleration',
+  '静止加速度阈值':'Rest acceleration threshold', '由含重力读数扣除重力':'Gravity removed from measured acceleration', '浏览器线性加速度':'Browser linear acceleration',
   '位移相对校准点或最近归零点。':'Displacement is relative to the calibration point or the latest position reset.',
   '拍面倾角以屏幕朝上为 0°，竖直为 90°。':'Racket tilt is 0° with the screen face up and 90° when vertical.',
   '已离开手机球拍。再次使用时，请重新水平校准。':'You left Phone racket. Recalibrate on a level surface when you return.',
@@ -78,3 +80,5 @@ RubberI18n.add({
 });
 RubberI18n.rule(/^准备接球 · ([\d.]+) 秒后发球$/, (_, n) => 'Get ready · Ball feeds in ' + n + ' s');
 RubberI18n.rule(/^触拍后 (.+)$/, (_, value) => 'After contact · ' + value);
+
+window.RubberI18n.add({'静止和直线匀速运动都可能读出零线性加速度。手机惯性传感器无法独立区分两者，也无法给出球馆中的绝对位置。':'Both rest and constant-velocity motion can produce zero linear acceleration. Phone inertial sensors alone cannot distinguish the two or establish absolute position in the hall.'});

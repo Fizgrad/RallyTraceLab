@@ -2,6 +2,44 @@
   'use strict';
   const I=window.RubberI18n;
   I.add({
+    '录像研究描述了对强上旋时举拍高过左肩，再向前右下方挥拍。模型对向下削上旋的动作以估计肩高作为引拍参考，受手臂长度和拍速限制。未实测每位选手的肩位与拍面角。':'In video analysis, choppers raised the racket above the left shoulder against heavy topspin before swinging forward, right and down. The model uses estimated shoulder height as a preparation reference for downward chops against topspin, subject to reach and racket speed. Individual shoulder position and face angle are unmeasured.',
+    '设定时刻':'Intended time','设定时刻前':'Before intended time',
+    '此设定未触球。亮线标记拍心，0 ms 为设定的击球时刻。':'The racket misses. The bright line follows the racket center, with the intended contact time at 0 ms.',
+    '此预设按直线列的出球速度调参。其与研究值的接近程度不能用于独立验证。':'This preset was tuned to the down-the-line outgoing speed. Agreement with that target cannot independently validate the model.',
+    '触球时拍心速度':'Racket-center speed at contact',
+    '文献直线组拍头峰速为 17.18 ± 0.73 m/s。模型显示触球瞬间拍心的平移速度，测点和时刻不同。':'The study reported peak racket-head speed of 17.18 ± 0.73 m/s for the down-the-line forehand. The simulation reports translation of the racket center at impact, a different point and instant.',
+    '文献直线组拍头峰速为 14.62 ± 1.45 m/s。模型显示触球瞬间拍心的平移速度，测点和时刻不同。':'The study reported peak racket-head speed of 14.62 ± 1.45 m/s for the down-the-line backhand. The simulation reports translation of the racket center at impact, a different point and instant.',
+    '模拟前挥时长受当前拍速和固定肩位的可用臂展限制。':'The model limits forward-swing duration using the current racket speed and the reach of a fixed shoulder.',
+    '引拍末拍心距地':'Racket height at end of backswing','触球拍心距地':'Racket height at contact',
+    '高度参照来自 10 名意大利国家级选手的斜线正手。研究以引拍最远点识别引拍末，以拍心速度峰近似触球。':'The height reference is the crosscourt forehand of ten Italian national-level players. The study identified maximum backswing by distance and approximated ball contact by peak racket-center speed.',
+    '与实球测量对照':'Comparison with real-ball measurements','指标':'Measure','当前仿真':'Simulation','实球参照':'Measured reference',
+    '所选击球的仿真值':'Values for your selected stroke','动作库示例的仿真值':'Values for the library example',
+    '前挥至触球':'Forward swing to contact','触球至随挥末':'Contact to end of follow-through','出球初速':'Outgoing ball speed','上一拍至本拍':'Time since opponent contact',
+    '上述时相用于设定模型。与研究数值一致仅说明使用了该参照。':'These phase timings were used to set the model. Agreement with them reflects that calibration.',
+    '实测时间为四个条件下向上挥拍的组均值范围。模型以前挥窗近似此阶段。':'The measured range spans group means for the upswing under four conditions. The model approximates this phase with its forward swing.',
+    '研究条件为接上旋发球，按直线、斜线列出均值及标准差。':'Topspin serves in the experiment. Values are mean ± SD for down-the-line and crosscourt drives, respectively.',
+    '研究条件为接下旋发球，按直线、斜线列出均值及标准差。':'Backspin serves in the experiment. Values are mean ± SD for down-the-line and crosscourt drives, respectively.',
+    '参照组使用精英大学选手的进攻强度，当前用力、胶皮与线路由仿真指定。':'The reference group consisted of elite collegiate attackers. Your simulation sets its own effort, rubber and shot direction.',
+    '此来球的旋转与实验的上旋、下旋分组不匹配。':'This incoming spin falls outside the topspin and backspin conditions in the experiment.',
+    '此球缺少对手触拍时刻，无法计算两拍间隔。':'The previous opponent contact is unavailable for this ball.',
+    '此设定未触球，动作时相以设定的击球时刻为零。':'The racket misses the ball in this setup. The model phases use the intended contact time.',
+    '此技术缺少相同时刻、相同指标的实球数值，见资料说明。':'The linked sources do not supply a matching real-ball measurement for this technique.',
+    'Huang 等 · 精英大学选手的正反手攻球（2013）':'Huang et al. · Forehand and backhand drives by elite collegiate players (2013)',
+    '6 名台湾男子精英大学选手，以 250 Hz 光学系统记录接上旋或下旋发球后直线、斜线攻球。表 1 分别报告出球初速、拍头峰速与向上挥拍时间。':'Six elite male collegiate players in Taiwan returned topspin and backspin serves down the line and crosscourt in a 250 Hz optical study. Table 1 reports initial ball speed, peak racket-head speed and upswing duration separately.',
+    'Extended OpenTTGames · 120 fps 逐帧击球标注':'Extended OpenTTGames · Frame-labeled contacts at 120 fps',
+    '从 12 场侧视比赛提取相邻异侧击球的时间差，按接球技术合并。只计两拍间有一次落台的回球，接发球要求两次。统计按拍加权，球员水平与器材未知。':'Successive contacts on opposite sides were timed across 12 side-view matches and grouped by the receiving stroke. We required one intervening bounce for returns and two for serve receives. Statistics pool stroke pairs. Player level and equipment are unknown.',
+    'LATTE-MV · 王艺迪对佐藤瞳，原片与三维估计':'LATTE-MV · Wang Yidi vs Hitomi Sato, broadcast and 3D estimate',
+    '第 2.0 至 4.2 秒，左侧选手引拍后向前挥出并退回，右侧选手在近台低位伸拍迎球。左栏是比赛画面，右栏是单目估计。此剪辑以 15 fps 播放，仅作动作次序参照。':'At 2.0–4.2 s the player on the left draws back, swings forward and recovers. The player on the right reaches from a low stance close to the table. The left panel shows the broadcast and the right a monocular reconstruction. The 15 fps edit illustrates movement order.',
+    'WTT · 王艺迪对佐藤瞳，新加坡杯赛女单四分之一决赛':'WTT · Wang Yidi vs Hitomi Sato, Cup Finals Singapore quarterfinal',
+    '有球攻球时相 + 正手无球转动记录':'Real-ball drive timing and forehand shadow-swing rotation',
+    '前挥示意取 170 ms，依据实球正手攻球四种条件的向上挥拍均值（162–178 ms）。转动波形与随挥时窗取自正手无球记录，模拟触球对齐波形峰值。':'The 170 ms forward swing approximates mean upswing times of 162–178 ms across four real-ball forehand drive conditions. Rotation and follow-through timing use forehand shadow swings, with the waveform peak aligned to simulated contact.',
+    '反手快拨与弹击':'Backhand drive and punch','有球光学测量 · 反手攻球参照':'Real-ball optical reference for backhand drives',
+    '6 名精英大学选手的反手攻球，四种来球旋转及线路条件下，向上挥拍阶段的组均值为 100–111 ms。':'In six elite collegiate players, backhand-drive mean upswing times spanned 100–111 ms across four spin and placement conditions.',
+    '预设采用 105 ms 前挥作为近似。研究测量了反手攻球；短颗粒快拨和生胶弹击的握拍、随挥及空间幅度仍为示意。':'The preset approximates the forward swing with 105 ms. The study measured backhand drives. Grip, follow-through and amplitude for short-pip drives and punches are illustrative.',
+    '中颗粒托挑':'Medium-pip lift','防弧推送':'Antispin active push','器材预设 · 动作重建':'Equipment preset with a modeled stroke',
+    '按当前设定向前上方托起下旋球。此动作缺少对应的实球姿态和时相测量，前挥、随挥与拍面转动均为示意。':'The racket lifts backspin forward and up using your settings. The forward swing, follow-through and racket rotation are illustrative because matching real-ball pose and timing measurements are unavailable.',
+    '按当前设定向前推送，拍速和拍面由操作者指定。此动作缺少对应的球拍传感器记录。':'The racket pushes forward using the specified speed and face angle. No matching racket-sensor recording is available for this stroke.',
+    'Dr. Neubauer · Diamant 中颗粒器材说明':'Dr. Neubauer · Diamant medium-pips equipment guide','Dr. Neubauer · A-B-S 2 Soft 器材说明':'Dr. Neubauer · A-B-S 2 Soft equipment guide',
     '正手弧圈对拉':'Forehand counterloop rally',
     '双方以连续的前上挥拍拉出上旋。':'Both players swing forward and upward to trade topspin loops.',
     '反手削球对弧圈':'Backhand chop against the loop',
@@ -30,7 +68,7 @@
     '低摩擦':'Low friction','涩性':'Grippy','黏性':'Tacky','平顶':'Flat','圆顶':'Rounded','锥台':'Truncated cone','光面':'Smooth','条纹':'Ribbed','点纹':'Dotted',
     '此胶皮使用模型参考系数。硬度取模型设定值。':'This rubber uses reference model coefficients. Hardness is a model input.',
     '法向接近速度':'Normal approach speed','接触点切向滑速':'Tangential slip speed at contact',
-    '法向恢复系数 eₙ':'Normal restitution eₙ','切向恢复系数 eₜ':'Tangential restitution eₜ','动摩擦系数 μ':'Kinetic friction μ',
+    '法向恢复系数 eₙ':'Normal restitution eₙ','切向恢复系数 eₜ':'Tangential restitution eₜ','有效摩擦上限 μ':'Effective friction limit μ',
     '暂停回合':'Pause rally','播放回合':'Play rally','标准':'Standard','加长':'Extended',
     '落地前未能接到':'No return before the ball reached the floor','未能在规定落台次数内回击':'No return within the allowed table bounces',
     '飞行时间超出计算窗口':'Flight exceeded the simulation time limit','下载原预设 MP4':'Download original preset MP4','下载预设 MP4':'Download preset MP4',
@@ -77,6 +115,7 @@
     'Iino 等 · 国际级与大学选手发球动作捕捉（2021）':'Iino et al. · Motion capture of serves by international and university players (2021)',
     '5 名退役国际精英与 8 名大学选手各发三种球。研究以 200 Hz 记录动作，用 2000 Hz 摄影定位触球，并分别分析触球前与随挥。':'Five retired international elite players and eight university players each performed three serves. Motion capture ran at 200 Hz, and 2,000 Hz video identified contact. The researchers analyzed pre-contact motion and follow-through separately.'
   });
+  I.rule(/^视频标注 · (\d+) 拍 \/ (\d+) 场。参考值为中位数，括号为四分位范围；每帧 8.33 ms。$/,(_,n,g)=>'Video annotations cover '+n+' stroke pairs in '+g+' matches. Values show the median with the interquartile range in parentheses. Each frame spans 8.33 ms.');
   I.rule(/^第 (\d+) 拍\s{2,}([\d.]+ s)$/,(_,n,clock)=>'Stroke '+n+'    '+clock);
   I.rule(/^(定位)?第 (\d+) 拍 · (近方|远方) · (.+)$/,(_,jump,n,side,stroke)=>(jump?'Jump to stroke ':'Stroke ')+n+' · '+I.t(side)+' · '+I.t(stroke));
   I.rule(/^第 (\d+) 拍 · 飞行$/,(_,n)=>'Stroke '+n+' · In flight');
@@ -85,8 +124,10 @@
   I.rule(/^已重算 · (\d+) 次触拍(?: · (.+))?$/,(_,n,why)=>'Recalculated · '+n+' contacts'+(why?' · '+I.t(why):''));
   I.rule(/^碰撞参考样品为 (.+)。硬度取模型设定值。$/,(_,rubber)=>'Reference rubber for impact: '+I.t(rubber)+'. Hardness is a model input.');
   I.rule(/^(.+)，([\d.]+) 秒$/,(_,phase,t)=>I.t(phase)+', '+t+' s');
-  I.rule(/^(角速度峰|触拍)(后|前) (\d+) 毫秒$/,(_,event,side,ms)=>ms+' ms '+(side==='前'?'before ':'after ')+(event==='触拍'?'contact':'peak angular speed'));
+  I.rule(/^(角速度峰|触拍|设定时刻)(后|前) (\d+) 毫秒$/,(_,event,side,ms)=>ms+' ms '+(side==='前'?'before ':'after ')+(event==='触拍'?'contact':event==='设定时刻'?'the intended contact time':'peak angular speed'));
   I.rule(/^职业组无球练习 #(\d+) · 100 Hz 实录。拍心固定，亮线标记拍尖；0 ms 对齐角速度峰。$/,(_,id)=>'Professional shadow swing #'+id+', recorded at 100 Hz. The racket center stays fixed. The bright line follows the tip. Peak angular speed is at 0 ms.');
   I.rule(/^(\d+) 名职业选手，(\d+) 次挥拍。曲线按组内典型峰值 (\d+) °\/s 换算，0 ms 为无球练习的角速度峰。$/,(_,players,trials,peak)=>players+' professionals, '+trials+' swings. The curve is scaled to the group’s typical peak of '+peak+' °/s. The shadow-swing angular speed peaks at 0 ms.');
   I.rule(/^(位置待修正|击球点|设定位置) · (台面下|台面上|台面) ([\d.]+) cm$/,(_,kind,where,cm)=>I.t(kind)+' · '+(where==='台面'?'At table level':cm+' cm '+(where==='台面下'?'below':'above')+' table'));
 })();
+
+window.RubberI18n.add({'触及台面上沿':'Upper table edge'});

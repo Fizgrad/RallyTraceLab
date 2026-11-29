@@ -172,7 +172,7 @@
     worlds.set(rally,world);return world;
   }
   function ring(c,ctx,event,radius,color,z=.002) {
-    const [x,y]=event.p,points=[];
+    const [x,y]=event.normal?minus(event.p,scale(event.normal,P.R)):event.p,points=[];
     if(c.hiddenBelowTop([x,y,z]))return;
     for(let j=0;j<=32;j++)points.push(c.project([x+radius*Math.cos(TAU*j/32),y+radius*Math.sin(TAU*j/32),z]));
     line(ctx,points,color,2.3);
@@ -209,7 +209,7 @@
     const {c}=state,ctx=startFrame(canvas,state),time=clamp(t,0,rally.duration);
     const index=rally.strokes.findLastIndex(s=>s.t<=time),shot=rally.strokes[index]||rally.strokes[0];
     const side=index<0?(rally.toss?-1:1):shot.side,col=colors[side],thisShot=index<0?undefined:shot;
-    const bounceEvents=rally.events.filter(e=>e.kind==='table'&&e.t>=(index<0?0:shot.t)&&e.t<(rally.strokes[index+1]?.t??Infinity));
+    const bounceEvents=rally.events.filter(e=>e.kind==='table'&&P.isPlayingSurface(e.normal)&&e.t>=(index<0?0:shot.t)&&e.t<(rally.strokes[index+1]?.t??Infinity));
     for(const f of state.flights) if(f.shot===thisShot) {
       ctx.save();ctx.globalAlpha=f.start>time?.45:.76;
       trace(c,ctx,f.points,col,f.afterBounce?2.2:2.7,f.afterBounce?[5,5]:[]);ctx.restore();
@@ -274,7 +274,7 @@
       trace(c,ctx,history.filter(s=>s.t===undefined||s.t<=hitAt).map(s=>s.p||s),'#ffbb90',2.4);
       if(game.hit)trace(c,ctx,[game.hit.p,...history.filter(s=>s.t>hitAt).map(s=>s.p)],colors[-1],2.5);
       for(const e of game.landings||[game.incomingBounce,game.landing]) if(e) {
-        if(e.normal && e.normal[2]<.99)continue;
+        if(e.normal && !P.isPlayingSurface(e.normal))continue;
         ring(c,ctx,e,.043,e===game.landing?colors[-1]:'#ffd7af',e.kind==='floor'?-T.height+.002:.002);
       }
     }

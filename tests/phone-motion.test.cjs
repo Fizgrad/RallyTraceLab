@@ -224,3 +224,17 @@ test('a late fused orientation replaces previous prediction; only the fractional
   assert.equal(tr.state.gyroAvailable,false);
   near(tr.state.normal,[0,0,1]);
 });
+
+test('calibration distinguishes a slow 10 cm translation from measured stationary noise',()=>{
+  const tr=calibrated();
+  assert.equal(tr.state.restThreshold,.03);
+  for(let i=1;i<=200;i++)tr.motion(linear([0,i<=100?.1:-.1,0]),1.3+i/100);
+  tr.motion(linear(zero),3.31);
+  near(tr.state.position,[.1,0,0],1e-6);near(tr.state.velocity,zero);
+
+  const noisy=new Tracker();noisy.start();noisy.orientation(faceUp,0);
+  for(let i=0;i<=150;i++) noisy.motion(linear([i%2?.06:-.06,0,0]),i/100);
+  assert.ok(Math.abs(noisy.state.restThreshold-.18)<.001);
+  for(let i=151;i<230;i++) noisy.motion(linear([0,i%2?.09:-.09,0]),i/100);
+  assert.equal(noisy.state.still,true);near(noisy.state.position,zero);
+});

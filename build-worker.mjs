@@ -8,7 +8,7 @@ import {fileURLToPath} from 'node:url';
 const root = fileURLToPath(new URL('.',import.meta.url));
 const dist = join(root,'dist');
 const types = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8',
-  '.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.mp4':'video/mp4'};
+  '.css':'text/css; charset=utf-8','.txt':'text/plain; charset=utf-8','.svg':'image/svg+xml','.jpg':'image/jpeg','.mp4':'video/mp4'};
 const paths = ['index.html'];
 for (const dir of ['assets','videos']) {
   for (const entry of (await readdir(join(dist,dir),{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name,'en')))

@@ -48,9 +48,14 @@
     const trace=oldAxes.reduce((sum,axis,i)=>sum+dot(axis,newAxes[i]),0);
     return Math.acos(Math.max(-1,Math.min(1,(trace-1)*.5)))/DEG;
   }
+  function restThreshold(sumSquares,samples,bias,floor) {
+    if(!bias || !samples) return null;
+    const rms=Math.sqrt(Math.max(0,sumSquares/samples-dot(bias,bias)));
+    return Math.max(floor,3*rms);
+  }
   function initialState() {
     return {status:'idle',reason:'idle',progress:0,position:zero(),velocity:zero(),acceleration:zero(),
-      normal:[0,0,1],longAxis:[1,0,0],rightAxis:[0,-1,0],still:false,source:null,
+      normal:[0,0,1],longAxis:[1,0,0],rightAxis:[0,-1,0],still:false,source:null,restThreshold:null,
       gyroAvailable:false,angularVelocity:null};
   }
 
@@ -181,12 +186,12 @@
         return this.interrupt('holdStill');
       }
       if(!this.window) this.window={start:t,pose:this.pose,samples:0,linear:zero(),nLinear:0,
-        raw:zero(),nRaw:0,vertical:0,forward:zero(),gyro:zero(),nGyro:0};
+        linearSquares:0,rawSquares:0,raw:zero(),nRaw:0,vertical:0,forward:zero(),gyro:zero(),nGyro:0};
       const w=this.window;
       w.samples++;
       w.forward=add(w.forward,this.pose[1]);
-      if(linear){w.linear=add(w.linear,linear);w.nLinear++;}
-      if(rawBias){w.raw=add(w.raw,rawBias);w.nRaw++;w.vertical+=vertical;}
+      if(linear){w.linearSquares+=dot(linear,linear);w.linear=add(w.linear,linear);w.nLinear++;}
+      if(rawBias){w.rawSquares+=dot(rawBias,rawBias);w.raw=add(w.raw,rawBias);w.nRaw++;w.vertical+=vertical;}
       if(gyro){w.gyro=add(w.gyro,gyro);w.nGyro++;}
       this.state.progress=Math.min(1,(t-w.start)/calibrationSeconds,w.samples/12);
       this.state.reason='sampling';
@@ -195,6 +200,8 @@
       this.heading=scale(w.forward,1/Math.hypot(w.forward[0],w.forward[1])).slice(0,2);
       this.linearBias=w.nLinear?scale(w.linear,1/w.nLinear):null;
       this.rawBias=w.nRaw?scale(w.raw,1/w.nRaw):null;
+      this.thresholds={linear:restThreshold(w.linearSquares,w.nLinear,this.linearBias,.03),
+        gravity:restThreshold(w.rawSquares,w.nRaw,this.rawBias,.06)};
       this.gyroBias=w.nGyro?scale(w.gyro,1/w.nGyro):zero();
       this.bodyRate=gyro?minus(gyro,this.gyroBias):null;
       // Raw and gravity-free readings from the same accelerometer use the same
@@ -204,6 +211,7 @@
       this.state.status='tracking';
       this.state.reason='ready';
       this.state.source=linear?'linear':'gravity';
+      this.state.restThreshold=this.thresholds[this.state.source];
       this.state.still=true;
       this.quietSince=t;
       this.prevA=zero();
@@ -245,7 +253,8 @@
       const body=scale(minus(source==='linear'?linear:raw,offset),this.sign);
       const acc=this.toTable(rotate(this.pose,body));
       if(source==='gravity') acc[2]-=G;
-      const quiet=norm(acc)<(source==='linear'?.18:.33) && turnRate<4 && t-this.recentTurn>.12;
+      this.state.restThreshold=this.thresholds[source];
+      const quiet=norm(acc)<this.state.restThreshold && turnRate<4 && t-this.recentTurn>.12;
       if(quiet && this.quietSince===null) this.quietSince=t;
       if(!quiet) this.quietSince=null;
       const quietTime=quiet?t-this.quietSince:0;

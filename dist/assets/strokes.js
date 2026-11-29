@@ -2,6 +2,7 @@
    kinematics below are illustrative setups for this solver. */
 (() => {
   'use strict';
+  const driveStudy={label:'Huang 等 · 精英大学选手直线攻上旋的实球测量（表 1）',url:'https://isbweb.org/images/conferences/isb-congresses/2013/poster/ps1-12d.pdf'};
   const loop={label:'Butterfly · Larry Hodges 的弧圈教学',url:'https://butterflyonline.com/coaching-tips-of-the-week-looping-against-backspin-and-topspin/'};
   const push={label:'Butterfly · Larry Hodges 的搓球落点教学',url:'https://butterflyonline.com/push-with-purpose-and-placement/'};
   const chop={label:'特殊奥林匹克运动 · 乒乓球教练手册',url:'https://special-olympics.be/wp-content/uploads/2022/08/specialolympics_tabletennis.pdf'};
@@ -13,11 +14,20 @@
   function create(rubberDefaults,bladeEI) {
     const material=type=>({...rubberDefaults(type),bladeEI:bladeEI.allround});
     const stroke=(name,note,source,values)=>({name,note,source,values});
+    // Matched incoming conditions in mirrored lanes. Sample 01 is an inverted
+    // rubber/blade measured in the equipment dataset, separate from Huang's study.
+    const driveFeed={rubber:'inverted',sample:'01',bladeEI:bladeEI.offensive,
+      incoming:3.8,spin:40,spinAxis:0,elevation:4,approach:0,height:.24,behind:.20,
+      faceYaw:0,swingYaw:0,playerX:-1.97};
     return {
       loop:stroke('正手弧圈','迎上旋来球，向前上方摩擦。调低挥拍仰角，比较弧线和落点。',loop,{elevation:6}),
       counter:stroke('反手快拨','短颗粒迎击上旋来球。固定击球高度，比较主动快拨与缩短挥拍后的回球。',andro,{
         ...material('short'),face:85,swing:2.7,swingLift:33,faceYaw:-5,swingYaw:-8,
         incoming:6.8,spin:18,elevation:6,approach:-9,height:.23,behind:.12,lateral:.28,playerX:-1.84,playerY:.06}),
+      forehandSpeedRef:stroke('正手直线攻上旋 · 实球速度参照','以 6 名精英大学选手的直线攻出球初速 17.91 ± 1.61 m/s 为演示目标。入球、反胶、站位与拍面由仿真设定。',driveStudy,{
+        ...driveFeed,face:69,swing:11.2,swingLift:24,lateral:-.50,playerY:-.23}),
+      backhandSpeedRef:stroke('反手直线攻上旋 · 实球速度参照','以同组反手直线攻的出球初速 13.55 ± 1.79 m/s 为演示目标。与正手使用相同来球、套胶和击球高度，左右线路对称。',driveStudy,{
+        ...driveFeed,face:65,swing:8.8,swingLift:28,lateral:.50,playerY:.28}),
       chop:stroke('防守削球','来球带上旋并已下降，向前下方削回。改变挥拍仰角，观察下旋与过网高度。',chop,{
         face:104,swing:3,swingLift:-51,faceYaw:1,swingYaw:1,incoming:4.2,spin:23,elevation:-10,
         approach:4,height:.24,behind:.35,lateral:-.12}),

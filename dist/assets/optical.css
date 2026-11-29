@@ -1,0 +1,15 @@
+#open-optical { margin: .5rem 0; }
+#optical-dialog { width: min(42rem, calc(100vw - 1.5rem)); }
+#optical-dialog select { margin: 0 0 .5rem .35rem; }
+#optical-dialog form { display: grid; gap: .65rem; }
+#optical-dialog [hidden] { display: none; }
+#optical-dialog form input { max-width: 100%; min-width: 0; }
+.optical-spin { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap:.5rem; }
+.optical-spin input { width: 100%; }
+.optical-legend { display: flex; flex-wrap: wrap; gap: .2rem .8rem; margin: .65rem 0 .3rem; font-size:.82rem; }
+.optical-legend span:first-child { color:#91502f; }
+.optical-legend span:nth-child(2) { color:#267168; }
+#optical-chart { width:100%; height: 300px; display:block; background:#f6f8f2; border-radius:.4rem; }
+#optical-result dl { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; }
+#optical-result dd { font-weight:650; margin:0; }
+#optical-error { color:#8d3e28; }

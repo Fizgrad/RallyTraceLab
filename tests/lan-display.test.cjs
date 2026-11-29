@@ -85,3 +85,17 @@ test('role, packet ordering, timeout, commands and reconnection share one writer
   assert.deepEqual(received,[{action:'end'}]);
   g.disconnect();
 });
+
+test('display preserves rest threshold and reports an unassessed handle contact without a fictitious return',()=>{
+  const f=frame(),game=new Session({feed:'slow'});
+  const pose={valid:true,center:[-1.45,0,.27],normal:[1,0,0],up:[0,0,1]};
+  game.start(pose);
+  game.state.ball={p:[-1.38,0,.12],v:[-6,0,0],w:[0,0,0],t:.1};
+  f.game=game.step(.025,pose);
+  f.s.restThreshold=.08;
+  const packet=compact(f);
+  assert.ok(valid(packet));
+  assert.equal(packet.s.restThreshold,.08);
+  assert.equal(packet.game.outcome,'unassessed');assert.equal(packet.game.fault,'handle');
+  assert.equal(packet.game.hit,null);assert.equal(packet.game.landing,null);
+});

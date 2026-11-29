@@ -65,3 +65,21 @@ test('side-top receive, OX chopping and low-friction receives retain different s
   assert.ok(shots.longChop.hit.before.p[0]<shots.longOx.hit.before.p[0]-.6);
   assert.ok(roll(shots.antiPassive)<-12 && roll(shots.antiPress)>5);
 });
+
+test('measured-speed demonstrations return mirrored topspin serves down the line into the study target depth',()=>{
+  const cases=[['forehandSpeedRef','drive',17.905,1.609],['backhandSpeedRef','backhandDrive',13.546,1.791]];
+  const feed=[];
+  for(const [key,technique,mean,sd] of cases) {
+    const shot=shots[key],cfg=P.makePreset(key),start=shot.incoming[0];
+    assert.equal(cfg.motionKey,technique);
+    assert.equal(cfg.rubber,'inverted');
+    assert.equal(shot.incomingBoundary,'table');
+    assert.ok(start.p[0]>.7 && start.p[0]<P.TABLE.halfLength && Math.abs(start.p[2]-P.R)<1e-7);
+    assert.ok(shot.incomingBounce.p[0]<-.85 && shot.landing.p[0]>P.TABLE.halfLength-.50);
+    assert.ok(Math.abs(shot.landing.p[1]-cfg.lateral)<1e-8);
+    assert.ok(Math.abs(shot.speed-mean)<sd);
+    assert.ok(!shot.hit.player.outsideReach && !shot.hit.beyondSample);
+    feed.push([cfg.incoming,cfg.spin,cfg.elevation,cfg.height,cfg.bladeEI,cfg.sample]);
+  }
+  assert.deepEqual(feed[0],feed[1]);
+});

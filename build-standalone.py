@@ -15,6 +15,9 @@ html = re.sub(
 mark = base64.b64encode((STATIC / "assets" / "mark.svg").read_bytes()).decode("ascii")
 html = html.replace('href="assets/mark.svg"', 'href="data:image/svg+xml;base64,' + mark + '"')
 
+licence = base64.b64encode((STATIC / "assets" / "SpinDOE-LICENSE.txt").read_bytes()).decode("ascii")
+html = html.replace('href="assets/SpinDOE-LICENSE.txt"', 'href="data:text/plain;base64,' + licence + '"')
+
 # Embed the same match films and thumbnails for file:// playback and downloads.
 videos = {
     file.name: base64.b64encode(file.read_bytes()).decode("ascii")

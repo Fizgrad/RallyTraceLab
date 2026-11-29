@@ -94,3 +94,55 @@ test('continuous finite-face sweep catches a fast pass entirely between two samp
   const at=(t,aim)=>({...base,center:[-1.45,Math.min(.13,t*.95),.27]});
   assert.equal(play({feed:'fast'},at).hit,null);
 });
+
+test('timestamped samples resolve a 100 ms excursion and reject duplicates, stale velocity and discontinuities',()=>{
+  const excursion=new Session({feed:'fast'}),origin=321;
+  excursion.start(base,origin);
+  const middle=excursion.state.targetTime-.0031;
+  for(let i=1;i<400 && excursion.state.phase!=='ended';i++) {
+    const t=i/120,phase=Math.min(1,Math.max(0,(t-middle+.05)/.10));
+    const pose={...base,center:[-1.45,.11-.045*Math.sin(phase*Math.PI)**2,.27]};
+    excursion.sample(origin+t,pose);
+    const before=excursion.state.t;
+    excursion.sample(origin+t,base);excursion.sample(origin+t-.01,base);
+    assert.equal(excursion.state.t,before);
+  }
+  assert.equal(excursion.state.outcome,'in');
+  assert.ok(excursion.state.hit.t>middle-.05 && excursion.state.hit.t<middle+.05);
+
+  const g=new Session({feed:'slow'});g.start(base,20);
+  const stale={...base,velocity:[3,0,0]};
+  const to=Math.floor((g.state.targetTime-.06)*120);
+  for(let i=1;i<=to;i++) g.sample(20+i/120,stale);
+  const time=g.state.t;
+  g.sample(20+to/120+.1,stale);
+  assert.equal(g.state.outcome,'interrupted');
+  assert.equal(g.state.t,time);assert.equal(g.state.hit,null);
+  // Even continuous repeated poses cannot transfer a velocity left in a HUD reading.
+  assert.deepEqual(play({feed:'slow'},()=>stale).hit.after,play({feed:'slow'}).hit.after);
+});
+
+test('blade edge and handle stop at the first contact with no rubber-dependent rebound',()=>{
+  for(const rubber of ['inverted','anti']) {
+    for(const [part,p,v] of [['edge',[-1.4565,.104,.27],[0,-4,0]],['handle',[-1.38,0,.12],[-6,0,0]]]) {
+      const g=new Session({rubber});g.start(base);
+      g.state.ball={p,v,w:[0,0,0],t:.1};
+      const state=g.step(.025,base);
+      assert.equal(state.phase,'ended');assert.equal(state.outcome,'unassessed');
+      assert.equal(state.fault,part);assert.equal(state.hit,null);assert.equal(state.landing,null);
+      const contact=state.events.at(-1);
+      assert.equal(contact.kind,part);
+      assert.ok(Math.abs(distance(state.ball.p,contact.point)-P.R)<1e-6);
+      assert.ok(state.t>.1 && state.t<.125);
+    }
+  }
+});
+
+test('once contact is measured, the ball reaches the same landing without further poses',()=>{
+  const g=new Session({feed:'fast'});g.start(base);
+  while(!g.state.hit) g.step(1/120,base);
+  g.step(2,null);
+  const regular=play({feed:'fast'});
+  assert.equal(g.state.outcome,regular.outcome);
+  assert.ok(distance(g.state.landing.p,regular.landing.p)<1e-6);
+});

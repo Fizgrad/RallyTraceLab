@@ -130,3 +130,13 @@ test('each 20-stroke extension continues the standard opening with legal contact
     assert.equal(R.build(id).strokes.length,base.strokes.length);
   }
 });
+
+test('edited serve uses the shared upper-edge impact and preserves its outgoing state',()=>{
+  assert.equal(P.isPlayingSurface([1,0,0]),false);
+  assert.equal(P.isPlayingSurface([1,0,.0005]),true);
+  const rally=R.build('serve',{0:{face:73,speed:5.5}});
+  const edge=rally.events.find(e=>e.kind==='table' && e.normal[2]>.9 && e.normal[2]<.99);
+  assert.ok(edge?.after);
+  assert.deepEqual(edge.after,P.tableRebound(edge.before,edge.normal,P.defaults));
+  assert.ok(rally.events.some(e=>e.t>edge.t));
+});

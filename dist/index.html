@@ -16,12 +16,15 @@
   <link rel="stylesheet" href="assets/motion-library.css">
   <link rel="stylesheet" href="assets/comparison.css">
   <link rel="stylesheet" href="assets/language.css">
+  <link rel="stylesheet" href="assets/optical.css">
   <script defer src="assets/i18n.js"></script>
   <script defer src="assets/en-markup.js"></script>
   <script defer src="assets/en-lab.js"></script>
   <script defer src="assets/en-rallies.js"></script>
   <script defer src="assets/en-phone.js"></script>
+  <script defer src="assets/en-optical.js"></script>
   <script defer src="assets/contact-data.js"></script>
+  <script defer src="assets/contact-benchmark.js"></script>
   <script defer src="assets/pip-deformation.js"></script>
   <script defer src="assets/strokes.js"></script>
   <script defer src="assets/stroke-motion-data.js"></script>
@@ -29,6 +32,9 @@
   <script defer src="assets/recorded-motion.js"></script>
   <script defer src="assets/stroke-motion.js"></script>
   <script defer src="assets/physics.js"></script>
+  <script defer src="assets/optical-flight.js"></script>
+  <script defer src="assets/optical-samples.js"></script>
+  <script defer src="assets/optical-view.js"></script>
   <script defer src="assets/spin.js"></script>
   <script defer src="assets/scene.js"></script>
   <script defer src="assets/comparison.js"></script>
@@ -148,7 +154,9 @@
         <div><span class="metric-label"><svg class="ic"><use href="#i-height"/></svg>过网余量</span><strong id="m-clear">—</strong><small>cm</small></div>
       </div>
       <div id="incoming-data" class="bounce-data incoming-data" hidden><button id="jump-incoming" title="定位到触拍前来球在己方的落台时刻">来球落台 <svg class="ic"><use href="#i-target"/></svg></button><b id="incoming-data-value"></b></div>
+      <p id="incoming-ambiguity" class="help-text" hidden>落台后滑速 ≤ 0.10 m/s。橙色点线展示两个纯滚动假设下的来球。构造示例保留球心速度，最多调整 0.80 转/秒自旋；仅在恰好纯滚动时，多条来球可产生完全相同的反弹状态。</p>
       <div id="bounce-data" class="bounce-data" hidden><button id="jump-bounce" title="定位到回球首次落台时刻">回球落台 <svg class="ic"><use href="#i-target"/></svg></button><span>球速 <b id="bounce-speed"></b></span><span>转速 <b id="bounce-spin"></b></span></div>
+      <button id="open-optical" class="library-button" type="button">对照实测球路</button>
       <div class="compare-head"><h3>实验对照</h3><button id="compare-set" class="library-button" type="button">设为基准</button></div>
       <p id="compare-caption">保存当前设置，再改变一项技术或器材参数，即可比较两次回球。</p>
       <div id="compare-body" hidden>
@@ -295,7 +303,8 @@
       </section>
       <aside class="panel phone-reference">
         <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-curve"/></svg></span>怎样读位移</h2></div>
-        <p>位置由线性加速度积分估计，适合看一次短挥拍。连续挥动会积累漂移。把手机移回起始位置并停稳，点「位移归零」可重新对齐。</p>
+        <p>手机估计一次短挥拍的相对位移。静止阈值取校准噪声均方根的三倍，线性加速度和扣除重力两种模式的下限分别为 0.03 和 0.06 m/s²。很慢的移动可能被当作静止，连续挥拍会积累漂移。把手机移回起点并停稳后可归零。接球时若相邻运动样本间隔超过 50 ms，本球停止判定。</p>
+        <p>静止和直线匀速运动都可能读出零线性加速度。手机惯性传感器无法独立区分两者，也无法给出球馆中的绝对位置。</p>
       </aside>
     </div>
   </section>
@@ -310,6 +319,28 @@
   <div class="world-inputs"><label>X（m）<input type="number" step="any" data-world="x" required></label><label>Y（m）<input type="number" step="any" data-world="y" required></label><label>Z（m）<input type="number" step="any" data-world="z" required></label></div>
   <button class="maker-apply" type="submit">应用坐标</button><output id="world-status" role="status"></output>
 </form></template>
+<dialog id="optical-dialog" class="modal" aria-labelledby="optical-title">
+  <div class="modal-head"><h2 id="optical-title">实测球路对照</h2><button type="button" class="icon-button" data-close aria-label="关闭"><svg class="ic"><use href="#i-close"/></svg></button></div>
+  <div class="modal-body">
+    <label for="optical-case">球路记录</label>
+    <select id="optical-case"><option value="000">SpinDOE #000</option><option value="001">SpinDOE #001</option><option value="170">SpinDOE #170</option><option value="local">导入自己的球路</option></select>
+    <form id="optical-form" hidden><p>导入单段自由飞行或一次落台的球心记录。CSV 表头为 t,x,y,z，单位为秒和米。原点为台面中心，X 指向对方，Y 沿台宽，Z 向上，三轴构成右手系。填写同一坐标系的碰台前实测自旋（右手定则，转/秒）。文件仅在本机读取。</p>
+      <input id="optical-file" type="file" accept=".csv,text/csv" required aria-label="球路 CSV">
+      <div class="optical-spin"><label>ωX (r/s)<input name="wx" type="number" step="any" required></label><label>ωY (r/s)<input name="wy" type="number" step="any" required></label><label>ωZ (r/s)<input name="wz" type="number" step="any" required></label></div>
+      <label><input id="optical-use-environment" type="checkbox"> 使用单人「物理环境」中的空气和球台参数</label>
+      <button type="submit" class="library-button">计算实测对照</button>
+    </form>
+    <p id="optical-error" role="status" hidden></p>
+    <div id="optical-result">
+      <small id="optical-environment"></small>
+      <div class="optical-legend"><span>● 光学观测</span><span>━ 模型预测</span><span>○ 初始化七帧</span></div>
+      <canvas id="optical-chart" aria-label="实测与预测球路的侧视图及俯视图"></canvas>
+      <dl><div><dt>首次落台水平误差</dt><dd id="optical-landing"></dd></div><div><dt>实测落台后 100 ms 三维误差</dt><dd id="optical-post"></dd></div></dl>
+    </div>
+    <p>用最初七帧估计平移速度，输入测得的自旋，再向前积分。内置记录固定使用默认空气和球台参数。对照场景与发球机实验一致，只有球台。预测碰台时不使用后续观测修正轨迹。</p>
+    <p>示例取原始记录 #000、#001，以及模型错过实测落台的 #170。完整样本的误差分布见「模型说明」。<a href="https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories" target="_blank" rel="noreferrer">SpinDOE 原始数据 ↗</a> · <a href="assets/SpinDOE-LICENSE.txt" download="SpinDOE-LICENSE.txt">数据许可</a></p>
+  </div>
+</dialog>
 <dialog id="strokes-dialog" class="modal stroke-library" aria-labelledby="library-title">
   <div class="modal-head"><h2 id="library-title"><span class="section-icon"><svg class="ic"><use href="#i-layers"/></svg></span>打法预设库</h2><button class="icon-button" data-close aria-label="关闭打法库"><svg class="ic"><use href="#i-close"/></svg></button></div>
   <div class="modal-body"><p>按胶皮选择训练情境。打法参考教练或器材厂商资料，具体拍速、角度和站位为仿真示例。</p><div id="library-filters" class="library-filters" aria-label="按胶皮筛选"></div><div id="library-list"></div></div>
@@ -326,6 +357,11 @@
         <div class="motion-transport"><button type="button" class="primary" id="motion-play">慢放动作</button><input type="range" id="motion-time" step="0.001" aria-label="挥拍时刻"><output for="motion-time" id="motion-clock"></output></div>
         <div class="pose-seek motion-stages" role="group" aria-label="定位挥拍时相"><button type="button" data-motion-phase="back">引拍位置</button><button type="button" data-motion-phase="hit">触拍</button><button type="button" data-motion-phase="follow">随挥结束</button></div>
         <dl id="motion-readouts" class="motion-readouts"></dl>
+        <section id="motion-compare" aria-labelledby="motion-compare-title">
+          <h3 id="motion-compare-title">与实球测量对照</h3><p id="motion-example"></p>
+          <table><thead><tr><th scope="col">指标</th><th scope="col">当前仿真</th><th scope="col">实球参照</th></tr></thead><tbody id="motion-compare-values"></tbody></table>
+          <div id="motion-compare-notes"></div>
+        </section>
       </div>
       <div class="motion-source"><h3 id="motion-name"></h3><p id="motion-basis"></p><p id="motion-note"></p><ul id="motion-observations"></ul>
         <figure id="motion-wave" hidden><figcaption>无球挥拍的角速度</figcaption><canvas id="motion-envelope" width="560" height="162" aria-label="以无球角速度峰为零时刻的职业组选手典型挥拍曲线"></canvas><small id="motion-wave-note"></small></figure>
@@ -360,6 +396,8 @@
       <input id="pip-time" type="range" min="0" max="100" value="50" step="1" aria-label="颗粒受力过程的时刻">
       <small id="pip-direction"></small>
       <small id="pip-force"></small>
+      <small id="pip-sensitivity"></small>
+      <small>对同一击球改变假定触球时长，比较峰值顶部倾角。真实颗粒形变仍需高速影像验证。</small>
     </div>
   </section>
 </template>
@@ -371,11 +409,15 @@
     <h3>如何做一次对比</h3><p>选择击球预设，切换「套胶」「球拍」或「来球」，拖动滑块或直接输入数值。保留同一组来球和挥拍条件，只改一个材料参数，就能观察它对结果的影响。回放从触拍前开始，默认显示落台后的路径。拖动时间轴可逐段查看挥拍、触球及反弹。点击「来球落台」或「回球落台」可定位到相应的碰台时刻。在「实验对照」中设为基准，可叠加两条回球轨迹并导出条件与结果。</p>
     <h3>飞行与碰撞</h3><p>球径 40 mm、质量 2.7 g，球台为 2.74 m × 1.525 m，网高 15.25 cm。程序以 1/480 秒为步长，用四阶 Runge–Kutta 法积分重力、阻力与马格努斯力。气动系数随速度和自旋变化，自旋在每段短暂自由飞行中取常量。</p>
     <p>碰拍与碰台按薄壁空心球的转动惯量计算法向和切向冲量，并考虑接触点的滑动。球台以 30 cm 自由落球约回弹 23 cm 为参考。反弹时，球底接触点的滑动方向决定摩擦冲量的方向。用碰台后的速度和三轴自旋继续积分，可观察前冲、减速和侧向弯曲。程序检测球体与台面、台边、球网及地面的首次接触，触网时结束本次计算。</p>
-    <h3>实验基准与误差</h3><p>十组球拍的参考接触系数由公开训练集的 6,490 次触拍拟合。按入射法向速度和接触点滑动速度插值，用线动量和角动量共同估计切向冲量。底板法向的自旋阻尼另取参考值。</p>
+    <h3>实验基准与误差</h3><p>十组球拍的参考接触系数由公开训练集的 6,490 次触拍拟合。按入射法向速度和接触点滑动速度插值，用线动量和角动量共同估计切向冲量。绕拍面法向的自旋采用经验保留率，并用摩擦系数、法向冲量与球半径限制可传递的角冲量。擦边趋于零载荷时，法向自旋损失也趋于零。</p>
     <p>在作者单独保留的 1,623 次触拍上，拍迹实验室的平均出球速度矢量误差为 <strong>0.329 m/s</strong>，平均自旋矢量误差为 <strong>4.46 转/秒</strong>。两项均取预测与实测矢量之差的长度，再对样本求平均。这些结果适用于被测球拍和实验入射范围。</p>
+    <p>逐拍误差的第 90 百分位分别为 0.556 m/s 和 7.447 转/秒。按速度和自旋分别排序，各取第 1,461 条。改装器材或移动球拍在实战中的误差仍需单独测量。</p>
+    <p>碰网时计算停在首次网接触。后续球路和这一分的结果仍待判定。<a href="https://documents.ittf.sport/sites/default/files/public/2026-02/2026_Statutes_v1_consolidated_clean.pdf#page=42" target="_blank" rel="noreferrer">国际乒联规则 2.7 与 2.9 ↗</a></p>
     <h3>真实飞行轨迹的独立对照</h3><p>使用图宾根大学 SpinDOE 的发球机记录独立复核飞行与落台。用最初七帧的位置估计初速度，取这七帧的时间中心为初态时刻，并输入光学测得的碰台前自旋。计算使用默认空气和球台参数。观测落点取台面附近球心先下降再上升的最低采样帧。</p>
     <table class="bench-table"><caption>模型与观测位置的距离</caption><thead><tr><th>测量项目</th><th>条数</th><th>中位误差</th><th>90 分位误差</th></tr></thead><tbody><tr><th>末个初始观测后 100 ms，自由飞行</th><td>77</td><td>2.4 cm</td><td>6.6 cm</td></tr><tr><th>首次落台，水平方向</th><td>143</td><td>7.9 cm</td><td>18.6 cm</td></tr><tr><th>落台后 100 ms，三维</th><td>135</td><td>8.5 cm</td><td>18.3 cm</td></tr></tbody></table>
     <p>原始 232 条记录中有 148 条满足时间连续性、可识别落台及初速度估计条件。模型在比较时窗内预测到其中 143 条碰台，另外 5 条预测为越过端线。落点误差统计针对这 143 条。碰台后 100 ms 的统计包括全部 135 条在该时刻有观测的记录。相机定位、球心高度基准与初速度估计都会影响误差。数据仅提供碰台前的自旋，碰台后的对照指标是球的位置。<a href="https://cogsys-tuebingen.github.io/spindoe/" target="_blank" rel="noreferrer">SpinDOE 论文与实验数据 ↗</a></p>
+    <h3>球馆训练中怎样使用这些误差</h3><p>教练可以固定来球、站位和拍速，每次只改变一个变量，再比较落点、过网高度和出球自旋。两个器材预设相差几厘米时，先用本馆同一台球台和球拍采集重复来球。当前落点误差是发球机数据上的观测结果，不能直接当作两块胶皮差值的误差界限。</p>
+    <p>复核自己的球路时，先用已知长度独立校准相机和台面位置，再同步记录球心与自旋。导入时把原点放在台面中心，保留触台前至少九帧。模型使用最初七帧，其余帧用于检查，近台边的漏判也应保留。实测样本中，首次落台帧的球心 Z 中位数为 −2 mm；模型平面触台时球心为 +20 mm。坐标与采样差异会影响落点时刻。</p>
     <h3>海绵硬度与包装度数</h3><p>海绵硬度采用 ASKER C 型硬度计读数，数值越大越硬。面胶与颗粒采用同配方胶料试片的邵氏 A（Shore A）读数。二者是不同的压痕测量标尺。厚度为 0 mm 时采用 OX 无海绵配置。</p>
     <p>厂家包装上的度数按各自标尺解释。例如 TIBHAR 为 Grass D.TecS 海绵标注 47.5°。在「厂家包装度数」中填入同系列两个规格的包装度数及实测 ASKER C，可在两点之间插值。实验参考配置的 40 ASKER C、50 Shore A 和底板抗弯刚度都是建模假设。底板采用 15 mm 宽纵向试条的 EI，单位为 N·m²。</p>
     <h3>长颗粒怎样倒伏</h3><p>选择「长胶」或「长胶挡回」可查看代表颗粒的弯曲剖面。模型把颗粒视作根部固定的弹性杆，用估算的分担载荷同时计算轴向受压和横向弯曲。拖动「触球慢动作」可查看加载和卸载时的顶部倾角、横移；「面胶与颗粒结构」可调长度、直径、间距、胶料硬度和假定触球时长。</p>

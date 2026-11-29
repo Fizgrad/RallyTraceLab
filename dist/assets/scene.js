@@ -181,6 +181,7 @@
       const include=p=>p.forEach((v,i)=>{bounds[0][i]=Math.min(bounds[0][i],v);bounds[1][i]=Math.max(bounds[1][i],v);});
       const flight=this.sim.points.filter(p=>p.t<=this.endTime()+1e-8).map(p=>p.p);
       const all=flight.concat(this.sim.incoming.map(s=>s.p));
+      if(this.showIncoming) for(const path of this.sim.incomingBounce?.alternatives||[]) for(const s of path) include(s.p);
       if(this.reference) {
         const end=this.endTime(this.reference);
         for(const s of this.reference.points) {if(s.t>end+1e-8) break;all.push(s.p);}
@@ -254,8 +255,12 @@
         polygon(ctx,pts,'rgba(4,14,15,0.037)');
       }
       this.drawTableAssembly(ctx);
-      if(this.showIncoming && this.sim.status!=='invalidPlacement') this.drawTrack(ctx,this.sim.incoming,'in');
-      if(this.sim.hit.hit && this.sim.status!=='invalidPlacement') this.drawTrack(ctx,this.sim.points,'out');
+      if(this.showIncoming && this.sim.status!=='invalidPlacement') {
+        for(const path of this.sim.incomingBounce?.alternatives||[]) this.drawTrack(ctx,path,'alternative');
+        this.drawTrack(ctx,this.sim.incoming,'in');
+      }
+      if(this.sim.hit.hit) this.drawTrack(ctx,this.sim.points,'out');
+      else if(this.showIncoming && this.sim.status==='miss') this.drawTrack(ctx,this.sim.points,'miss');
       if(this.reference) {
         this.drawTrack(ctx,this.reference.points,'reference');
         const e=this.reference.landing;
@@ -345,7 +350,7 @@
       return Math.abs(p[0]+dir[0]*f)<T.halfLength && Math.abs(p[1]+dir[1]*f)<T.halfWidth;
     }
     drawTrack(ctx,states,mode) {
-      const isIn=mode==='in',isReference=mode==='reference',color=isIn?incomingColor:lime;
+      const isIn=mode==='in'||mode==='alternative',isReference=mode==='reference',color=isIn?incomingColor:lime;
       const sim=isReference?this.reference:this.sim;
       const end=isIn?0:this.endTime(sim), first=(isIn?sim.incomingBounce:sim.events[0])?.t ?? end;
       const groups=[]; let pts=[], prevPost=false;
@@ -359,6 +364,8 @@
       }
       if(pts.length) groups.push({pts,post:prevPost});
       groups.forEach(({pts,post})=>{
+        if(mode==='alternative') {line(ctx,pts,'rgba(255,192,147,.76)',1.3,[2,4]);return;}
+        if(mode==='miss') {line(ctx,pts,incomingColor,1.9,[5,5]);return;}
         if(isReference) {line(ctx,pts,'rgba(151,233,237,.82)',1.8,[7,5]);return;}
         if(!isIn&&!post) {
           ctx.save();ctx.shadowBlur=9;ctx.shadowColor='rgba(205,255,87,.35)';
@@ -371,7 +378,7 @@
           const p=this.project(P.atTime(states,t).p); disc(ctx,p[0],p[1],1.7,'#e6ffae');
         }
       }
-      if(isIn && states.length>5) {
+      if(mode==='in' && states.length>5) {
         const t=states[0].t*0.5, a=this.project(P.atTime(states,t).p),b=this.project(P.atTime(states,t+0.002).p);
         const ang=Math.atan2(b[1]-a[1],b[0]-a[0]);
         ctx.save();ctx.translate(a[0],a[1]);ctx.rotate(ang);line(ctx,[[-4,-2.5],[0,0],[-4,2.5]],color,1.6);ctx.restore();
@@ -408,8 +415,7 @@
       const {origin,normal:n,right:x,up:z}=pose;
       const p=(a,b,depth=0)=>plus(origin,plus(scale(x,a),plus(scale(z,b),scale(n,depth))));
       const oval=d=>Array.from({length:48},(_,i)=>{const a=i*TAU/48;return p(0.077*Math.cos(a),0.091*Math.sin(a),d);});
-      const handle=[[-.015,-.071],[.012,-.072],[.016,-.114],[.021,-.192],[.015,-.200],[-.019,-.198],[-.021,-.189],[-.014,-.108]];
-      this.paintWorldPolygon(ctx,handle.map(([a,b])=>p(a,b,-0.005)),'#ba8956','#403b2d');
+      this.paintWorldPolygon(ctx,P.RACKET_HANDLE.map(([a,b])=>p(a,b,-0.005)),'#ba8956','#403b2d');
       this.paintWorldPolygon(ctx,[p(-.007,-.105),p(-.003,-.105),p(-.010,-.19),p(-.014,-.19)],'#e2b27a');
       const toEye=this.ortho?scale(this.forward,-1):minus(minus(this.target,scale(this.forward,this.distance)),origin);
       const front=dot(n,toEye)>=0;
@@ -490,13 +496,14 @@
       const side=cm==='0.0'?'台面':hit[2]<0?'台面下':'台面上';
       this.marker(ctx,hit,kind+' · '+side+' '+cm+' cm','#efbc9c',small?-18:-48,small?-33:-39);
       if(!s.events[0]) return;
-      const e=s.events[0], isTable=e.kind==='table',warn=s.status!=='in', color=warn?'#ffb69a':lime;
+      const e=s.events[0], isTable=e.kind==='table'&&P.isPlayingSurface(e.normal),warn=s.status!=='in', color=warn?'#ffb69a':lime;
       if(isTable) {
-        const z=e.p[2]-R+0.001, ring=radius=>Array.from({length:49},(_,i)=>pr([e.p[0]+radius*Math.cos(TAU*i/48),e.p[1]+radius*Math.sin(TAU*i/48),z]));
+        const [x,y,surfaceZ]=minus(e.p,scale(e.normal,R)),z=surfaceZ+.001;
+        const ring=radius=>Array.from({length:49},(_,i)=>pr([x+radius*Math.cos(TAU*i/48),y+radius*Math.sin(TAU*i/48),z]));
         polygon(ctx,ring(.075),'rgba(206,255,101,0.17)');line(ctx,ring(.075),color,1.05);line(ctx,ring(.045),color,1);
-        const p=pr([e.p[0],e.p[1],z]);disc(ctx,p[0],p[1],2,color);
+        const p=pr([x,y,z]);disc(ctx,p[0],p[1],2,color);
       }
-      this.marker(ctx,e.p,isTable?'回球落点':e.kind==='net'?'触网点':'落地点',color,small?4:14,small?-35:-40);
+      this.marker(ctx,e.p,isTable?(s.hit.hit?'回球落点':'来球落点'):e.kind==='table'?'触及台侧':e.kind==='net'?'触网点':'落地点',color,small?4:14,small?-35:-40);
       const last=s.events.at(-1);
       if(this.showBounce && last!==e && !this.hiddenBelowTop(last.p)) {
         const end=pr(last.p), label=last.kind==='floor'?'落地':last.kind==='net'?'触网':'台面接触';
@@ -531,7 +538,7 @@
         for(let i=1;i<=5;i++) {
           const next=P.atTime(states,time-trail*(1-i/5)).p;
           if(!this.hiddenBelowTop(last) && !this.hiddenBelowTop(next)) {
-            const color=time<0?'255,184,137':phaseStart>0?'220,237,194':'216,249,150';
+            const color=time<0||!this.sim.hit.hit?'255,184,137':phaseStart>0?'220,237,194':'216,249,150';
             line(ctx,[this.project(last),this.project(next)],'rgba('+color+','+(i*.10)+')',.8+i*.5);
           }
           last=next;
