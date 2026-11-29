@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f6f0">
+  <meta name="description" content="调节器材与击球参数，回放双人回合，或把手机当作球拍，在电脑上实时观察乒乓球轨迹。">
+  <title>拍迹实验室 · 乒乓球模拟器</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/style.css">
+  <link rel="stylesheet" href="assets/units.css">
+  <link rel="stylesheet" href="assets/spin.css">
+  <link rel="stylesheet" href="assets/rally-lab.css">
+  <link rel="stylesheet" href="assets/phone.css">
+  <link rel="stylesheet" href="assets/lan.css">
+  <link rel="stylesheet" href="assets/motion-library.css">
+  <link rel="stylesheet" href="assets/comparison.css">
+  <link rel="stylesheet" href="assets/language.css">
+  <script defer src="assets/i18n.js"></script>
+  <script defer src="assets/en-markup.js"></script>
+  <script defer src="assets/en-lab.js"></script>
+  <script defer src="assets/en-rallies.js"></script>
+  <script defer src="assets/en-phone.js"></script>
+  <script defer src="assets/contact-data.js"></script>
+  <script defer src="assets/pip-deformation.js"></script>
+  <script defer src="assets/strokes.js"></script>
+  <script defer src="assets/stroke-motion-data.js"></script>
+  <script defer src="assets/recorded-motion-data.js"></script>
+  <script defer src="assets/recorded-motion.js"></script>
+  <script defer src="assets/stroke-motion.js"></script>
+  <script defer src="assets/physics.js"></script>
+  <script defer src="assets/spin.js"></script>
+  <script defer src="assets/scene.js"></script>
+  <script defer src="assets/comparison.js"></script>
+  <script defer src="assets/app.js"></script>
+  <script defer src="assets/rally-extensions.js"></script>
+  <script defer src="assets/rallies.js"></script>
+  <script defer src="assets/rally-scene.js"></script>
+  <script defer src="assets/rally-orbit.js"></script>
+  <script defer src="assets/rally-player.js"></script>
+  <script defer src="assets/phone-motion.js"></script>
+  <script defer src="assets/phone-rally.js"></script>
+  <script defer src="assets/lan-display.js"></script>
+  <script defer src="assets/phone-player.js"></script>
+  <script defer src="assets/qrcodegen.js"></script>
+  <script defer src="assets/lan-peer.js"></script>
+  <script defer src="assets/lan-ui.js"></script>
+  <script defer src="assets/motion-library.js"></script>
+  <script defer src="assets/language-ui.js"></script>
+</head>
+<body>
+<svg class="icon-library" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+  <symbol id="i-logo" viewBox="0 0 40 40"><rect width="40" height="40" rx="10" fill="#c6f164"/><path d="M10.5 23.9c-2.5-3.7-1.2-9.1 2.9-12.6C17.9 7.5 23.2 7.7 26 11c2.4 3 1.7 7.3-1 10.7l-3.1 3.2-10.2-9.1-1.2 2.1 9.7 8.6c-1.9.9-3.7.9-5.5.2L10 32.1c-.4.5-1 .6-1.5.2l-2-1.7c-.5-.4-.5-1.1-.1-1.5z" fill="#1e301f"/><circle cx="31.6" cy="8.5" r="3" fill="#1e301f"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M3 5.5c3-1.2 6-.8 9 1v13c-3-1.8-6-2.2-9-1zm18 0c-3-1.2-6-.8-9 1v13c3-1.8 6-2.2 9-1z"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2.5 8.5 4.8v9.5L12 21.5l-8.5-4.7V7.3zM3.7 7.5 12 12l8.3-4.5M12 12v9"/></symbol>
+  <symbol id="i-side" viewBox="0 0 24 24"><path d="M3 16h18M5 16v3m14-3v3M4 13c4-8 10-9 16-1"/></symbol>
+  <symbol id="i-top" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="1.5"/><path d="M12 5.5v13M3 12h18"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h6m5 0h5M4 17h10m5 0h1"/><circle cx="12.5" cy="7" r="2.5"/><circle cx="16.5" cy="17" r="2.5"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+  <symbol id="i-paddle" viewBox="0 0 24 24"><path d="M7.5 15.8c-2.5-3-1.6-7.1 1.8-10s7.5-3.1 9.6-.6 1.2 6.6-2.2 9.5c-2.2 1.9-4.4 2.4-6.6 1.8l-4.3 4.7-2.4-2.1zM7 9l8.4 7"/></symbol>
+  <symbol id="i-ball" viewBox="0 0 24 24"><circle cx="15.5" cy="9" r="5.7"/><path d="M3 21l6-6m-7 .5 5-5M9 21l4-4"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4.5v5.8h5.8"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M8.5 4H4v4.5M15.5 4H20v4.5M20 15.5V20h-4.5M8.5 20H4v-4.5"/></symbol>
+  <symbol id="i-collapse" viewBox="0 0 24 24"><path d="M4 8.5h4.5V4M20 8.5h-4.5V4M15.5 20v-4.5H20M8.5 20v-4.5H4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4.9 12 7.1-12 7.1z" fill="currentColor" stroke-linejoin="round"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.5"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M5 5v14m14-14L8 12l11 7z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 19.5h18M5 16v-3m5 3V8m5 8v-6m5 6V4"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M2 13h5l3-8 4.3 14 3-8H22"/></symbol>
+  <symbol id="i-speed" viewBox="0 0 24 24"><path d="M3.5 18a9.5 9.5 0 1 1 17 0M12 13l5-5M5 13h2m10 0h2M12 5v2"/><circle cx="12" cy="13" r="1.5"/></symbol>
+  <symbol id="i-spin" viewBox="0 0 24 24"><path d="M19.8 8.5c-2-5.2-9-6.6-13-2.8-3.3 3.1-2.8 8.9 1 11.4s8.6.9 9.6-2.7c.8-2.9-1.5-5.6-4.2-5.4-2 .2-3 1.7-2.5 3.1"/><path d="m20.6 4.8-.8 3.9-3.8-.8"/></symbol>
+  <symbol id="i-angle" viewBox="0 0 24 24"><path d="M3.5 19h17m-17 0L18 5.5M12 18.5a8.5 8.5 0 0 0-2.6-5.7"/></symbol>
+  <symbol id="i-height" viewBox="0 0 24 24"><path d="M4 20h16M12 16V3m-4 4 4-4 4 4M5 16h2m10 0h2"/></symbol>
+  <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="6"/><path d="M12 6.5V10"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><circle cx="5" cy="5" r="2"/><circle cx="12" cy="5" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></g></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-curve" viewBox="0 0 24 24"><path d="M3 19h18M4 15c4-12 9-14 16 0"/></symbol>
+  <symbol id="i-atom" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(-45 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(45 12 12)"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7m-7-7v14"/></symbol>
+</defs></svg>
+<header class="masthead">
+  <div class="wrap mast-inner">
+    <a class="brand" href="#main" aria-label="拍迹实验室首页"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>拍迹实验室</span></a>
+    <span class="brand-description">乒乓球物理模拟</span>
+    <nav class="mode-nav" aria-label="模拟模式"><a id="lab-mode" href="#main" aria-current="page">单球实验</a><a id="rally-mode" href="#rallies">双人回合</a><a id="phone-mode" href="#phone">手机球拍</a></nav>
+    <div class="mast-actions"><button type="button" id="language-switch" class="language-switch" lang="en" aria-label="Switch to English">English</button>
+    <button id="open-guide" class="guide-button" aria-label="模型说明" title="模型说明"><svg class="ic"><use href="#i-book"/></svg><span>模型说明</span></button></div>
+  </div>
+</header>
+<main id="main" class="wrap">
+  <div id="single-workspace">
+  <div class="intro">
+    <div><h1>单球实验</h1><p id="preset-summary">调节套胶、站位、球拍与来球参数，观察回球轨迹。</p></div>
+    <div class="preset-tools"><label class="preset"><svg class="ic"><use href="#i-layers"/></svg><span class="preset-label">击球预设</span><span class="preset-rule"></span>
+      <select id="preset" aria-label="击球预设"></select><svg class="ic down"><use href="#i-chevron"/></svg>
+    </label><button type="button" id="open-strokes" class="library-button">打法库</button><button type="button" data-open-motion class="library-button">挥拍动作库</button></div>
+  </div>
+  <div class="workspace">
+    <section id="viewer" class="panel viewer">
+      <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-cube"/></svg></span>轨迹视窗</h2>
+        <div class="view-tabs segmented" role="group" aria-label="球台视角">
+          <button data-view="perspective" aria-pressed="true">透视</button><button data-view="side" aria-pressed="false">侧视</button><button data-view="top" aria-pressed="false">俯视</button>
+        </div>
+      </div>
+      <div id="stage" class="stage">
+        <canvas id="court" aria-label="交互式三维球台、来球与回球轨迹">来球与回球的落点也显示在下方的回球数据中。</canvas>
+        <div class="legend">
+          <button id="show-in" aria-pressed="true" title="显示或隐藏来球轨迹和己方落点"><i class="line-key incoming"></i>来球</button>
+          <span><i class="line-key returning"></i>回球</span>
+          <button id="show-bounce" aria-pressed="true" title="显示或隐藏回球首次落台后的轨迹"><i class="line-key bounce"></i>反弹</button>
+        </div>
+        <div class="stage-tools"><button id="reset-camera" class="stage-tool" aria-label="复位视角" title="复位视角"><svg class="ic"><use href="#i-reset"/></svg></button><button id="expand" class="stage-tool" aria-label="全屏查看" title="全屏查看"><svg class="ic"><use href="#i-expand"/></svg></button></div>
+        <span id="phase" class="stage-phase"></span>
+        <div class="camera-hint"><svg class="ic"><use href="#i-mouse"/></svg><span class="desktop-hint">拖动旋转 · 滚轮缩放</span><span class="touch-hint">单指旋转 · 双指缩放</span></div>
+      </div>
+      <div class="transport">
+        <button id="play" class="primary"><svg class="ic"><use href="#i-play"/></svg><span>播放轨迹</span></button>
+        <button id="rewind" class="transport-icon" title="回到来球起点" aria-label="回到来球起点"><svg class="ic"><use href="#i-back"/></svg></button>
+        <input type="range" id="timeline" min="0" max="1" value="0" step="0.0001" aria-label="轨迹回放进度">
+        <output id="time" for="timeline" class="time">0.00 s</output>
+        <label class="speed-picker"><select id="rate" aria-label="回放速度"><option value="0.1">0.1×</option><option value="0.25" selected>0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select><svg class="ic down"><use href="#i-chevron"/></svg></label>
+      </div>
+    </section>
+    <aside class="right-column" id="parameters">
+      <section class="panel controls">
+        <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-sliders"/></svg></span>实验参数</h2><button id="reset" class="text-button" title="恢复当前击球预设"><svg class="ic"><use href="#i-reset"/></svg>重置</button></div>
+        <div class="param-tabs segmented" role="tablist" aria-label="参数分类">
+          <button id="tab-rubber" type="button" role="tab" aria-selected="true" aria-controls="control-content" data-tab="rubber"><svg class="ic"><use href="#i-layers"/></svg>套胶</button>
+          <button id="tab-racket" type="button" role="tab" aria-selected="false" aria-controls="control-content" data-tab="racket"><svg class="ic"><use href="#i-paddle"/></svg>球拍</button>
+          <button id="tab-incoming" type="button" role="tab" aria-selected="false" aria-controls="control-content" data-tab="incoming"><svg class="ic"><use href="#i-ball"/></svg>来球</button>
+          <button id="tab-player" type="button" role="tab" aria-selected="false" aria-controls="control-content" data-tab="player"><svg class="ic"><use href="#i-target"/></svg>击球点</button>
+        </div>
+        <div id="control-content" class="control-content" role="tabpanel" aria-labelledby="tab-rubber"></div>
+      </section>
+      <section class="panel environment">
+        <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-atom"/></svg></span>物理环境</h2><button id="open-environment" class="text-button">调整<svg class="ic"><use href="#i-sliders"/></svg></button></div>
+        <dl><div><dt>标准球</dt><dd>40 mm <b>·</b> 2.7 g</dd></div><div><dt>空气密度</dt><dd id="air-value">1.204 kg/m³</dd></div><div><dt>球台摩擦系数</dt><dd id="mu-value">0.25</dd></div></dl>
+      </section>
+    </aside>
+    <section id="results" class="panel results">
+      <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-activity"/></svg></span>回球数据</h2><span id="result-status" class="status" role="status"></span></div>
+      <div class="metrics">
+        <div><span class="metric-label"><svg class="ic"><use href="#i-speed"/></svg>出球速度</span><strong id="m-speed">—</strong><small>m/s</small></div>
+        <div><button id="inspect-spin" title="查看三轴角动量曲线" aria-label="查看回球转速与三轴角动量"><span class="metric-label"><svg class="ic"><use href="#i-spin"/></svg>回球转速<span id="spin-kind" class="spin-kind"></span></span><strong id="m-spin">—</strong><small>r/s</small><span id="spin-strip" aria-hidden="true"><i></i><i></i><i></i></span></button></div>
+        <div><span class="metric-label"><svg class="ic"><use href="#i-angle"/></svg>出射仰角</span><strong id="m-angle">—</strong><small>°</small></div>
+        <div><span class="metric-label"><svg class="ic"><use href="#i-height"/></svg>过网余量</span><strong id="m-clear">—</strong><small>cm</small></div>
+      </div>
+      <div id="incoming-data" class="bounce-data incoming-data" hidden><button id="jump-incoming" title="定位到触拍前来球在己方的落台时刻">来球落台 <svg class="ic"><use href="#i-target"/></svg></button><b id="incoming-data-value"></b></div>
+      <div id="bounce-data" class="bounce-data" hidden><button id="jump-bounce" title="定位到回球首次落台时刻">回球落台 <svg class="ic"><use href="#i-target"/></svg></button><span>球速 <b id="bounce-speed"></b></span><span>转速 <b id="bounce-spin"></b></span></div>
+      <div class="compare-head"><h3>实验对照</h3><button id="compare-set" class="library-button" type="button">设为基准</button></div>
+      <p id="compare-caption">保存当前设置，再改变一项技术或器材参数，即可比较两次回球。</p>
+      <div id="compare-body" hidden>
+        <div class="compare-actions"><label><input type="checkbox" id="compare-show" checked> 叠加基准轨迹</label><button type="button" class="text-button" id="compare-export">导出 CSV</button><button type="button" class="text-button" id="compare-clear">清除基准</button></div>
+        <table class="comparison"><thead><tr><th>回球指标</th><th>基准</th><th>当前</th><th>差值</th></tr></thead><tbody id="compare-values"></tbody></table>
+        <details class="compare-details"><summary id="compare-changes-label">参数变化</summary><div id="compare-changes"></div></details>
+      </div>
+    </section>
+    <section class="panel profile">
+      <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-curve"/></svg></span>飞行曲线</h2><div class="segmented chart-tabs" role="group" aria-label="曲线指标"><button data-chart="height" aria-pressed="true">高度</button><button data-chart="speed" aria-pressed="false">球速</button><button data-chart="spin" aria-pressed="false">转速</button><button data-chart="momentum" aria-pressed="false">角动量</button></div></div>
+      <div class="chart-area"><canvas id="profile-chart" aria-label="回球随时间变化的曲线"></canvas></div>
+      <div id="chart-spin-key" class="chart-spin-key" hidden><span data-key="total">合转速</span><span data-key="top">上 / 下旋</span><span data-key="side">左 / 右侧旋</span><span data-key="axial">轴旋</span></div>
+      <div class="flight-note"><div id="flight-note"></div><div id="spin-detail"></div></div>
+      <div id="spin-momentum"></div>
+    </section>
+  </div>
+  </div>
+  <section id="rally-workspace" hidden aria-labelledby="rally-heading">
+    <div class="intro"><div><h1 id="rally-heading">双人回合实验</h1><p id="rally-description"></p></div>
+      <div class="rally-options"><div id="rally-length" class="segmented" role="group" aria-label="回合长度">
+        <button type="button" data-rally-length="standard" aria-pressed="true">标准</button>
+        <button type="button" data-rally-length="long" aria-pressed="false">加长</button>
+      </div><button type="button" data-open-motion class="library-button">挥拍动作库</button><a id="rally-download" class="library-button download-film" download>下载预设 MP4</a></div></div>
+    <div class="rally-layout">
+      <section class="panel rally-film"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-cube"/></svg></span><span id="rally-title"></span></h2>
+          <div class="segmented view-tabs" role="group" aria-label="回合视角"><button data-rally-view="perspective" aria-pressed="true">透视</button><button data-rally-view="side" aria-pressed="false">侧视</button><button data-rally-view="top" aria-pressed="false">俯视</button></div></div>
+        <canvas id="rally-canvas" width="960" height="540" tabindex="0" data-view="perspective" aria-label="实时三维回合。可拖动旋转视角，或用方向键旋转、加减键缩放" aria-describedby="rally-orbit-hint"></canvas>
+        <div class="rally-camera-bar"><span id="rally-orbit-hint"><svg class="ic"><use href="#i-mouse"/></svg><span class="desktop-hint">拖动旋转 · 滚轮缩放</span><span class="touch-hint">单指旋转 · 双指缩放</span></span><button id="rally-reset-camera" class="text-button" type="button"><svg class="ic"><use href="#i-reset"/></svg>复位视角</button></div>
+        <div class="transport">
+          <button type="button" id="rally-play" class="primary" aria-label="播放回合"><svg class="ic"><use href="#i-play"/></svg><span>播放回合</span></button>
+          <button type="button" id="rally-rewind" class="transport-icon" aria-label="回到回合起点" title="回到回合起点"><svg class="ic"><use href="#i-back"/></svg></button>
+          <input type="range" id="rally-timeline" step=".001" min="0" max="1" value="0" aria-label="双人回合回放进度"><output for="rally-timeline" id="rally-time" class="time"></output>
+          <label class="speed-picker"><select id="rally-speed" aria-label="回合播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select><svg class="ic down"><use href="#i-chevron"/></svg></label>
+        </div>
+      </section>
+      <aside class="rally-sidebar">
+        <section class="panel rally-inspector"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-sliders"/></svg></span>逐拍参数</h2><button id="rally-reset" type="button" class="text-button" title="恢复这段回合的全部原始设置" disabled><svg class="ic"><use href="#i-reset"/></svg>重置</button></div>
+          <div class="rally-shot-select"><label for="rally-picked">查看击球</label><select id="rally-picked"></select></div>
+          <div id="rally-param-tabs" class="segmented" role="group" aria-label="逐拍参数分类">
+            <button data-rally-tab="racket" aria-pressed="true">球拍</button><button data-rally-tab="rubber" aria-pressed="false">套胶</button><button data-rally-tab="impact" aria-pressed="false">触球</button><button data-rally-tab="land" aria-pressed="false">落点</button>
+          </div>
+          <div id="rally-shot-panel"></div>
+          <p id="rally-edit-status" class="rally-edit-status" aria-live="polite" hidden></p>
+        </section>
+        <section class="panel rally-library"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-layers"/></svg></span>选择回合</h2></div><div id="rally-list"></div></section>
+      </aside>
+      <section class="panel rally-ball"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-activity"/></svg></span>当前球状态</h2><span id="rally-phase" class="status"></span></div>
+        <div class="metrics">
+          <div><span class="metric-label">球速</span><strong id="rally-ball-speed">—</strong><small>m/s</small></div>
+          <div><span class="metric-label">转速</span><strong id="rally-ball-spin">—</strong><small>r/s</small></div>
+          <div><span class="metric-label">球心距台面</span><strong id="rally-ball-height">—</strong><small>cm</small></div>
+          <div><span class="metric-label">飞行仰角</span><strong id="rally-ball-angle">—</strong><small>°</small></div>
+        </div>
+        <div class="rally-vectors"><span>位置 X / Y / Z <b id="rally-ball-pos"></b></span><span>速度 Vx / Vy / Vz <b id="rally-ball-vel"></b></span></div>
+        <div id="rally-momentum"></div>
+      </section>
+      <section class="panel rally-analysis"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-activity"/></svg></span>逐拍回看</h2></div>
+        <table class="rally-shots"><thead><tr><th scope="col">击球时刻</th><th scope="col">动作</th><th scope="col">出球速度</th><th scope="col">出球转速</th></tr></thead><tbody id="rally-strokes"></tbody></table>
+      </section>
+    </div>
+  </section>
+  <section id="phone-workspace" hidden aria-labelledby="phone-heading">
+    <div class="intro"><div><h1 id="phone-heading">手机球拍</h1><p id="phone-intro">拿起手机，观察挥拍轨迹、拍面方向和三轴加速度。</p></div>
+      <nav id="lan-roles" class="segmented" aria-label="手机球拍使用方式"><a href="#phone" data-lan-role="solo">本机练习</a><a href="#phone-display" data-lan-role="host">电脑大屏</a><a href="#phone-controller" data-lan-role="phone">手机控制器</a></nav>
+    </div>
+    <section id="lan-panel" class="panel" hidden aria-labelledby="lan-heading">
+      <div class="panel-head"><h2 id="lan-heading"><span class="section-icon"><svg class="ic"><use href="#i-paddle"/></svg></span><span id="lan-title">连接手机</span></h2><span class="status" id="lan-state">准备配对</span></div>
+      <div class="lan-body">
+        <div id="lan-code-view" hidden><canvas id="lan-qr" width="196" height="196" aria-label="用手机系统相机扫此邀请二维码"></canvas></div>
+        <div class="lan-copy">
+          <p id="lan-message" role="status" aria-live="polite"></p>
+          <div class="lan-actions">
+            <button type="button" id="lan-start" class="primary" hidden>生成新邀请</button>
+            <button type="button" id="lan-join" class="primary" hidden>连接这台电脑</button>
+            <button type="button" id="lan-copy-link" class="library-button" hidden>复制邀请链接</button>
+            <button type="button" id="lan-disconnect" class="text-button" hidden>断开连接</button>
+          </div>
+          <label class="lan-field" id="lan-invite-field" hidden>电脑提供的邀请链接<input id="lan-invite" inputmode="url" autocomplete="off" spellcheck="false" placeholder="粘贴电脑上的邀请链接"></label>
+          <details id="lan-manual" hidden>
+            <summary>手动交换配对文本</summary>
+            <p id="lan-manual-hint"></p>
+            <label class="lan-field" id="lan-out-field" hidden><span id="lan-out-label">电脑邀请文本</span><textarea id="lan-out" readonly rows="2" spellcheck="false"></textarea></label>
+            <button type="button" id="lan-copy-text" class="text-button" hidden>复制文本</button>
+            <label class="lan-field" id="lan-in-field"><span id="lan-in-label">粘贴手机回复</span><textarea id="lan-in" rows="2" spellcheck="false" autocomplete="off"></textarea></label>
+            <button type="button" id="lan-exchange" class="library-button">确认回复</button>
+          </details>
+          <p id="lan-action-note" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+    <div class="phone-layout">
+      <section class="panel phone-scene" id="phone-scene" aria-labelledby="phone-scene-heading">
+        <div class="panel-head"><h2 id="phone-scene-heading"><span class="section-icon"><svg class="ic"><use href="#i-paddle"/></svg></span>球拍视窗</h2>
+          <div class="lan-scene-tools"><div class="segmented view-tabs" role="group" aria-label="手机球拍视角"><button type="button" data-phone-view="perspective" aria-pressed="true">透视</button><button type="button" data-phone-view="side" aria-pressed="false">侧视</button><button type="button" data-phone-view="top" aria-pressed="false">俯视</button></div><button type="button" id="lan-fullscreen" class="icon-button" title="全屏球台" aria-label="全屏球台" aria-pressed="false" hidden><svg class="ic"><use href="#i-expand"/></svg></button></div>
+        </div>
+        <canvas id="phone-canvas" width="960" height="540" aria-label="手机映射的虚拟球拍、拍面朝向和最近的挥拍轨迹"></canvas>
+        <div class="phone-readouts">
+          <div><span>拍面倾角</span><strong id="phone-angle">—</strong><small>°</small></div>
+          <div><span>拍心高度</span><strong id="phone-height">—</strong><small>cm</small></div>
+          <div><span>估计拍速</span><strong id="phone-speed">—</strong><small>m/s</small></div>
+        </div>
+        <div class="phone-quick" hidden id="phone-quick"><span id="phone-quick-status"></span><button type="button" id="phone-quick-serve" class="library-button">发一球</button></div>
+      </section>
+      <section class="panel phone-controls" aria-labelledby="phone-control-heading">
+        <div class="panel-head"><h2 id="phone-control-heading"><span class="section-icon"><svg class="ic"><use href="#i-target"/></svg></span>传感器校准</h2><span class="status" id="phone-badge">待校准</span></div>
+        <div class="phone-controls-inner">
+          <p class="phone-instruction">把手机平放，<strong>屏幕朝上，机顶指向对方半台</strong>。点下方按钮，允许访问传感器，保持静止直到提示可以拿起。</p>
+          <label class="phone-origin" for="phone-origin">校准位置距台面高度 <span><input id="phone-origin" type="number" inputmode="decimal" step="0.5" min="-75" max="250" value="2"> cm</span></label>
+          <div class="phone-actions">
+            <button type="button" id="phone-start" class="primary"><svg class="ic"><use href="#i-target"/></svg><span>开始水平校准</span></button>
+            <button type="button" id="phone-center" class="library-button" hidden>位移归零</button>
+            <button type="button" id="phone-stop" class="text-button" hidden>停止</button>
+          </div>
+          <progress id="phone-progress" max="1" value="0" aria-label="水平校准进度" hidden></progress>
+          <p id="phone-status" role="status" aria-live="polite">校准位置是本次挥拍的位移原点。</p>
+          <a id="phone-external" target="_blank" rel="noopener noreferrer" hidden>在独立页面打开手机球拍 ↗</a>
+        </div>
+      </section>
+      <section class="panel phone-data" aria-labelledby="phone-data-heading">
+        <div class="panel-head"><h2 id="phone-data-heading"><span class="section-icon"><svg class="ic"><use href="#i-activity"/></svg></span>实时运动数据</h2><span id="phone-hz" class="phone-hz">— Hz</span></div>
+        <table class="phone-table">
+          <thead><tr><th scope="col">球台坐标轴</th><th scope="col">相对位移 <small>cm</small></th><th scope="col">速度 <small>m/s</small></th><th scope="col">加速度 <small>m/s²</small></th></tr></thead>
+          <tbody id="phone-vectors">
+            <tr><th scope="row"><i></i>X · 向对方</th><td>—</td><td>—</td><td>—</td></tr>
+            <tr><th scope="row"><i></i>Y · 向左</th><td>—</td><td>—</td><td>—</td></tr>
+            <tr><th scope="row"><i></i>Z · 向上</th><td>—</td><td>—</td><td>—</td></tr>
+          </tbody>
+        </table>
+        <div class="phone-gyro">
+          <h3>陀螺仪角速度 <small>°/s</small></h3>
+          <div><span>绕 X <b id="gyro-x">—</b></span><span>绕 Y <b id="gyro-y">—</b></span><span>绕 Z <b id="gyro-z">—</b></span></div>
+          <p id="phone-gyro-source">校准后显示球拍绕球台三轴的角速度。</p>
+        </div>
+        <p class="phone-note" id="phone-source">拍面倾角以屏幕朝上为 0°，竖直为 90°。</p>
+      </section>
+      <section class="panel phone-practice">
+        <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-ball"/></svg></span>来球练习</h2><span id="phone-game-phase" class="status">待发球</span></div>
+        <div class="phone-practice-inner">
+          <p>完成校准后拿起手机进入准备位置，再发一球。来球在己方落台后，用屏幕正面或背面把球打回。</p>
+          <div class="phone-game-selects"><label>来球 <select id="phone-feed"><option value="slow">慢速练习</option><option value="fast">快速来球</option></select></label><label>球拍套胶 <select id="phone-rubber"></select></label></div>
+          <div class="phone-actions"><button type="button" id="phone-serve" class="primary" disabled><svg class="ic"><use href="#i-ball"/></svg>发一球</button><button type="button" class="text-button" id="phone-end-game" hidden>结束练习</button></div>
+          <p id="phone-game-status" role="status" aria-live="polite">等待手机球拍完成水平校准。</p><output id="phone-game-readout"></output>
+        </div>
+      </section>
+      <aside class="panel phone-reference">
+        <div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-curve"/></svg></span>怎样读位移</h2></div>
+        <p>位置由线性加速度积分估计，适合看一次短挥拍。连续挥动会积累漂移。把手机移回起始位置并停稳，点「位移归零」可重新对齐。</p>
+      </aside>
+    </div>
+  </section>
+</main>
+<script type="application/json" id="rally-media">{}</script>
+<a id="jump-viewer" class="jump-viewer" href="#viewer" hidden><svg class="ic"><use href="#i-up"/></svg>查看轨迹</a>
+<template id="stance-template"><section class="inspect-card">
+  <div class="inspect-title"><h3>触球坐标</h3><span id="from-floor"></span></div><output id="stance-coords"></output>
+  <p class="help-text">原点在台面中心。X 向对方，Y 沿台宽，Z 向上。</p>
+</section></template>
+<template id="world-contact-template"><form id="world-contact-form">
+  <div class="world-inputs"><label>X（m）<input type="number" step="any" data-world="x" required></label><label>Y（m）<input type="number" step="any" data-world="y" required></label><label>Z（m）<input type="number" step="any" data-world="z" required></label></div>
+  <button class="maker-apply" type="submit">应用坐标</button><output id="world-status" role="status"></output>
+</form></template>
+<dialog id="strokes-dialog" class="modal stroke-library" aria-labelledby="library-title">
+  <div class="modal-head"><h2 id="library-title"><span class="section-icon"><svg class="ic"><use href="#i-layers"/></svg></span>打法预设库</h2><button class="icon-button" data-close aria-label="关闭打法库"><svg class="ic"><use href="#i-close"/></svg></button></div>
+  <div class="modal-body"><p>按胶皮选择训练情境。打法参考教练或器材厂商资料，具体拍速、角度和站位为仿真示例。</p><div id="library-filters" class="library-filters" aria-label="按胶皮筛选"></div><div id="library-list"></div></div>
+</dialog>
+<dialog id="motion-dialog" class="modal motion-library" aria-labelledby="motion-title">
+  <div class="modal-head"><h2 id="motion-title"><span class="section-icon"><svg class="ic"><use href="#i-paddle"/></svg></span>挥拍动作库</h2><button class="icon-button" data-close aria-label="关闭挥拍动作库"><svg class="ic"><use href="#i-close"/></svg></button></div>
+  <div class="modal-body">
+    <div id="motion-techniques" class="motion-techniques" role="group" aria-label="选择挥拍技术"></div>
+    <div class="motion-layout">
+      <div>
+        <div id="motion-modes" class="segmented" role="group" aria-label="动作回放来源"><button type="button" data-motion-mode="model" aria-pressed="true">仿真挥拍</button><button type="button" data-motion-mode="capture" aria-pressed="false">传感器实录</button></div>
+        <p id="motion-mode-note"></p>
+        <canvas id="motion-canvas" width="720" height="405" aria-label="球拍从引拍位置到随挥结束的三维动作，亮线表示拍心路径"></canvas>
+        <div class="motion-transport"><button type="button" class="primary" id="motion-play">慢放动作</button><input type="range" id="motion-time" step="0.001" aria-label="挥拍时刻"><output for="motion-time" id="motion-clock"></output></div>
+        <div class="pose-seek motion-stages" role="group" aria-label="定位挥拍时相"><button type="button" data-motion-phase="back">引拍位置</button><button type="button" data-motion-phase="hit">触拍</button><button type="button" data-motion-phase="follow">随挥结束</button></div>
+        <dl id="motion-readouts" class="motion-readouts"></dl>
+      </div>
+      <div class="motion-source"><h3 id="motion-name"></h3><p id="motion-basis"></p><p id="motion-note"></p><ul id="motion-observations"></ul>
+        <figure id="motion-wave" hidden><figcaption>无球挥拍的角速度</figcaption><canvas id="motion-envelope" width="560" height="162" aria-label="以无球角速度峰为零时刻的职业组选手典型挥拍曲线"></canvas><small id="motion-wave-note"></small></figure>
+        <ul id="motion-references"></ul></div>
+    </div>
+  </div>
+</dialog>
+<template id="pose-template">
+  <section class="inspect-card" aria-label="回放当前时刻的拍面姿态">
+    <div class="inspect-title"><h3>当前拍面姿态</h3><span>青色箭头指向击球面外侧</span></div>
+    <div class="pose-panels">
+      <div><svg viewBox="0 0 82 48" aria-hidden="true"><path class="inspect-axis" d="M5 25H77 M39 4V46"/><g id="pose-pitch"><path class="face-back" d="M37 8v34"/><path class="face-front" d="M40 8v34"/><path class="face-vector" d="M41 25h25l-4-3m4 3-4 3"/></g></svg><span>拍面角 <b id="pose-angle"></b></span></div>
+      <div><svg viewBox="0 0 82 48" aria-hidden="true"><path class="inspect-axis" d="M5 25H77 M39 4V46"/><g id="pose-yaw"><path class="face-back" d="M37 8v34"/><path class="face-front" d="M40 8v34"/><path class="face-vector" d="M41 25h25l-4-3m4 3-4 3"/></g></svg><span>水平朝向 <b id="pose-heading"></b></span></div>
+    </div>
+    <div class="pose-seek" aria-label="查看挥拍阶段"><button type="button" data-inspect-pose="back" title="查看来球起点时的引拍姿态">来球起点</button><button type="button" data-inspect-pose="hit">定位触拍</button><button type="button" data-inspect-pose="follow">查看随挥</button></div>
+  </section>
+</template>
+<template id="pip-template">
+  <section id="pip-inspector" class="inspect-card" aria-label="长颗粒受力弯曲估算">
+    <div class="inspect-title"><h3>长颗粒倒伏</h3><span>代表颗粒 · 估算</span></div>
+    <p class="help-text" id="pip-empty">当前设置未产生碰撞载荷。</p>
+    <div id="pip-section" hidden>
+      <div class="pip-readout">
+        <svg viewBox="0 0 95 64" aria-label="单根颗粒弯曲的中心线，虚线为直立位置">
+          <path d="M6 56h81" stroke="#829079" stroke-width="3"/><path d="M34 55V12" class="inspect-axis"/>
+          <polyline id="pip-mirror" fill="none" stroke="#879f7e" stroke-dasharray="2 3" stroke-width="2"/>
+          <polyline id="pip-shape" fill="none" stroke="#4b6c3a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div><div>顶部倾角 <b id="pip-angle">—</b></div><div>横向位移 <b id="pip-bend">—</b></div></div>
+      </div>
+      <label class="pip-time-caption" for="pip-time"><span>触球慢动作</span><output id="pip-elapsed" for="pip-time"></output></label>
+      <input id="pip-time" type="range" min="0" max="100" value="50" step="1" aria-label="颗粒受力过程的时刻">
+      <small id="pip-direction"></small>
+      <small id="pip-force"></small>
+    </div>
+  </section>
+</template>
+<dialog id="guide" class="modal"><div class="modal-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-book"/></svg></span>模型说明</h2><button class="icon-button" data-close aria-label="关闭说明"><svg class="ic"><use href="#i-close"/></svg></button></div>
+  <div class="modal-body">
+    <h3>单球与双人回合</h3><p>「单球实验」用于调整击球条件。「双人回合」可选标准或 20 拍加长版，拖动球台旋转实时视角。选择某一拍可查看来球和出球，修改拍面角、挥拍速度或套胶后，程序从这次碰拍重新计算后续轨迹。球若触网或飞出预设接球范围，回合会提前结束。接球范围按预设站位的肩部到球的距离、臂长和 15 cm 伸拍余量估计。两种长度都可下载原预设视角的 MP4。<a href="https://butterflyonline.com/what-type-of-backhand-flip-should-you-develop-2/" target="_blank" rel="noreferrer">接发拧拉技术说明 ↗</a></p>
+    <h3>手机球拍的坐标与误差</h3><p>水平校准时，机顶朝向对方，屏幕正面对应拍面，机顶对应拍头。程序用手机姿态把各轴加速度转到球台坐标，再对时间积分估计速度与位移。静止时校正速度，起始拍心高度取界面输入的数值。陀螺仪的三轴角速度用于估计两次姿态读数之间的转动，新的姿态读数到来时重新校正。很小的加速度偏差也会累积为位置漂移，因此适合观察短时动作。「来球练习」使用实时拍心和拍面扫过的区域检测接触。离拍心越远，球拍转动对局部碰撞速度的贡献越大。传感器数据在当前页面实时计算。<a href="https://www.w3.org/TR/orientation-event/" target="_blank" rel="noreferrer">W3C 设备姿态与运动规范 ↗</a></p>
+    <h3>手机挥拍，电脑看球</h3><p>让两台设备接入同一个允许设备互访的局域网。电脑打开「电脑大屏」，手机打开「手机控制器」。在两台设备之间交换邀请与回复文本，或扫描电脑显示的配对二维码（若有）。在手机上完成水平校准后，拍面、球的位置和落点会通过浏览器间的加密连接传到电脑。电脑可以换视角、切换来球和发球。</p>
+    <h3>如何做一次对比</h3><p>选择击球预设，切换「套胶」「球拍」或「来球」，拖动滑块或直接输入数值。保留同一组来球和挥拍条件，只改一个材料参数，就能观察它对结果的影响。回放从触拍前开始，默认显示落台后的路径。拖动时间轴可逐段查看挥拍、触球及反弹。点击「来球落台」或「回球落台」可定位到相应的碰台时刻。在「实验对照」中设为基准，可叠加两条回球轨迹并导出条件与结果。</p>
+    <h3>飞行与碰撞</h3><p>球径 40 mm、质量 2.7 g，球台为 2.74 m × 1.525 m，网高 15.25 cm。程序以 1/480 秒为步长，用四阶 Runge–Kutta 法积分重力、阻力与马格努斯力。气动系数随速度和自旋变化，自旋在每段短暂自由飞行中取常量。</p>
+    <p>碰拍与碰台按薄壁空心球的转动惯量计算法向和切向冲量，并考虑接触点的滑动。球台以 30 cm 自由落球约回弹 23 cm 为参考。反弹时，球底接触点的滑动方向决定摩擦冲量的方向。用碰台后的速度和三轴自旋继续积分，可观察前冲、减速和侧向弯曲。程序检测球体与台面、台边、球网及地面的首次接触，触网时结束本次计算。</p>
+    <h3>实验基准与误差</h3><p>十组球拍的参考接触系数由公开训练集的 6,490 次触拍拟合。按入射法向速度和接触点滑动速度插值，用线动量和角动量共同估计切向冲量。底板法向的自旋阻尼另取参考值。</p>
+    <p>在作者单独保留的 1,623 次触拍上，拍迹实验室的平均出球速度矢量误差为 <strong>0.329 m/s</strong>，平均自旋矢量误差为 <strong>4.46 转/秒</strong>。两项均取预测与实测矢量之差的长度，再对样本求平均。这些结果适用于被测球拍和实验入射范围。</p>
+    <h3>真实飞行轨迹的独立对照</h3><p>使用图宾根大学 SpinDOE 的发球机记录独立复核飞行与落台。用最初七帧的位置估计初速度，取这七帧的时间中心为初态时刻，并输入光学测得的碰台前自旋。计算使用默认空气和球台参数。观测落点取台面附近球心先下降再上升的最低采样帧。</p>
+    <table class="bench-table"><caption>模型与观测位置的距离</caption><thead><tr><th>测量项目</th><th>条数</th><th>中位误差</th><th>90 分位误差</th></tr></thead><tbody><tr><th>末个初始观测后 100 ms，自由飞行</th><td>77</td><td>2.4 cm</td><td>6.6 cm</td></tr><tr><th>首次落台，水平方向</th><td>143</td><td>7.9 cm</td><td>18.6 cm</td></tr><tr><th>落台后 100 ms，三维</th><td>135</td><td>8.5 cm</td><td>18.3 cm</td></tr></tbody></table>
+    <p>原始 232 条记录中有 148 条满足时间连续性、可识别落台及初速度估计条件。模型在比较时窗内预测到其中 143 条碰台，另外 5 条预测为越过端线。落点误差统计针对这 143 条。碰台后 100 ms 的统计包括全部 135 条在该时刻有观测的记录。相机定位、球心高度基准与初速度估计都会影响误差。数据仅提供碰台前的自旋，碰台后的对照指标是球的位置。<a href="https://cogsys-tuebingen.github.io/spindoe/" target="_blank" rel="noreferrer">SpinDOE 论文与实验数据 ↗</a></p>
+    <h3>海绵硬度与包装度数</h3><p>海绵硬度采用 ASKER C 型硬度计读数，数值越大越硬。面胶与颗粒采用同配方胶料试片的邵氏 A（Shore A）读数。二者是不同的压痕测量标尺。厚度为 0 mm 时采用 OX 无海绵配置。</p>
+    <p>厂家包装上的度数按各自标尺解释。例如 TIBHAR 为 Grass D.TecS 海绵标注 47.5°。在「厂家包装度数」中填入同系列两个规格的包装度数及实测 ASKER C，可在两点之间插值。实验参考配置的 40 ASKER C、50 Shore A 和底板抗弯刚度都是建模假设。底板采用 15 mm 宽纵向试条的 EI，单位为 N·m²。</p>
+    <h3>长颗粒怎样倒伏</h3><p>选择「长胶」或「长胶挡回」可查看代表颗粒的弯曲剖面。模型把颗粒视作根部固定的弹性杆，用估算的分担载荷同时计算轴向受压和横向弯曲。拖动「触球慢动作」可查看加载和卸载时的顶部倾角、横移；「面胶与颗粒结构」可调长度、直径、间距、胶料硬度和假定触球时长。</p>
+    <p>颗粒模型假定载荷按半正弦脉冲变化，在接触区域平均分担。它用相对实测样品的刚度变化修正切向冲量。显示的形变属于准静态估算，逐粒接触、黏弹回弹和相邻颗粒互相挤压尚需高速摄影及力学测量验证。</p>
+    <h3>自定义材料与标定</h3><p>在「套胶 → 碰撞标定」载入实验样品。更改颗粒结构或材质会重新估算接触系数。生胶和初始颗粒几何采用参考参数。若有自己球拍的撞击数据，可输入相近速度下的法向恢复系数、摩擦系数和切向恢复系数。</p>
+    <h3>击球点高度与坐标</h3><p>在「击球点」调节触球瞬间球心距台面的高度。台面为 0 cm，负值表示球心低于台面。也可展开「触球坐标」直接输入 X、Y、Z，或展开「站位与伸拍偏移」移动基准站位，参考肩高取身高的 82%。</p>
+    <p>击球瞬间为 0 秒。来球速度、角度和自旋指触拍前一刻。橙色虚线从该状态向前回推；遇到己方台面时，用同一碰撞模型反求入射速度与旋转，再延伸到更早的边界。球离台时若恰好无滑动，采用触台前已无滑动的一个可行解。自定义条件回推遇网、地面或不经过己方台面时，轨迹止于相应边界。过网余量按球的最低点计算。</p>
+    <h3>如何读角动量</h3><p>程序按薄壁空心球计算绕球心的自旋角动量 L = ⅔mr²ω，单位为 μN·m·s。赭色标示上旋与下旋，青色标示左右侧旋，紫色标示沿飞行方向的轴旋。正负号给出方向。「回球转速」数值采用主分量的颜色，下方色条宽度按各分量在角动量模长平方中的占比分配。点它可定位至触拍时刻查看详细曲线。飞行坐标系随球的速度方向变化，所以自由飞行中即使总自旋保持不变，各分量也可能变化。</p>
+    <p>动画按设定的挥拍方向在触球前加速、触球后减速。拍面从引拍过渡到设定的触球角，再转到随挥角。90° 为竖直，角度减小为前倾。青色箭头标出击球面的法线，触球瞬间的法线与拍速直接用于碰撞计算。挥拍窗口、弯曲轨迹和转动随技法变化。「挥拍动作库」列出七种打法的资料和测量范围。弧圈、快攻和搓球可对照无球练习的逐帧角速度实录；球台中的有球挥拍按当前击球位置、拍面和拍速重新匹配。超出实验速度范围时，气动系数取边界值或有限外推。</p>
+    <h3>模型来源</h3><ul class="references"><li><a href="https://documents.ittf.sport/sites/default/files/public/2026-02/2026_Statutes_v1_consolidated_clean.pdf" target="_blank" rel="noreferrer">国际乒联规则 · 球与球台规格 ↗</a></li><li><a href="https://arxiv.org/html/2606.28805v1" target="_blank" rel="noreferrer">竞赛乒乓球的气动与碰撞模型 · 表 I–IV ↗</a></li><li><a href="https://arxiv.org/html/2604.11349v1" target="_blank" rel="noreferrer">十种球拍配置的实测碰撞差异 ↗</a></li><li><a href="https://github.com/gossardt/tt_rackets/tree/159c6f040dd7832570b537b3b5fd00a97fc28c15/data" target="_blank" rel="noreferrer">球拍实验原始记录、训练集和测试集 ↗</a></li></ul>
+    <ul class="references"><li><a href="https://www.asker.co.jp/en/products/durometer/analog/c/" target="_blank" rel="noreferrer">ASKER C 硬度计与测量对象 ↗</a></li><li><a href="https://tibhar.info/shop/grass-d-tecs/" target="_blank" rel="noreferrer">TIBHAR Grass D.TecS 官方海绵规格 ↗</a></li><li><a href="https://doi.org/10.1299/transjsme.21-00145" target="_blank" rel="noreferrer">球拍试条的抗弯刚度测量 ↗</a></li><li><a href="https://www.jstage.jst.go.jp/article/jsmemecj/2019/0/2019_J23202/_article/-char/en" target="_blank" rel="noreferrer">斜向撞击中颗粒结构与回球旋转的研究 ↗</a></li></ul>
+  </div>
+</dialog>
+<dialog id="environment-dialog" class="modal compact"><div class="modal-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-atom"/></svg></span>物理环境</h2><button class="icon-button" data-close aria-label="关闭环境设置"><svg class="ic"><use href="#i-close"/></svg></button></div><div id="environment-inputs" class="modal-body"></div></dialog>
+<div id="notice" class="visually-hidden" aria-live="polite"></div>
+<noscript>请在浏览器中启用 JavaScript 以运行拍迹实验室。</noscript>
+</body>
+</html>

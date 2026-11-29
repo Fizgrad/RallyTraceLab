@@ -1,0 +1,74 @@
+.compare-head,.compare-actions {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 16px;
+}
+.compare-head {
+  padding-top:17px;
+  border-top:1px solid var(--line);
+  margin:15px 20px 0;
+  justify-content:space-between;
+}
+.compare-head h3 {margin:0;font-size:15px;font-weight:700}
+#compare-caption,.comparison-note {
+  font-size:12px;
+  line-height:1.7;
+  color:var(--muted);
+}
+#compare-caption {margin:8px 20px 16px;overflow-wrap:anywhere}
+#compare-body {margin:0 20px 17px}
+#compare-body[hidden] {display:none}
+.compare-actions {padding:0 0 12px}
+.compare-actions label {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  font-size:12px;
+  color:#395954;
+}
+.compare-actions label::after {content:"";width:22px;border-top:2px dashed #438e94}
+#compare-show {margin:0;width:15px;height:15px;accent-color:#457572}
+.compare-actions .text-button {min-height:30px}
+.comparison {
+  table-layout:fixed;
+  width:100%;
+  border-spacing:0;
+  border-top:1px solid var(--line);
+  border-bottom:1px solid var(--line);
+  font-size:12px;
+}
+.comparison th,.comparison td {padding:5px 8px;text-align:right}
+.comparison th:first-child {width:38%;text-align:left}
+.comparison thead {color:var(--muted);background:#f2f4eb}
+.comparison thead th,.comparison tbody th {font-weight:550}
+.comparison tbody tr + tr > * {border-top:1px solid #e8ebe2}
+.comparison tbody th small {
+  display:inline;
+  margin-inline-start:5px;
+  color:var(--muted);
+  font-size:10px;
+  font-weight:400;
+}
+.comparison td {font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.comparison td:nth-child(2) {color:#365f64}
+.comparison td:last-child {color:#45652f}
+.comparison-note {margin:8px 0 12px}
+.compare-details {font-size:12px}
+.compare-details summary {cursor:pointer;min-height:30px;line-height:30px;color:#344c2c;font-weight:650}
+#compare-changes {color:var(--muted);padding-block:4px;overflow-wrap:anywhere}
+#compare-changes>div {display:flex;align-items:baseline;justify-content:space-between;gap:9px;padding:4px 0}
+#compare-changes b {color:var(--ink);font-weight:550}
+#compare-changes span {text-align:right}
+@media(max-width:520px) {
+  .compare-head {margin-inline:12px}
+  #compare-caption,#compare-body {margin-inline:12px}
+  .compare-actions {gap:5px 10px}
+  .comparison {font-size:11px}
+  .comparison th,.comparison td {padding:5px 3px}
+  .comparison tbody th small {margin-inline-start:3px}
+}
+@media(max-width:360px) {
+  .comparison tbody th small {display:block;margin:0}
+  .compare-actions label::after {width:14px}
+}

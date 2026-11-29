@@ -1,0 +1,27 @@
+.preset-tools { flex-wrap: wrap; }
+.motion-library { width: min(890px, calc(100vw - 24px)); }
+.motion-techniques { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 12px; }
+.motion-techniques button { border: 1px solid var(--line); border-radius: 5px; padding: 4px 9px; color: #55624c; font-size: 12px; }
+.motion-techniques button[aria-pressed=true] { border-color: #b4c79d; background: #eaf2dc; color: #31462a;}
+.motion-layout { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1fr); gap: 19px; }
+#motion-canvas { width: 100%; height: auto; display: block; border-radius: 6px; background: #19322e; }
+.motion-transport { display: flex; align-items: center; gap: 9px; padding-top: 9px; }
+.motion-transport input { min-width: 0; flex: 1; }
+#motion-clock { font: 11px var(--mono); min-width: 5.6em; text-align: right; }
+.motion-source p,.motion-source li { font-size: 12px; line-height: 1.65; color: #5b6753; }
+.motion-source h3 { margin-top: 0; }
+.motion-source ul { margin: 8px 0 0; padding-left: 16px; }
+.motion-source a { color: #476735; }
+.motion-readouts { display: flex; flex-wrap: wrap; gap: 7px 14px; margin: 10px 0 0; }
+.motion-readouts div { display: flex; align-items: baseline; gap: 4px; }
+.motion-readouts dt { font-size: 11px; color: var(--muted); }
+.motion-readouts dd { font: 600 11px var(--mono); margin: 0; }
+@media(max-width:640px){.motion-layout { grid-template-columns: 1fr; gap: 15px; } .motion-techniques button { padding: 4px 7px; }}
+#motion-wave { margin: 12px 0; padding: 8px; border: 1px solid #dce5d4; border-radius: 5px; background: #f3f7ee; }
+#motion-wave figcaption { font-size: 12px; font-weight: 650; }
+#motion-envelope { display: block; width: 100%; height: auto; }
+#motion-wave-note { display: block; color: #62705b; font-size: 10px; line-height: 1.6; }
+#motion-observations { padding: 0 0 5px 16px; }
+#motion-modes { margin-block: 0 4px; }
+#motion-modes button { padding: 5px 10px; }
+#motion-mode-note { font-size: 11px; line-height: 1.55; color: #62705d; margin: 2px 0 6px; }

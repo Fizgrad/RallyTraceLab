@@ -1,0 +1,20 @@
+.brand { flex-shrink: 0; }
+.brand span { font-family: var(--body); letter-spacing: -.035em; white-space: nowrap; }
+.mast-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.mast-actions .guide-button { margin: 0; }
+.language-switch { border: 1px solid #cfd8c5; border-radius: 6px; padding: 5px 9px; font: 600 12px var(--body); cursor: pointer; background: var(--paper); color: #34552d; min-height: 30px; white-space: nowrap; }
+.language-switch:hover, .language-switch:focus-visible { background: var(--pale); }
+html[lang=en] .mat-kind { display: none; }
+html[lang=en] .brand span { letter-spacing: -.045em; }
+@media(max-width:960px) { .mast-inner .brand-description { display: none; } }
+@media(max-width:680px) {
+  .mast-inner { height: auto; padding-block: 8px; display: grid; grid-template-columns: 1fr auto; gap: 7px; }
+  .mast-inner .brand { justify-self: start; }
+  .mast-actions { grid-area: 1 / 2; justify-self: end; gap: 5px; }
+  .mast-inner .mode-nav { grid-column: 1 / -1; width: 100%; margin: 0; justify-content: stretch; }
+  .mast-inner .mode-nav a { flex: 1; text-align: center; }
+}
+@media(max-width:400px) {
+  html[lang=en] .rally-options, html[lang=en] #rally-length { max-width: 100%; min-width: 0; }
+  html[lang=en] #rally-length button { min-width: 0; white-space: normal; }
+}

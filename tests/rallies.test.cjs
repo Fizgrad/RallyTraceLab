@@ -1,0 +1,132 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const P=require('../dist/assets/physics.js');
+const S=require('../dist/assets/spin.js');
+const R=require('../dist/assets/rallies.js');
+const rallies=Object.fromEntries(R.list.map(r=>[r.id,R.build(r.id)]));
+const distance=(a,b)=>P.vec.length(P.vec.minus(a,b));
+const same=(a,b,tol=1e-8)=>assert.ok(distance(a,b)<tol,JSON.stringify([a,b]));
+
+test('recorded rallies alternate players, clear the net, and bounce on the required side before each return',()=>{
+  assert.deepEqual(Object.keys(rallies),['loop','chop','serve','block','short']);
+  for(const r of Object.values(rallies)){
+    assert.ok(r.strokes.length>=6 && r.duration>4 && r.duration<9,r.id);
+    assert.ok(r.events.every(e=>e.kind==='table'||e.kind==='floor'));
+    assert.equal(r.events.at(-1).kind,'floor');
+    for(const [i,h] of r.strokes.entries()){
+      assert.equal(h.side,i%2===0?-1:1);
+      assert.ok(h.point[0]*h.side>0 && h.normal[0]*h.side<0 && h.player.feet[0]*h.side>P.TABLE.halfLength);
+      const until=r.strokes[i+1]?.t??Infinity;
+      const contacts=r.events.filter(e=>e.kind==='table' && e.t>h.t && e.t<until);
+      assert.deepEqual(contacts.map(e=>e.side),h.type==='serve'?[h.side,-h.side]:[-h.side],r.id+' #'+i);
+      same(h.before.p,h.after.p);same(h.point,h.before.p);
+      same(h.point,P.vec.plus(h.contactPoint,P.vec.scale(h.normal,P.R)));
+      const response=P.collide(h.before,h.normal,h.racketVelocity,h.response);
+      same(h.after.v,response.v);same(h.after.w,response.w);
+    }
+    for(const e of r.events.filter(e=>e.kind==='table')){
+      const reb=P.tableRebound(e.before,e.normal,P.defaults);same(reb.w,e.after.w);same(reb.v,e.after.v);
+      assert.ok(Math.abs(e.p[2]-P.R)<1e-8);
+    }
+    for(let i=1;i<r.points.length;i++){
+      const a=r.points[i-1],b=r.points[i],dt=b.t-a.t;
+      assert.ok(dt>=0 && dt<=P.STEP+1e-10);
+      if(dt===0) {same(a.p,b.p);continue;}
+      const next=P.advance(a,dt,P.defaults.air);
+      same(next.p,b.p);same(next.v,b.v);same(next.w,b.w);
+      if(a.p[0]*b.p[0]<0){
+        const f=-a.p[0]/(b.p[0]-a.p[0]);
+        assert.ok(P.vec.lerp(a.p[2],b.p[2],f)-P.R>P.TABLE.net+.02);
+      }
+    }
+  }
+});
+
+test('the service starts from a vertical spin-free release and strikes behind the endline on descent',()=>{
+  const r=rallies.serve,toss=r.toss,serve=r.strokes[0],flick=r.strokes[1];
+  assert.equal(serve.type,'serve');assert.equal(flick.type,'flick');
+  same(r.points[0].p,toss.release);same(r.points[0].w,[0,0,0]);
+  assert.ok(toss.apexPoint[2]-toss.release[2]>=.16 && toss.apexTime>0 && toss.apexTime<serve.t);
+  assert.ok(r.points.filter(s=>s.t<serve.t).every(s=>s.p[0]===toss.release[0] && s.p[1]===toss.release[1]));
+  assert.ok(serve.before.v[2]<0 && serve.point[0]<-P.TABLE.halfLength && serve.point[2]>0);
+  assert.ok(flick.point[0]>0 && flick.point[0]<P.TABLE.halfLength);
+  const issued=S.summarize(serve.after),received=S.summarize(flick.after);
+  assert.ok(issued.top<-5 && Math.abs(issued.side)>8);
+  assert.ok(received.top>10 && Math.abs(received.side)>8);
+});
+
+test('different points actually produce their advertised action and spin',()=>{
+  for(const h of rallies.loop.strokes) assert.ok(S.summarize(h.after).top>15 && h.racketVelocity[2]>0);
+  for(const h of rallies.chop.strokes){
+    if(h.type==='chop'){
+      assert.ok(S.summarize(h.after).top<-15 && h.racketVelocity[2]<0 && h.before.v[2]<.3);
+    }else assert.ok(S.summarize(h.after).top>15);
+  }
+  for(const h of rallies.short.strokes.filter(h=>h.type==='push')) assert.ok(S.summarize(h.after).top<-7);
+  for(const h of rallies.block.strokes.filter(h=>h.type==='block')) assert.ok(P.vec.length(h.racketVelocity)<2.1);
+  assert.throws(()=>R.build('unknown'),RangeError);
+});
+
+test('per-stroke edits retain the earlier flight and propagate a new contact through subsequent returns',()=>{
+  const base=rallies.serve,original=base.strokes[2],edits={2:{speed:1.8}};
+  const changed=R.build('serve',edits,base),hit=changed.strokes[2];
+  assert.equal(changed.custom,true);assert.equal(changed.plannedStrokes,base.strokes);
+  assert.equal(hit.t,original.t);same(hit.before.v,original.before.v);same(hit.before.w,original.before.w);
+  assert.deepEqual(changed.points.filter(s=>s.t<hit.t),base.points.filter(s=>s.t<hit.t));
+  assert.ok(distance(hit.after.v,original.after.v)>.01);
+  assert.ok(distance(changed.strokes[3].before.v,base.strokes[3].before.v)>.01);
+  assert.equal(original.speed,2.05);
+  for(let i=1;i<changed.points.length;i++) {
+    const a=changed.points[i-1],b=changed.points[i],dt=b.t-a.t;
+    if(dt===0) {same(a.p,b.p);continue;}
+    const predicted=P.advance(a,dt,P.defaults.air);
+    same(predicted.p,b.p);same(predicted.v,b.v);same(predicted.w,b.w);
+  }
+  // Re-entering the published parameters is a physical no-op.
+  const replay=R.build('serve',{2:{speed:original.speed,face:original.face}},base);
+  assert.deepEqual(replay.points,base.points);
+});
+
+test('edited sponge and material affect the selected strike and a missed serve adds no outgoing impact',()=>{
+  const base=rallies.serve;
+  const changed=R.build('serve',{1:{rubber:'long',sponge:0,spongeHard:63}},base);
+  same(changed.strokes[0].after.v,base.strokes[0].after.v);
+  const h=changed.strokes[1];
+  assert.equal(h.rubber,'long');assert.equal(h.config.sponge,0);assert.equal(h.config.spongeHard,63);
+  const r=P.collide(h.before,h.normal,h.racketVelocity,P.materialResponse(h.config,-h.contact.vn,h.contact.slip));
+  same(r.v,h.after.v);same(r.w,h.after.w);
+  assert.notDeepEqual(h.after.v,base.strokes[1].after.v);
+  assert.ok(changed.strokes.length<base.strokes.length);
+  const missed=R.build('serve',{0:{face:35,speed:0}},base);
+  assert.equal(missed.endReason,'miss');assert.equal(missed.strokes.length,0);
+  assert.equal(missed.attempts.length,1);assert.equal(missed.attempts[0].after,missed.attempts[0].before);
+  assert.equal(missed.events.at(-1).kind,'floor');
+  assert.ok(missed.duration>missed.attempts[0].t);
+});
+
+test('each 20-stroke extension continues the standard opening with legal contacts and no resets',()=>{
+  for(const {id} of R.list) {
+    const base=rallies[id],r=R.build(id,{},undefined,'long');
+    assert.equal(r.variant,'long');assert.equal(R.strokeCount(id,'long'),20);
+    assert.equal(r.strokes.length,20);assert.ok(r.duration>base.duration*2);
+    for(const [i,shot] of r.strokes.entries()) {
+      assert.equal(shot.side,i%2===0?-1:1);
+      if(i<base.strokes.length) {
+        const short=base.strokes[i];assert.equal(shot.t,short.t);same(shot.after.v,short.after.v);same(shot.after.w,short.after.w);
+      }
+      const end=r.strokes[i+1]?.t??Infinity;
+      const bounces=r.events.filter(e=>e.kind==='table' && e.t>shot.t && e.t<end);
+      assert.deepEqual(bounces.map(e=>e.side),shot.type==='serve'?[shot.side,-shot.side]:[-shot.side]);
+      assert.ok(shot.clearance>0,id+' shot '+(i+1));
+    }
+    for(let i=1;i<r.points.length;i++){
+      const a=r.points[i-1],b=r.points[i],dt=b.t-a.t;
+      assert.ok(dt>=0 && dt<=P.STEP+1e-9);
+      if(dt===0) {same(a.p,b.p);continue;}
+      const expected=P.advance(a,dt,P.defaults.air);same(expected.p,b.p);same(expected.v,b.v);same(expected.w,b.w);
+    }
+    const last=r.strokes.at(-1),edited=R.build(id,{19:{speed:last.speed*.9}},r,'long');
+    assert.equal(edited.strokes[19].t,last.t);assert.ok(distance(edited.strokes[19].after.v,last.after.v)>.01);
+    assert.equal(R.build(id).strokes.length,base.strokes.length);
+  }
+});

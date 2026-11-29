@@ -1,0 +1,27 @@
+#lan-roles { display: inline-flex; flex-wrap: wrap; }
+#lan-roles a { display: inline-block; border-radius: 5px; padding: 7px 11px; color: #617156; font-size: 12px; font-weight: 590; text-decoration: none; }
+#lan-roles a[aria-current="page"] { background: white; color: #35482b; box-shadow: 0 1px 3px #26351b24; }
+#lan-panel { margin-bottom: 16px; }
+#lan-panel .panel-head { padding-bottom: 7px; }
+.lan-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 20px; padding: 0 18px 16px; }
+.lan-copy { flex: 1 1 230px; min-width: 0; max-width: 700px; }
+#lan-code-view { padding: 2px; line-height: 0; border: 1px solid var(--line); background: #fff; border-radius: 5px; }
+#lan-qr { width: 140px; height: 140px; display: block; image-rendering: pixelated; }
+#lan-message,#lan-manual p,#lan-action-note { font-size: 13px; line-height: 1.65; color: #4b5b43; }
+.lan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-block: 7px 0; }
+.lan-actions:has(> :not([hidden])) { margin-bottom: 7px; }
+#lan-manual { margin-top: 8px; font-size: 12px; }
+#lan-manual summary { color: #506444; cursor: pointer; }
+#lan-manual p { font-size: 12px; margin: 6px 0; }
+.lan-field { display: grid; gap: 4px; margin: 7px 0; color: #52634a; font-size: 12px; }
+.lan-field input,.lan-field textarea { width: 100%; border: 1px solid var(--line); border-radius: 5px; padding: 7px; font: 13px var(--mono); color: var(--ink); background: var(--paper); }
+.lan-field textarea { resize: vertical; }
+#lan-action-note:not(:empty) { margin-top: 5px; }
+@media(max-width:520px) { #lan-roles a { padding: 6px 9px; } .lan-body { padding-inline: 12px; } #lan-panel { margin-bottom: 12px; } }
+.lan-scene-tools { display: flex; align-items: center; gap: 5px; }
+#phone-scene:fullscreen,#phone-scene.lan-expanded { display: flex; flex-direction: column; justify-content: stretch; width: 100%; height: 100%; background: var(--paper); border: 0; border-radius: 0; }
+#phone-scene.lan-expanded { position: fixed; inset: 0; z-index: 80; }
+.lan-overlay-open { overflow: hidden; }
+#phone-scene:fullscreen #phone-canvas,#phone-scene.lan-expanded #phone-canvas { flex: 1 1 0; min-height: 0; width: 100%; height: 0; object-fit: contain; }
+#phone-scene:fullscreen .panel-head,#phone-scene.lan-expanded .panel-head { flex-shrink: 0; }
+@media(max-width:355px){.phone-display-mode #phone-scene .panel-head{gap:3px;padding-inline:7px}.phone-display-mode #phone-scene .view-tabs button{padding-inline:5px}.lan-scene-tools{gap:2px}}
