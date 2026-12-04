@@ -10,7 +10,7 @@ const path = require('node:path');
 async function exercisePage() {
   const get = id => document.getElementById('vid-'+id);
   const wait = async condition => {
-    const end=performance.now()+15000;
+    const end=performance.now()+45000;
     while(!condition()) {
       if(performance.now()>end) throw Error('Timed out: '+get('message').textContent);
       await new Promise(resolve=>setTimeout(resolve,50));
@@ -62,7 +62,7 @@ async function main() {
     '--user-data-dir='+profile,'--window-size=390,820',url],{stdio:'ignore'});
   chrome.on('error',fail);
   chrome.once('exit',code=>fail(Error('Chrome exited before reporting results ('+code+')')));
-  const timeout=setTimeout(()=>fail(Error('Browser video check timed out')),35000);
+  const timeout=setTimeout(()=>fail(Error('Browser video check timed out')),100000);
   try {
     const r=await result;
     assert.ok(!r.error,r.error);assert.match(r.focal,/f = 11[0-9]{2} px/);

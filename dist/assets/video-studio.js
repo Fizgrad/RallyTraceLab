@@ -430,10 +430,37 @@
       decoder.requestVideoFrameCallback(frame);
       decoder.play().catch(()=>{if(scan===job) finish(job,'无法播放视频。');});
     }
+    // Paused seeks apply backpressure. Decode the next presentation interval only
+    // after CV finishes this one, including clips with variable frame durations.
+    let previousPTS=-Infinity;
+    function inspectPaused() {
+      if(scan!==job) return;
+      timeout();
+      const copy=snapshot(decoder);
+      const dt=copy?.duration/1e6, t=copy?.timestamp/1e6;
+      if(!(dt>0) || !Number.isFinite(dt) || !(t>previousPTS)) {
+        copy?.close();
+        play();
+        return;
+      }
+      previousPTS=t;
+      try { inspect(copy,t); }
+      catch { finish(job,'无法读取视频帧，请尝试其他视频编码。'); }
+      finally { copy.close(); }
+      if(scan!==job) return;
+      const next=t+dt;
+      if(next>stop+.00001 || next>=decoder.duration-.00001) {
+        finish(job,'跟踪完成，请核对观测点和事件。');
+      } else {
+        // Seek just inside the next frame, away from rounding at the boundary.
+        decoder.addEventListener('seeked',inspectPaused,{once:true});
+        decoder.currentTime=Math.min(next+Math.min(dt/8,.00025),decoder.duration);
+      }
+    }
     decoder.addEventListener('loadeddata',()=>{
       if(scan!==job) return;
-      if(start>.0001) {decoder.addEventListener('seeked',play,{once:true});decoder.currentTime=start;}
-      else play();
+      if(start>.0001) {decoder.addEventListener('seeked',inspectPaused,{once:true});decoder.currentTime=start;}
+      else inspectPaused();
     },{once:true});
     decoder.addEventListener('ended',()=>finish(job,'跟踪完成，请核对观测点和事件。'),{once:true});
     decoder.addEventListener('error',()=>finish(job,'视频解码失败，请使用浏览器支持的视频编码。'),{once:true});
