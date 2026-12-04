@@ -22,11 +22,24 @@
   let corners = [], netTop = null, cal = null, points = [], fits = [], bounces = [];
   let shotStart = 0, shotEnd = Infinity, zoomed = false;
   let mode = '', edge = null, scan = null, rafId = 0, frameCallback = 0, session = 0;
-  const sampleNear = (t, tolerance) => {
-    let best = null, delta = tolerance;
-    for (const p of points) if (Math.abs(p.t-t) <= delta) { best = p; delta = Math.abs(p.t-t); }
-    return best;
-  };
+  const workspace=document.getElementById('video-workspace');
+  let records=[], active=null, sourceBlob=null, firstPTS=0, flightEnd=null, analyzed=0, autoOnLoad=true;
+  let sourceDuration=0,durationProbe=null,undoStack=[],redoStack=[],overrides=new Map(),editor=null;
+  function state(value) {workspace.dataset.analysis=value;}
+  function emptyShot(start,end) {
+    return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],bounces:[],
+      events:new Map(),paths:[],excluded:new Set(),reason:'',manualCamera:false};
+  }
+  function lowerBound(list,t) {
+    let lo=0,hi=list.length;
+    while(lo<hi) {const mid=(lo+hi)>>>1;if(list[mid].t<t) lo=mid+1;else hi=mid;}
+    return lo;
+  }
+  function sampleNear(t,tolerance) {
+    const i=lowerBound(points,t),a=points[i-1],b=points[i];
+    const p=a && (!b || t-a.t<b.t-t) ? a : b;
+    return p && Math.abs(p.t-t)<=tolerance ? p : null;
+  }
   // Keep original Chinese UI strings so the shared DOM localizer can switch in either direction.
   function message(text) { $('message').textContent = text; }
   function write(id, value) {
@@ -37,7 +50,8 @@
     const editing = ready && !scan;
     for (const id of ['play','timeline','time','zoom','new-shot','find','corners','net','center','diameter','from','to','focal'])
       $(id).disabled = !editing;
-    $('track').disabled = !editing || !player.requestVideoFrameCallback;
+    $('track').disabled = !editing;
+    $('auto').disabled = !editing;
     $('stop').hidden = !scan;
     for (const id of ['confirm','rotate','reverse']) $(id).disabled = !editing || corners.length !== 4;
     $('net-clear').disabled = !editing || !netTop;
@@ -60,45 +74,82 @@
     $('zoom').textContent=zoomed?'显示全图':'局部放大 4×';
     drawOverlay();
   }
-  function trackGroups() {
-    const groups = [];
-    let group = [];
-    for (const p of points) {
-      if (group.length && p.t-group.at(-1).t > .14) { groups.push(group); group=[]; }
-      group.push(p);
-      if (p.event !== 'flight') { groups.push(group); group=[p]; }
+  function reconstruct(record) {
+    const {points,cal}=record;
+    const included=points.filter(p=>!p.excluded);
+    const analysis=window.RubberVideoEvents.analyze(included,cal,{width:player.videoWidth,height:player.videoHeight});
+    record.paths=analysis.groups;
+    record.events=new Map(analysis.events.map(p=>[p.t,p]));
+    for(const p of included) if(p.manual && p.event!=='flight') record.events.set(p.t,p);
+    record.excluded=new Set([...analysis.excluded,...points.filter(p=>p.excluded)]);
+    record.fits=[];record.bounces=[];record.reason='';
+    if(cal?.plane) for(const o of record.events.values()) {
+      if(o.event!=='bounce') continue;
+      const p=cal.camera?geometry.atHeight(cal,[o.u,o.v],.020):geometry.tablePoint(cal,[o.u,o.v]);
+      if(p && Math.abs(p[0])<=1.39 && Math.abs(p[1])<=.783)
+        record.bounces.push({t:o.t,p:[p[0],p[1],0],inferred:!!o.inferred});
     }
-    if (group.length > 1) groups.push(group);
-    return groups.filter(g => g.length >= 2);
+    if(cal?.camera) for(const group of analysis.groups) {
+      const n=Math.min(64,group.length);
+      const obs=Array.from({length:n},(_,i)=>group[Math.round(i*(group.length-1)/(n-1))])
+        .map(o=>({...o,bounce:o.event==='bounce'}));
+      const result=geometry.fitFlight(cal,obs);
+      if(result.ok) record.fits.push(result);
+      else record.reason=result.reason;
+    }
+  }
+  function showCalibration() {
+    if(cal?.camera) {
+      const label=active?.manualCamera?'已标定':'自动标定';
+      $('cal').textContent=label+' · f = '+number(cal.camera.focalPx,0)+' px · RMS '+number(cal.camera.rmsPx)+' px';
+    } else $('cal').textContent=cal?.ok?'仅台面映射':corners.length===4?'请核对四角并确认。':'等待四角';
+  }
+  function showShot(record) {
+    const changed=active!==record;
+    active=record;
+    ({corners,netTop,cal,points,fits,bounces}=record);
+    shotStart=record.start;shotEnd=record.end;
+    $('focal').value=record.focal;
+    if(changed) { $('from').value=number(shotStart,3);$('to').value=number(Math.min(sourceDuration||0,shotEnd),3); }
+    showCalibration();
+    replay.setData({segments:fits.map(f=>f.samples),bounces});
+    const reason=!fits.length && record.reason ? ' · '+(reasons[record.reason]||'无法拟合该段。') : '';
+    $('fit').textContent=fits.length+' 段三维轨迹'+reason;
+    $('count').textContent=points.length+' 个观测点';
+    $('landing').textContent=bounces.map(b=>(b.inferred?'推断落台':'标注落台')+' '+number(b.t,3)+' s · X / Y = '+
+      b.p.slice(0,2).map(v=>number(v)).join(' / ')+' m').join('  |  ');
+    enableControls();updateRecovery();refreshEditor();
+  }
+  function updateRecovery() {
+    const button=$('assist');
+    button.hidden=!ready || !!scan || !active || !!active.fits.length;
+    if(button.hidden) return;
+    if(!cal?.camera) {
+      button.dataset.action=corners.length===4 && active.cameraReason==='weak-perspective'?'net':'corners';
+      button.textContent=button.dataset.action==='net'?'补标网点并重建':'补标台角并重建';
+    } else {
+      button.dataset.action='bounce';button.textContent='补标一次落台';
+    }
+  }
+  function listFlights() {
+    const options=[];
+    for(const r of records) for(const f of r.fits) {
+      const start=f.samples[0].t,end=f.samples.at(-1).t;
+      options.push(new Option(number(start,3)+' – '+number(end,3)+' s',start+' '+end));
+    }
+    $('flights').replaceChildren(...options);$('picks').hidden=!options.length;
+    const coverage=records.reduce((n,r)=>n+r.fits.reduce((s,f)=>s+f.duration,0),0);
+    $('coverage').textContent=analyzed>0?'已分析 '+number(analyzed,2)+' s · 三维球路覆盖 '+number(coverage,2)+' s':'';
   }
   function fit() {
-    fits=[]; bounces=[];
-    let rejected = '';
-    if (cal?.plane) for (const o of points.filter(p=>p.event==='bounce')) {
-      const p = cal.camera ? geometry.atHeight(cal,[o.u,o.v],.020) : geometry.tablePoint(cal,[o.u,o.v]);
-      if (p && Math.abs(p[0]) <= 1.39 && Math.abs(p[1]) <= .783) bounces.push({t:o.t,p:[p[0],p[1],0]});
-      else rejected = 'bounce-anchor';
-    }
-    if (cal?.camera) for (const group of trackGroups()) {
-      // A bounded set of evenly distributed observations leaves the flight endpoints in the fit.
-      const n = Math.min(64,group.length);
-      const obs = Array.from({length:n}, (_,i)=>group[Math.round(i*(group.length-1)/(n-1))])
-        .map(o=>({...o,bounce:o.event==='bounce'}));
-      const f = geometry.fitFlight(cal,obs);
-      if (f.ok) fits.push(f);
-      else rejected = f.reason;
-    }
-    replay.setData({segments:fits.map(f=>f.samples),bounces});
-    const status = fits.length+' 段三维轨迹';
-    $('fit').textContent = rejected ? status+' · '+(reasons[rejected] || '无法拟合该段。') : status;
-    $('count').textContent = points.length+' 个观测点';
-    $('landing').textContent = bounces.map(b => '落台 '+number(b.t,3)+' s · X / Y = '+
-      b.p.slice(0,2).map(v=>number(v)).join(' / ')+' m').join('  |  ');
-    enableControls(); paint();
+    if(!active) return;
+    Object.assign(active,{corners,netTop,cal,points,focal:$('focal').value});
+    reconstruct(active);showShot(active);listFlights();paint();
+    if(!scan && ready && ['complete','partial'].includes(workspace.dataset.analysis))
+      state(records.some(r=>r.fits.length)?'complete':'partial');
   }
   function invalidate() {
     cal=null;
-    $('cal').textContent=corners.length===4?'请核对四角并确认。':'等待四角';
     fit();
   }
   function snapshot(video) {
@@ -153,12 +204,23 @@
       c.font='bold '+12*scale+'px sans-serif';c.fillText(String(i+1),u,v+4*scale);
     });
     if (netTop) dot(...netTop,radius,'#ffc165');
-    let previous=null;
-    for (const p of points) {
-      if (previous && p.t-previous.t<=.14)
-        trace([[previous.u,previous.v],[p.u,p.v]],'#60dbddbb',1.2*scale);
-      if (p.event!=='flight') dot(p.u,p.v,radius,'#ffc165');
-      previous=p;
+    const t=lastPTS ?? clock,span=points.length>180?1:Infinity;
+    c.strokeStyle='#60dbddbb';c.lineWidth=1.2*scale;c.beginPath();
+    for(const group of active?.paths || []) {
+      if(group.at(-1).t<t-span || group[0].t>t+span) continue;
+      let connected=false;
+      for(const o of group) {
+        if(o.t<t-span) continue;
+        if(o.t>t+span) break;
+        if(connected) c.lineTo(o.u,o.v);else c.moveTo(o.u,o.v);
+        connected=true;
+      }
+    }
+    c.stroke();
+    for(let i=lowerBound(points,t-span);i<points.length && points[i].t<=t+span;i++) {
+      const p=points[i];
+      if(active?.events.has(p.t)) dot(p.u,p.v,radius,'#ffc165');
+      else if(!active?.excluded.has(p)) dot(p.u,p.v,.8*scale,'#60dbdd');
     }
     const current=selected();
     if(current) {
@@ -168,18 +230,26 @@
     if(edge) dot(...edge,radius,'#ffe694');
   }
   function paint() {
-    const t=lastPTS ?? clock, o=selected();
+    const t=lastPTS ?? clock;
+    if(flightEnd!==null && t>=flightEnd && !player.paused) {flightEnd=null;player.pause();}
+    if(!scan && active && (t<active.start-.00001 || t>=active.end) && records.length>1) {
+      const shot=records.find(r=>t>=r.start && t<r.end) || (t>=records.at(-1).end?records.at(-1):null);
+      if(shot && shot!==active) showShot(shot);
+    }
+    const o=selected();
     write('clock', number(t,3)+' s'); $('timeline').value=clock;
     if(document.activeElement!==$('time')) $('time').value=number(t,3);
     $('event').disabled=$('delete').disabled=!o || !!scan || !ready || player.seeking;
     for(const id of ['diameter','center','corners','net']) $(id).disabled=!ready || !!scan || player.seeking;
-    $('event').value=o?.event || 'flight';
+    $('event').value=active?.events.get(o?.t)?.event || o?.event || 'flight';
     write('play',window.RubberI18n.t(player.paused?'播放':'暂停'));
     write('uv',o?number(o.u,1)+' / '+number(o.v,1)+' px':'—');
     write('size',o?.diameterPx?number(o.diameterPx,1)+' ± '+number(o.diameterSigmaPx,1)+' px':'—');
-    const range=o && geometry.sizePosition(cal,o);
+    const excluded=o && active?.excluded.has(o);
+    const range=o && !excluded && geometry.sizePosition(cal,o);
     write('range',range?.ok?number(range.range)+' m ('+number(range.rangeMin)+'–'+number(range.rangeMax)+')':'—');
     const f=fits.find(f=>t>=f.samples[0].t-.00001 && t<=f.samples.at(-1).t+.00001);
+    if(f && $('flights').options.length && document.activeElement!==$('flights')) $('flights').value=f.samples[0].t+' '+f.samples.at(-1).t;
     const samples=f?.samples;
     let s=null;
     if(samples) {
@@ -192,38 +262,117 @@
     }
     const position=s?.p || (range?.ok ? range.p : null);
     write('xyz',position?position.map(x=>number(x)).join(' / '):'—');
-    write('method',window.RubberI18n.t(s?'飞行拟合':range?.ok?'单帧球径估计':''));
+    write('method',window.RubberI18n.t(s?'飞行拟合':range?.ok?'单帧球径估计':excluded?'已排除':''));
     write('speed',s?number(Math.hypot(...s.v))+' m/s':'—');
     write('error',f?number(f.rmsPx)+' px ('+f.inliers+'/'+f.total+')':'—');
     drawOverlay(); replay.setTime(t,range?.ok?range.p:null);
+    if($('editor-panel').open && !scan) editor?.setTime(t);
   }
-  function upsert(o) {
-    const near=sampleNear(o.t,.002);
-    if (near) {
-      if(near.manual && !o.manual) return;
-      Object.assign(near,o);
-    } else { points.push(o); points.sort((a,b)=>a.t-b.t); }
+  function refreshEditor() {
+    $('editor-panel').hidden=!!scan || !ready || (!points.length && !undoStack.length && !redoStack.length);
+    if(!editor || !active || !$('editor-panel').open || $('editor-panel').hidden) return;
+    editor.setData({key:session+'/'+active.start,points,paths:active.paths,events:active.events,excluded:active.excluded,video:player,
+      width:player.videoWidth,height:player.videoHeight,start:active.start,end:active.end,
+      canUndo:!!undoStack.length,canRedo:!!redoStack.length});
+    editor.setTime(lastPTS ?? clock);
+  }
+  function applyChanges(changes,forward) {
+    const affected=new Map();
+    for(const change of changes) {
+      const r=records.find(r=>change.t>=r.start && change.t<r.end) || records.at(-1);
+      if(!r) continue;
+      if(!affected.has(r)) affected.set(r,new Map(r.points.map(o=>[o.t,o])));
+      const map=affected.get(r),o=forward?change.after:change.before;
+      if(o) map.set(change.t,o);else map.delete(change.t);
+      const patch=forward?change.after:change.priorPatch;
+      if(patch===undefined) overrides.delete(change.t);else overrides.set(change.t,patch);
+    }
+    for(const [r,map] of affected) {
+      r.points=[...map.values()].sort((a,b)=>a.t-b.t);reconstruct(r);
+    }
+    const changedShot=affected.has(active)?active:affected.keys().next().value;
+    if(changedShot && changedShot!==active) {showShot(changedShot);seek(changes[0].t+.0001);}
+    else showShot(active);
+    listFlights();paint();
+    state(records.some(r=>r.fits.length)?'complete':'partial');
+    message('观测点已更新，已重新拟合球路。');
+  }
+  function commitEdits(edits) {
+    if(scan || !ready || !edits.length) return;
+    const changes=edits.map(([before,after])=>{
+      const t=(after || before).t;
+      return {t,before,after,priorPatch:overrides.get(t)};
+    });
+    undoStack.push(changes);redoStack=[];applyChanges(changes,true);
+  }
+  function historyStep(forward) {
+    if(scan || !ready) return;
+    const from=forward?redoStack:undoStack,to=forward?undoStack:redoStack;
+    if(!from.length) return;
+    const changes=from.pop();to.push(changes);applyChanges(changes,forward);
+  }
+  function batchEdit(edit) {
+    if(scan || !active) return;
+    const ids=new Set(edit.times),selected=points.filter(o=>ids.has(o.t));
+    if(!selected.length) return;
+    let du=edit.du,dv=edit.dv;
+    if(edit.type==='move') {
+      if(!Number.isFinite(du) || !Number.isFinite(dv)) return;
+      for(const o of selected) {
+        du=Math.max(-o.u,Math.min(player.videoWidth-1-o.u,du));
+        dv=Math.max(-o.v,Math.min(player.videoHeight-1-o.v,dv));
+      }
+      if(!du && !dv) return;
+    }
+    const edits=[];
+    for(const o of selected) {
+      let after;
+      if(edit.type==='move') after={...o,u:o.u+du,v:o.v+dv,manual:true,diameterPx:null,diameterSigmaPx:null};
+      else if(edit.type==='delete') after=null;
+      else if(edit.type==='exclude' && !o.excluded) after={...o,excluded:true};
+      else if(edit.type==='restore' && active.excluded.has(o)) after={...o,excluded:false,manual:true};
+      else continue;
+      edits.push([o,after]);
+    }
+    commitEdits(edits);
+  }
+  $('editor-panel').addEventListener('toggle',()=>{
+    if(!$('editor-panel').open) return;
+    if(!editor && window.RubberVideoPointEditor) editor=window.RubberVideoPointEditor.create($('point-editor'),{
+      onEdit:batchEdit,onSeek:t=>seek(t+.0001),onUndo:()=>historyStep(false),onRedo:()=>historyStep(true)});
+    refreshEditor();editor?.draw();
+  });
+  function applyOverrides(list,start,end) {
+    if(!overrides.size) return list;
+    const map=new Map(list.map(p=>[p.t,p]));
+    for(const [t,p] of overrides) if(t>=start-.000001 && t<end) {
+      if(p) map.set(t,p);else map.delete(t);
+    }
+    return [...map.values()].sort((a,b)=>a.t-b.t);
   }
   function clearScan() {
     if (!scan) return;
     const job=scan; scan=null;
-    clearTimeout(job.watchdog);
+    job.abort.abort();clearTimeout(job.watchdog);
     job.decoder.pause(); job.decoder.removeAttribute('src'); job.decoder.load();
-    enableControls();
+    $('preview').hidden=true;$('job').hidden=true;enableControls();
   }
-  function resetSource(src,label,revoke) {
+  function resetSource(blob,label) {
     clearScan(); session++;
     if(frameCallback) player.cancelVideoFrameCallback(frameCallback);
     cancelAnimationFrame(rafId); frameCallback=0;
     player.pause(); ready=false;
     if(objectURL) URL.revokeObjectURL(url);
-    url=src; objectURL=revoke; corners=[]; netTop=null; points=[]; clock=0; lastPTS=null; shotStart=0;shotEnd=Infinity;
-    $('focal').value=''; markMode('');zoomTo(null);invalidate();
-    $('empty').hidden=false; $('name').textContent=label; message('正在打开视频…');
-    player.src=src; player.load();
+    url=URL.createObjectURL(blob); sourceBlob=blob;objectURL=true;records=[];active=null;analyzed=0;autoOnLoad=true;
+    durationProbe?.abort();durationProbe=null;sourceDuration=0;undoStack=[];redoStack=[];overrides=new Map();$('editor-panel').open=false;
+    corners=[];netTop=null;cal=null;points=[];fits=[];bounces=[];clock=0;lastPTS=null;flightEnd=null;firstPTS=0;
+    state('loading');$('corrections').open=false;$('auto').hidden=true;
+    markMode('');zoomTo(null);listFlights();showShot(emptyShot(0,Infinity));replay.setTime(0);
+    $('empty').hidden=false;$('name').textContent=label;message('正在打开视频…');
+    paint(); player.src=url; player.load();
   }
   function seek(t) {
-    player.pause(); clock=Math.max(0,Math.min(player.duration,t)); lastPTS=null;
+    flightEnd=null;player.pause(); clock=Math.max(0,Math.min(sourceDuration,t)); lastPTS=null;
     player.currentTime=clock; paint();
   }
   function videoFrames() {
@@ -239,17 +388,35 @@
     }
     frameCallback=player.requestVideoFrameCallback(frame);
   }
-  player.addEventListener('loadeddata',()=>{
-    if(!url || ready || !player.videoWidth) return;
-    if (!Number.isFinite(player.duration) || player.duration<=0) { message('需要有明确时长的本地视频文件。');return; }
+  function prepareSource() {
+    if(!url || ready || !player.videoWidth || player.readyState<2 || player.currentSrc!==url) return;
+    if(Number.isFinite(player.duration) && player.duration>0) sourceDuration=player.duration;
+    if(!(sourceDuration>0)) {
+      if(durationProbe) return;
+      durationProbe=new AbortController();
+      const token=session, signal=durationProbe.signal;
+      message('正在读取视频时长…');
+      window.RubberVideoReader.duration(sourceBlob,signal).then(d=>{
+        if(token!==session || signal.aborted || ready) return;
+        if(Number.isFinite(d) && d>0) {sourceDuration=d;prepareSource();}
+        else {state('error');message('需要有明确时长的本地视频文件。');}
+      });
+      return;
+    }
+    durationProbe?.abort();durationProbe=null;
     ready=true; overlay.width=player.videoWidth; overlay.height=player.videoHeight;
     $('frame').style.aspectRatio=player.videoWidth+'/'+player.videoHeight;
     $('frame').style.maxWidth='min(100%, '+number(65*player.videoWidth/player.videoHeight,1)+'vh)';
-    $('timeline').max=player.duration; $('from').value=0; $('to').value=Math.min(3,player.duration).toFixed(3);
-    $('empty').hidden=true; videoFrames(); detectCorners();
-    if (!player.requestVideoFrameCallback) message('当前浏览器仅支持手动标记；请使用支持逐帧时间戳的浏览器自动跟踪。');
-  });
-  player.addEventListener('error',()=>{ready=false;clearScan();markMode('');enableControls();message('视频解码失败，请使用浏览器支持的视频编码。');});
+    $('timeline').max=sourceDuration; $('from').value=0; $('to').value=Math.min(3,sourceDuration).toFixed(3);
+    $('empty').hidden=true;videoFrames();
+    const initial=snapshot(player);firstPTS=initial?initial.timestamp/1e6:0;initial?.close();
+    records=[emptyShot(0,sourceDuration)];showShot(records[0]);
+    if(autoOnLoad && !workspace.hidden) beginTrack(true);
+    else {state('stopped');$('auto').hidden=false;message('视频已就绪，可重新开始自动分析。');}
+  }
+  player.addEventListener('loadeddata',prepareSource);
+  player.addEventListener('durationchange',prepareSource);
+  player.addEventListener('error',()=>{ready=false;clearScan();markMode('');state('error');enableControls();message('视频解码失败，请使用浏览器支持的视频编码。');});
   player.addEventListener('timeupdate',()=>{
     clock=player.currentTime;
     if(!player.requestVideoFrameCallback || player.paused) paint();
@@ -260,7 +427,7 @@
     clock=player.currentTime;paint();
   });
   for(const event of ['play','pause','ended']) player.addEventListener(event,()=>{clock=player.currentTime;paint();});
-  $('file').onchange=()=>{const f=$('file').files[0]; if(f) {sourceRequest++;resetSource(URL.createObjectURL(f),f.name,true);} $('file').value='';};
+  $('file').onchange=()=>{const f=$('file').files[0]; if(f) {sourceRequest++;resetSource(f,f.name);} $('file').value='';};
   $('demo').onclick=async()=>{
     const request=++sourceRequest;
     const name='video-calibration.mp4';
@@ -273,14 +440,20 @@
         if(!response.ok) throw Error();
         blob=await response.blob();
       }
-      if(request===sourceRequest) resetSource(URL.createObjectURL(blob),'合成标定示例',true);
+      if(request===sourceRequest) resetSource(blob,'合成标定示例');
     } catch { if(request===sourceRequest) message('示例视频未能打开，请重试或导入本地视频。'); }
   };
   $('new-shot').onclick=()=>{
-    player.pause();markMode('');zoomTo(null);shotStart=lastPTS ?? clock;shotEnd=Infinity;
-    points=[];corners=[];netTop=null;$('focal').value='';
-    $('from').value=number(shotStart,3);$('to').value=number(Math.min(player.duration,shotStart+3),3);
-    detectCorners();
+    player.pause();markMode('');zoomTo(null);
+    const t=lastPTS ?? clock, index=records.indexOf(active),end=active.end;
+    if(t>=end) return;
+    const fresh=emptyShot(t,end);
+    for(const time of overrides.keys()) if(time>=t && time<end) overrides.delete(time);
+    undoStack=[];redoStack=[];
+    if(t>active.start+.002) {
+      active.end=t;active.points=active.points.filter(p=>p.t<t);reconstruct(active);records.splice(index+1,0,fresh);
+    } else records[index]=fresh;
+    showShot(fresh);listFlights();detectCorners();
   };
   $('time').onchange=()=>{if(Number.isFinite($('time').valueAsNumber)) seek($('time').valueAsNumber);};
   $('zoom').onclick=()=>{
@@ -301,10 +474,18 @@
     markMode('');
     const options={netTop};
     if($('focal').value) options.focalPx=$('focal').valueAsNumber;
-    cal=geometry.calibrate(corners,player.videoWidth,player.videoHeight,options);
+    active.manualCamera=true;cal=geometry.calibrate(corners,player.videoWidth,player.videoHeight,options);
     const text=cal.camera?'已标定 · f = '+number(cal.camera.focalPx,0)+' px · RMS '+number(cal.camera.rmsPx)+' px':
       (cal.ok?'仅台面映射 · ':'')+(reasons[cal.reason] || '请核对四角并确认。');
-    $('cal').textContent=text;message(cal.camera?'可跟踪选段，或暂停后在画面上量取球径。':text); fit();
+    fit();
+    message(fits.length?'校正完成，已更新三维球路。':cal.camera?'已更新标定，可补标落台或量取球径。':text);
+  };
+  $('assist').onclick=()=>{
+    const task=$('assist').dataset.action;
+    if(task==='corners') {corners=[];netTop=null;invalidate();markMode('assist-corners');message('请点击 '+marks[0]);}
+    if(task==='net') {markMode('assist-net');message('请点击球网顶部中央，位于球台中心正上方。');}
+    if(task==='bounce') {markMode('assist-bounce');message('拖到真实落台的那一帧，点击球心即可重新拟合。');}
+    $('frame').scrollIntoView({block:'center',behavior:'instant'});
   };
   $('center').onclick=()=>{markMode('center');message('请点击当前帧的球心。');};
   $('diameter').onclick=()=>{markMode('diameter');message('沿清晰球轮廓的同一直径，依次点击两个相对边缘。');};
@@ -314,17 +495,22 @@
     if(mode==='zoom') {
       markMode('');zoomTo(uv);message('已放大原片，可标记球心或量取球径。');return;
     }
-    if(mode==='corners') {
+    if(mode==='corners' || mode==='assist-corners') {
+      const automatic=mode==='assist-corners';
       corners.push(uv); invalidate();
       if(corners.length<4) message('请点击 '+marks[corners.length]);
+      else if(automatic) $('confirm').click();
       else {markMode('');message('请核对四角并确认。');}
-    } else if(mode==='net') {
-      netTop=uv; markMode('');invalidate(); message('请核对四角并确认。');
+    } else if(mode==='net' || mode==='assist-net') {
+      const automatic=mode==='assist-net';
+      netTop=uv;markMode('');invalidate();
+      if(automatic) $('confirm').click();else message('请核对四角并确认。');
     } else {
       const t=lastPTS ?? clock;
       if(t<shotStart-.002 || t>=shotEnd) {message('该帧在当前镜头之外。请从新镜头开始标定。');return;}
       const old=sampleNear(t,.002);
-      const o={t,u:uv[0],v:uv[1],manual:true,event:old?.event || 'flight',diameterPx:null,diameterSigmaPx:null,diameterKind:null};
+      const o={t,u:uv[0],v:uv[1],manual:true,event:active?.events.get(old?.t)?.event || old?.event || 'flight',diameterPx:null,diameterSigmaPx:null,diameterKind:null};
+      if(mode==='assist-bounce') {o.event='bounce';o.eventOverride=true;}
       if(mode==='diameter') {
         if(!edge) {edge=uv;paint();message('请点击球的另一侧边缘。');return;}
         o.diameterPx=Math.hypot(uv[0]-edge[0],uv[1]-edge[1]);
@@ -333,14 +519,14 @@
         o.diameterSigmaPx=Math.max(1,.7*overlay.width/r.width);
         o.u=(edge[0]+uv[0])/2; o.v=(edge[1]+uv[1])/2;
       }
-      markMode('');upsert(o);fit();
+      markMode('');if(old) o.t=old.t;commitEdits([[old,o]]);
       message(o.diameterPx && cal?.camera && !geometry.sizePosition(cal,o).ok ?
         '已保存像素读数，球径过小或误差过大，无法可靠估算距离。':'已保存当前帧的观测。');
     }
     paint();
   });
-  $('event').onchange=()=>{const p=selected(); if(p){p.event=$('event').value;p.manual=true;fit();}};
-  $('delete').onclick=()=>{const p=selected();points=points.filter(x=>x!==p);fit();};
+  $('event').onchange=()=>{const p=selected(); if(p) commitEdits([[p,{...p,event:$('event').value,manual:true,eventOverride:true,excluded:false}]]);};
+  $('delete').onclick=()=>{const p=selected();if(p) commitEdits([[p,null]]);};
   function jump(direction) {
     const t=lastPTS ?? clock;
     const p=direction>0?points.find(p=>p.t>t+.002):[...points].reverse().find(p=>p.t<t-.002);
@@ -348,93 +534,167 @@
   }
   $('prev').onclick=()=>jump(-1); $('next').onclick=()=>jump(1);
   $('view').onchange=()=>replay.setView($('view').value); $('reset-view').onclick=replay.resetView;
-  function finish(job, notice) {
-    if(scan!==job) return;
-    clearScan();
-    if(job.lastTime>=job.start) {
-      const end=job.lastTime;
-      points=points.filter(p=>p.manual || p.t<job.start-.002 || p.t>end+.002);
-      for(const p of job.accepted) upsert(p);
+  async function finish(job,result='complete',notice='') {
+    if(scan!==job || job.finishing) return;
+    job.finishing=true;clearTimeout(job.watchdog);job.decoder.pause();job.abort.abort();
+    $('stop').disabled=true;message('正在分段拟合三维轨迹…');
+    const w=player.videoWidth,h=player.videoHeight;
+    if(job.auto) {
+      const end=result==='complete'?sourceDuration:Math.max(0,job.lastTime+.00001);
+      const ranges=window.RubberVideoShots.partition(job.probes,job.cuts,0,end,w,h);
+      const previousRecords=records, rebuilt=[];
+      for(const r of ranges) {
+        if(scan!==job) return;
+        const record=emptyShot(r.start,r.end);
+        // Spread camera evidence across the shot, bounding work on long recordings.
+        const n=Math.min(9,r.proposals.length);
+        const probes=Array.from({length:n},(_,i)=>r.proposals[n===1?0:Math.round(i*(r.proposals.length-1)/(n-1))]);
+        const camera=window.RubberVideoAutoCal.select(probes,w,h);
+        record.corners=camera.corners;record.cal=camera.ok || camera.reason==='weak-perspective'?camera.cal:null;
+        record.cameraReason=camera.reason;record.cameraTime=camera.t;
+        const previous=previousRecords.find(p=>p.manualCamera && p.start<=r.start+.002 && p.end>=r.end-.002);
+        if(previous) Object.assign(record,{corners:previous.corners,cal:previous.cal,manualCamera:true,
+          focal:previous.focal,netTop:previous.netTop});
+        record.points=applyOverrides(job.accepted.slice(lowerBound(job.accepted,r.start),lowerBound(job.accepted,r.end)),r.start,r.end);
+        reconstruct(record);rebuilt.push(record);
+        await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      if(scan!==job) return;
+      analyzed=end;
+      if(end<sourceDuration) rebuilt.push(emptyShot(end,sourceDuration));
+      records=rebuilt.length?rebuilt:[emptyShot(0,sourceDuration)];
+    } else {
+      const end=job.lastTime+.002;
+      const keep=points.filter(o=>o.manual || o.t<job.start-.002 || o.t>end);
+      for(const o of job.accepted) if(!o.manual) keep.push(o);
+      active.points=applyOverrides(keep.sort((a,b)=>a.t-b.t),active.start,active.end);
+      reconstruct(active);
     }
-    fit(); message(!job.accepted.length && notice==='跟踪完成，请核对观测点和事件。'?'没有找到球，请检查画面或手动标记。':notice);
-    if(job.accepted.length) seek(job.accepted[0].t+.0001);
+    const first=job.auto?records.find(r=>r.fits.length):active;
+    const record=first || records.reduce((best,r)=>r.points.length>best.points.length?r:best,records[0]);
+    if(result==='complete') {$('progress').value=1;$('percent').textContent='100%';}
+    clearScan();showShot(record);listFlights();
+    const flight=record.fits[0];
+    const t=flight ? (flight.samples[0].t+flight.samples.at(-1).t)/2 :
+      record.points[0]?.t ?? record.cameraTime ?? record.start;
+    if(ready) seek(Math.max(0,Math.min(t+.0001,sourceDuration)));
+    $('auto').hidden=false;
+    if(result==='complete' && records.some(r=>r.fits.length)) {
+      state('complete');
+      message(job.auto?'自动重建完成，可拖动时间轴或回放一段球路。':'选段重建完成。');
+    } else if(result==='complete') {
+      state('partial');
+      message(!record.cal?.camera ? (record.points.length?
+        '已跟踪球心。球台标定不足，展开手动校正补标台角或网点。':
+        '未识别到可重建的球路，请核对台面和球是否清晰。') :
+        record.points.length?'已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'没有找到球，请检查画面或手动标记。');
+    } else {
+      state(result);message(notice || '分析已停止，已保留处理完成的观测。');
+    }
   }
-  function beginTrack() {
-    const start=$('from').valueAsNumber, stop=Math.min(player.duration,$('to').valueAsNumber);
-    if(!ready || scan || !player.requestVideoFrameCallback) return;
-    if(!Number.isFinite(start)||!Number.isFinite(stop)||start<0||start>=stop||stop-start>12) {
-      message('请选择不超过 12 秒且结束晚于开始的选段。'); return;
+  function beginTrack(auto=false) {
+    const start=auto?0:$('from').valueAsNumber, stop=auto?sourceDuration:Math.min(sourceDuration,$('to').valueAsNumber);
+    if(!ready || scan) return;
+    if(!Number.isFinite(start)||!Number.isFinite(stop)||start<0||start>=stop) {
+      message('请选择结束晚于开始的选段。');return;
     }
-    if(start<shotStart-.002 || start>=shotEnd || stop>shotEnd+.002) {
+    if(!auto && (start<shotStart-.002 || stop>shotEnd+.002)) {
       message('选段超出当前固定镜头。请缩短选段或从新镜头开始标定。');return;
     }
-    markMode('');player.pause();
+    markMode('');player.pause();flightEnd=null;zoomTo(null);
     const decoder=document.createElement('video');
     decoder.muted=true;decoder.playsInline=true;decoder.preload='auto';decoder.playbackRate=.25;
-    const job={decoder,start,stop,accepted:[],lastTime:-1,history:[],previous:null,watchdog:0};
-    scan=job; enableControls();paint();message('正在逐帧跟踪…');
+    const seeds=records.flatMap(r=>r.points.filter(p=>p.manual && !p.excluded)).sort((a,b)=>a.t-b.t);
+    const job={decoder,auto,start,stop,accepted:[],lastTime:-1,history:[],previous:null,
+      abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null};
+    scan=job;enableControls();refreshEditor();paint();state('scanning');
+    $('assist').hidden=true;$('auto').hidden=true;$('job').hidden=false;$('stop').disabled=false;
+    $('progress').value=0;$('percent').textContent='0%';message('正在自动识别球台并跟踪乒乓球…');
     const timeout=()=>{
       clearTimeout(job.watchdog);
-      job.watchdog=setTimeout(()=>finish(job,'视频解码停滞，可缩短选段或使用手动标记。'),10000);
+      job.watchdog=setTimeout(()=>finish(job,'error','视频解码停滞，可缩短选段或使用手动标记。'),20000);
     };
-    const calibratedCorners=cal?.plane?corners.slice():null;
-    let nextCheck=start,shiftCount=0;
+    const preview=$('preview'), previewCtx=preview.getContext('2d');
+    let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,seedIndex=0;
     function inspect(source,t) {
-      const {frame:img,sx,sy}=capture(decoder,source);
-      if(t>stop+.00001) {finish(job,'跟踪完成，请核对观测点和事件。');return;}
-      if(t>=start-.00001 && t>job.lastTime+.00001) {
-        if(calibratedCorners && t>=nextCheck) {
-          nextCheck=t+.4;
-          const detected=detector.detectTable(img);
-          if(detected) {
-            const difference=Math.max(...detected.corners.map(([x,y])=>
-              Math.min(...calibratedCorners.map(([u,v])=>Math.hypot(x*sx-u,y*sy-v)))));
-            shiftCount=difference>Math.max(player.videoWidth,player.videoHeight)*.045?shiftCount+1:0;
-            if(shiftCount>=2) {shotEnd=job.suspect;
-              job.accepted=job.accepted.filter(p=>p.t<shotEnd);
-              points=points.filter(p=>p.t<shotEnd);
-              finish(job,'检测到台面位置变化，已停止。请选择同一固定镜头并重新标定。');return;}
-            if(shiftCount===1) job.suspect=t;
+      if(scan!==job || job.finishing || t<start-.00001 || t<=job.lastTime+.00001 || t>stop+.00001) return;
+      timeout();
+      const {frame:img,sx,sy}=capture(player,source);
+      const signature=window.RubberVideoShots.signature(img);
+      const shots=window.RubberVideoShots, change=shots.change(job.signature,signature);
+      function startShot() {
+        if(!job.cuts.length || t-job.cuts.at(-1)>.08) job.cuts.push(t);
+        job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;
+      }
+      if(change===2) startShot();
+      job.signature=signature;
+      if(change || t>=nextCheck) {
+        const proposal=detector.detectTable(img);
+        if(proposal) {
+          const next=window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
+          if(next) {
+            const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
+            if(change===1 && moved && t-lastProbe.t<.8) startShot();
+            if(!lastProbe || moved || t-lastProbe.t>1) warmUntil=t+.42;
+            lastProbe=next;job.probes.push(next);
           }
         }
-        job.lastTime=t;
-        // A manually corrected observation takes precedence when following the next frame.
-        const seed=sampleNear(t,.002);
-        const ball=seed?.manual ? {x:seed.u/sx,y:seed.v/sy,radius:0} :
-          detector.detectBall(img,job.previous,{history:job.history,t});
-        job.previous=img;
+        nextCheck=t+(t<warmUntil ? .075 : proposal ? .45 : .22);
+      }
+      job.lastTime=t;
+      while(seedIndex<seeds.length && seeds[seedIndex].t<t-.002) seedIndex++;
+      const seed=seeds[seedIndex], anchored=seed && Math.abs(seed.t-t)<=.002;
+      const ball=anchored?{x:seed.u/sx,y:seed.v/sy,radius:0}:detector.detectBall(img,job.previous,{history:job.history,t});
+      job.previous=img;
+      if(ball) {
+        const u=ball.x*sx,v=ball.y*sy;
+        const size=source!==decoder && sx>1 && !anchored ?
+          nativeDiameter(source,player.videoWidth,player.videoHeight,u,v,ball.radius*Math.sqrt(sx*sy)):
+          {diameterPx:ball.diameterPx?ball.diameterPx*Math.sqrt(sx*sy):null,
+           diameterSigmaPx:ball.diameterPx?ball.diameterSigmaPx*Math.sqrt(sx*sy):null};
+        job.accepted.push(anchored?seed:{t,u,v,event:'flight',manual:false,confidence:ball.confidence,...size,diameterKind:'area'});
+        job.history.push({t,x:ball.x,y:ball.y});if(job.history.length>5) job.history.shift();
+      } else if(job.history.length && t-job.history.at(-1).t>.14) job.history=[];
+      if(performance.now()-lastPreview>145) {
+        lastPreview=performance.now();preview.hidden=false;
+        if(preview.width!==work.width || preview.height!==work.height) {preview.width=work.width;preview.height=work.height;}
+        previewCtx.drawImage(work,0,0);
+        if(lastProbe && t-lastProbe.t<.6) {
+          previewCtx.beginPath();
+          lastProbe.corners.forEach(([u,v],i)=>i?previewCtx.lineTo(u/sx,v/sy):previewCtx.moveTo(u/sx,v/sy));
+          previewCtx.closePath();previewCtx.lineWidth=2;previewCtx.strokeStyle='#b9f36d';previewCtx.stroke();
+        }
         if(ball) {
-          const u=ball.x*sx, v=ball.y*sy;
-          const size=source!==decoder && sx>1 && !seed?.manual ?
-            nativeDiameter(source,decoder.videoWidth,decoder.videoHeight,u,v,ball.radius*Math.sqrt(sx*sy)) :
-            {diameterPx:ball.diameterPx?ball.diameterPx*Math.sqrt(sx*sy):null,
-             diameterSigmaPx:ball.diameterPx?ball.diameterSigmaPx*Math.sqrt(sx*sy):null};
-          job.accepted.push({t,u,v,event:'flight',manual:false,...size,diameterKind:'area'});
-          job.history.push({t,x:ball.x,y:ball.y});
-          if(job.history.length>5) job.history.shift();
-        } else if(job.history.length && t-job.history.at(-1).t>.14) job.history=[];
-        write('count',number(t,3)+' s · '+job.accepted.length+' 个观测点');
+          previewCtx.beginPath();previewCtx.arc(ball.x,ball.y,Math.max(7,ball.radius+2),0,Math.PI*2);
+          previewCtx.lineWidth=2;previewCtx.strokeStyle='#ffe694';previewCtx.stroke();
+        }
+        const fraction=Math.max(0,Math.min(1,(t-start)/(stop-start)));
+        $('progress').value=fraction;$('percent').textContent=Math.floor(fraction*100)+'% · '+number(t,2)+' / '+number(stop,2)+' s';
+        $('count').textContent=job.accepted.length+' 个观测点';
       }
     }
     function frame(now,meta) {
-      if(scan!==job) return;
+      if(scan!==job || job.finishing) return;
       timeout();
       const copy=snapshot(decoder);
       try { inspect(copy || decoder,copy ? copy.timestamp/1e6 : meta.mediaTime); }
-      catch { finish(job,'无法读取视频帧，请尝试其他视频编码。'); }
+      catch { finish(job,'error','无法读取视频帧，请尝试其他视频编码。'); }
       finally { copy?.close(); }
       if(scan===job) decoder.requestVideoFrameCallback(frame);
     }
     function play() {
       if(scan!==job) return;
+      if(!decoder.requestVideoFrameCallback) {
+        finish(job,'error','当前浏览器仅支持手动标记；请使用支持逐帧时间戳的浏览器自动跟踪。');return;
+      }
       decoder.requestVideoFrameCallback(frame);
-      decoder.play().catch(()=>{if(scan===job) finish(job,'无法播放视频。');});
+      decoder.play().catch(()=>{if(scan===job) finish(job,'error','无法播放视频。');});
     }
     // Paused seeks apply backpressure. Decode the next presentation interval only
     // after CV finishes this one, including clips with variable frame durations.
     let previousPTS=-Infinity;
     function inspectPaused() {
-      if(scan!==job) return;
+      if(scan!==job || job.finishing) return;
       timeout();
       const copy=snapshot(decoder);
       const dt=copy?.duration/1e6, t=copy?.timestamp/1e6;
@@ -445,12 +705,12 @@
       }
       previousPTS=t;
       try { inspect(copy,t); }
-      catch { finish(job,'无法读取视频帧，请尝试其他视频编码。'); }
+      catch { finish(job,'error','无法读取视频帧，请尝试其他视频编码。'); }
       finally { copy.close(); }
       if(scan!==job) return;
       const next=t+dt;
       if(next>stop+.00001 || next>=decoder.duration-.00001) {
-        finish(job,'跟踪完成，请核对观测点和事件。');
+        finish(job);
       } else {
         // Seek just inside the next frame, away from rounding at the boundary.
         decoder.addEventListener('seeked',inspectPaused,{once:true});
@@ -459,16 +719,32 @@
     }
     decoder.addEventListener('loadeddata',()=>{
       if(scan!==job) return;
-      if(start>.0001) {decoder.addEventListener('seeked',inspectPaused,{once:true});decoder.currentTime=start;}
+      const resume=Math.max(start,job.lastTime);
+      if(resume>.0001) {decoder.addEventListener('seeked',inspectPaused,{once:true});decoder.currentTime=resume;}
       else inspectPaused();
     },{once:true});
-    decoder.addEventListener('ended',()=>finish(job,'跟踪完成，请核对观测点和事件。'),{once:true});
-    decoder.addEventListener('error',()=>finish(job,'视频解码失败，请使用浏览器支持的视频编码。'),{once:true});
-    timeout(); decoder.src=url; decoder.load();
+    decoder.addEventListener('ended',()=>finish(job),{once:true});
+    decoder.addEventListener('error',()=>finish(job,'error','视频解码失败，请使用浏览器支持的视频编码。'),{once:true});
+    timeout();
+    window.RubberVideoReader.read(sourceBlob,player,firstPTS,start,stop,job.abort.signal,inspect)
+      .then(done=>{
+        if(scan!==job || job.finishing) return;
+        if(done) finish(job);
+        else {decoder.src=url;decoder.load();}
+      });
   }
-  $('track').onclick=beginTrack;
-  $('stop').onclick=()=>{if(scan) finish(scan,'跟踪已停止，已保留本次观测。');};
-  document.addEventListener('rubberbox:leave-video',()=>{player.pause();markMode('');if(scan) finish(scan,'跟踪已停止，已保留本次观测。');});
+  $('track').onclick=()=>beginTrack(false);
+  $('auto').onclick=()=>beginTrack(true);
+  $('flights').onchange=()=>{
+    flightEnd=null;const [t]= $('flights').value.split(' ').map(Number);seek(t+.0001);
+  };
+  $('replay-flight').onclick=()=>{
+    const [start,end]=$('flights').value.split(' ').map(Number);
+    if(!Number.isFinite(end)) return;
+    seek(start+.0001);flightEnd=end;player.play().catch(()=>message('无法播放视频。'));
+  };
+  $('stop').onclick=()=>{if(scan) finish(scan,'stopped');};
+  document.addEventListener('rubberbox:leave-video',()=>{autoOnLoad=false;player.pause();markMode('');if(scan) finish(scan,'stopped');});
   window.addEventListener('rubberbox:language',paint);
   window.addEventListener('resize',()=>{if(ready && location.hash==='#video'){
     cancelAnimationFrame(rafId); rafId=requestAnimationFrame(paint);

@@ -8,9 +8,11 @@ RallyTrace Lab is a browser-based table tennis simulator. Compare rubbers with t
 
 ## 视频重建 / Video reconstruction
 
-在顶部选择「视频重建」，导入本地固定机位录像或打开合成示例。先核对球台四角并确认标定，再跟踪选段。可以点击原片修正球心、量取清晰球径，并标记落台和击球帧。台面中心为坐标原点，三维回放与原片使用同一时间轴。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video)
+导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video)
 
-Open a local fixed-camera recording or the synthetic example. Confirm the four table corners, track a short interval and review the observations. A sharp 40 mm ball outline provides a metric depth estimate. For a flight fit, the solver uses the timed ball centres, usable diameters and any marked bounces with a gravity-and-drag model that assumes zero spin. The interface reports image reprojection error in pixels. Metric accuracy depends on the video, calibration and flight model. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
+Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. The solver uses usable 40 mm ball outlines, gravity and drag with a zero-spin assumption. Metric accuracy depends on the camera, footage and flight model. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
+
+The local sequential reader uses WebCodecs with Mediabunny 1.66.5. Other browser-supported codecs fall back to the native media element. The bundled reader includes the Input, BlobSource, CanvasSink, MP4, QTFF, WEBM and MATROSKA exports. [Corresponding Mediabunny source](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz) · [MPL 2.0 licence](dist/assets/Mediabunny-LICENSE.txt)
 
 Run the end-to-end synthetic check with Chrome installed. To reproduce the real-video holdout, download the test_2 annotation archive and provide its ball markup file. The holdout compares six image positions against a fit using seven other frames. [OpenTTGames data and annotations](https://lab.osai.ai/)
 

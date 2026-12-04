@@ -46,3 +46,14 @@
 
 .vid-caption{font-size:12px;color:var(--muted);padding:6px 12px 0}
 .vid-metrics small{color:var(--muted)}
+.vid-job,.vid-jumps{display:flex;align-items:center;gap:12px;margin:0 0 14px;flex-wrap:wrap}
+.vid-job progress{flex:1;min-width:85px;height:8px;border:0;accent-color:var(--green)}
+.vid-job output{font:12px var(--mono);color:var(--muted)}
+.vid-jumps select{max-width:100%}
+#vid-preview{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#vid-corrections,#vid-editor-panel{margin:16px 0}
+#vid-corrections>summary,#vid-editor-panel>summary{padding:14px 18px;cursor:pointer;font-weight:650}
+#vid-corrections[open]>summary,#vid-editor-panel[open]>summary{border-bottom:1px solid var(--line)}
+.vid-aid{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.vid-aid output:not(:empty),.vid-aid button{margin-bottom:12px}
+.vid-aid output{font-size:13px;color:var(--muted)}

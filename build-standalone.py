@@ -30,6 +30,8 @@ html = html.replace(media_tag + "{}</script>", media_tag + json.dumps(videos, se
 # Inline classic scripts at the end of the document to preserve defer ordering.
 scripts = re.findall(r'  <script defer src="(assets/[\w.-]+)"></script>\n', html)
 html = re.sub(r'  <script defer src="assets/[\w.-]+"></script>\n', "", html)
+# Online builds load the demuxer on the first video import. Embed it in the offline file.
+scripts.insert(scripts.index("assets/video-reader.js"), "assets/video-media.js")
 payload = []
 for script in scripts:
     source = (STATIC / script).read_text(encoding="utf-8").replace("</script", "<\\/script")

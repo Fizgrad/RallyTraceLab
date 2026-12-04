@@ -9,29 +9,104 @@ const path = require('node:path');
 
 async function exercisePage() {
   const get = id => document.getElementById('vid-'+id);
-  const wait = async condition => {
-    const end=performance.now()+45000;
+  const studio=document.getElementById('video-workspace');
+  const wait = async (condition, step) => {
+    const end=performance.now()+60000;
     while(!condition()) {
-      if(performance.now()>end) throw Error('Timed out: '+get('message').textContent);
+      if(performance.now()>end) throw Error(step+' timed out: '+studio.dataset.analysis+' · '+get('message').textContent);
       await new Promise(resolve=>setTimeout(resolve,50));
     }
   };
+  function upload(blob, filename) {
+    const files=new DataTransfer();
+    files.items.add(new File([blob],filename,{type:blob.type || 'video/mp4'}));
+    const input=get('file');
+    input.files=files.files;
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  async function recordBlankVideo() {
+    const canvas=document.createElement('canvas');
+    canvas.width=96;canvas.height=64;
+    const ctx=canvas.getContext('2d'),stream=canvas.captureStream(0);
+    const track=stream.getVideoTracks()[0],chunks=[];
+    const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+    recorder.ondataavailable=e=>chunks.push(e.data);
+    const stopped=new Promise(resolve=>{recorder.onstop=resolve;});
+    recorder.start();
+    for(let i=0;i<6;i++) {
+      ctx.fillStyle=i%2?'#303030':'#343434';ctx.fillRect(0,0,canvas.width,canvas.height);
+      track.requestFrame();await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    recorder.stop();await stopped;track.stop();
+    return new Blob(chunks,{type:recorder.mimeType});
+  }
+  async function readFit() {
+    await wait(()=>['complete','partial','error'].includes(studio.dataset.analysis),'Automatic reconstruction');
+    if(studio.dataset.analysis!=='complete') throw Error('Reference clip: '+get('message').textContent);
+    get('timeline').value=.401;
+    get('timeline').dispatchEvent(new Event('input'));
+    await wait(()=>get('clock').textContent==='0.400 s' && get('speed').textContent.includes('m/s'),'Replay');
+    return {name:get('name').textContent,focal:get('cal').textContent,
+      points:parseInt(get('count').textContent,10),speed:parseFloat(get('speed').textContent),
+      xyz:get('xyz').textContent.split('/').map(Number),rms:parseFloat(get('error').textContent)};
+  }
+  async function checkPointEdits() {
+    document.querySelector('#vid-editor-panel > summary').click();
+    await wait(()=>get('points-range'),'Open observation editor');
+    const snapshot=()=>['count','uv','speed','xyz','fit','error','landing'].map(k=>get(k).textContent);
+    if(!Number.isFinite(parseFloat(get('uv').textContent))) {
+      get('next').click();
+      await wait(()=>Number.isFinite(parseFloat(get('uv').textContent)),'Seek to a detected observation');
+    }
+    const before=snapshot(),u=parseFloat(before[1]),t=parseFloat(get('clock').textContent);
+    get('points-from').value=t-.10;get('points-to').value=t+.10;get('points-range').click();
+    await wait(()=>!get('points-offset').disabled,'Select a time range');
+    get('points-du').value=5;get('points-dv').value=0;get('points-offset').click();
+    await wait(()=>Math.abs(parseFloat(get('uv').textContent)-u-5)<.12,'Move selected points');
+    const moved=snapshot();
+    get('points-delete').click();
+    await wait(()=>parseInt(get('count').textContent,10)<parseInt(before[0],10)-1,'Delete selected points');
+    const removed=parseInt(before[0],10)-parseInt(get('count').textContent,10);
+    get('points-undo').click();
+    await wait(()=>JSON.stringify(snapshot())===JSON.stringify(moved),'Undo batch deletion');
+    get('points-undo').click();
+    await wait(()=>JSON.stringify(snapshot())===JSON.stringify(before),'Restore original reconstruction');
+    return removed;
+  }
   try {
     const link=document.getElementById('video-mode');
     link.click();
-    await wait(()=>link.getAttribute('aria-current')==='page');
+    await wait(()=>link.getAttribute('aria-current')==='page','Video workspace');
     get('demo').click();
-    await wait(()=>!get('confirm').disabled);
-    get('confirm').click();get('track').click();
-    await wait(()=>get('stop').hidden);
-    get('timeline').value=.401;
-    get('timeline').dispatchEvent(new Event('input'));
-    await wait(()=>get('clock').textContent==='0.400 s' && get('speed').textContent.includes('m/s'));
-    const result={focal:get('cal').textContent,points:parseInt(get('count').textContent,10),
-      speed:parseFloat(get('speed').textContent), xyz:get('xyz').textContent.split('/').map(Number),
-      rms:parseFloat(get('error').textContent)};
+    await wait(()=>get('name').textContent.length>0,'Demo load');
+    const demo=await readFit();
+
+    const response=await fetch('videos/video-calibration.mp4');
+    if(!response.ok) throw Error('Reference file could not be loaded');
+    const clip=await response.blob();
+    upload(clip,'superseded.mp4');
+    await wait(()=>get('name').textContent==='superseded.mp4' && studio.dataset.analysis==='scanning','File scan start');
+    get('stop').click();
+    await wait(()=>studio.dataset.analysis==='stopped','Stop requested by user');
+    get('auto').click();
+    await wait(()=>studio.dataset.analysis==='scanning','Restart after stop');
+    upload(new Blob(['undecodable video']),'broken.mp4');
+    await wait(()=>studio.dataset.analysis==='error' && get('name').textContent==='broken.mp4','File replacement');
+    if(parseInt(get('fit').textContent,10)>0 || get('speed').textContent.includes('m/s')) {
+      throw Error('A replaced video retained the previous flight');
+    }
+
+    upload(await recordBlankVideo(),'empty-room.webm');
+    await wait(()=>studio.dataset.analysis==='partial' && get('name').textContent==='empty-room.webm','No table in camera recording');
+    if(parseInt(get('fit').textContent,10)!==0 || get('speed').textContent.includes('m/s')) {
+      throw Error('A video without a ball produced a 3D flight');
+    }
+    upload(clip,'training-clip.mp4');
+    await wait(()=>get('name').textContent==='training-clip.mp4','File selection');
+    const file=await readFit();
+    const editedPoints=await checkPointEdits();
     document.getElementById('language-switch').click();
-    result.english=link.textContent;result.flights=get('fit').textContent;
+    const result={demo,file,editedPoints,english:link.textContent,flights:get('fit').textContent};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }
 }
@@ -62,14 +137,19 @@ async function main() {
     '--user-data-dir='+profile,'--window-size=390,820',url],{stdio:'ignore'});
   chrome.on('error',fail);
   chrome.once('exit',code=>fail(Error('Chrome exited before reporting results ('+code+')')));
-  const timeout=setTimeout(()=>fail(Error('Browser video check timed out')),100000);
+  const timeout=setTimeout(()=>fail(Error('Browser video check timed out')),200000);
   try {
     const r=await result;
-    assert.ok(!r.error,r.error);assert.match(r.focal,/f = 11[0-9]{2} px/);
-    assert.ok(r.points>=15,JSON.stringify(r)); assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 fitted flight');
-    // Independently generated clip at 0.400 s, SI units. Tolerate decoding and sampling variation.
-    assert.ok(Math.abs(r.xyz[2]-.894)<.08 && r.speed>2 && r.speed<3.3 && r.rms<2,JSON.stringify(r));
-    console.log('Synthetic video through production UI',r);
+    assert.ok(!r.error,r.error);
+    assert.equal(r.file.name,'training-clip.mp4');
+    assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 fitted flight');
+    for(const fit of [r.demo,r.file]) {
+      assert.match(fit.focal,/f = 11[0-9]{2} px/);
+      assert.ok(fit.points>=15,JSON.stringify(fit));
+      // Reference state at 0.400 s in SI units, with tolerances for decoding and sampling.
+      assert.ok(Math.abs(fit.xyz[2]-.894)<.08 && fit.speed>2 && fit.speed<3.3 && fit.rms<2,JSON.stringify(fit));
+    }
+    console.log('Automatic reconstruction through demo and file upload',r);
   } finally {
     clearTimeout(timeout);server.close();server.closeAllConnections();
     if(chrome.pid && chrome.exitCode===null && chrome.signalCode===null) {

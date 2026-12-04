@@ -1,0 +1,28 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {partition,change}=require('../dist/assets/video-shots.js');
+const cue=(t,shift=0)=>({t,corners:[[100,200],[500,200],[420,95],[180,95]].map(([x,y])=>[x+shift,y])});
+
+test('a cut gets separate calibrations even if the cameras frame the table similarly',()=>{
+  const frames=[cue(.01),cue(.15),cue(.52),cue(.61),cue(.8)];
+  const shots=partition(frames,[.60],0,1,640,360);
+  assert.deepEqual(shots.map(s=>[s.start,s.end,s.proposals.length]),[[0,.6,3],[.6,1,2]]);
+});
+test('a long interval without a visible table retains two-dimensional observations only',()=>{
+  const shots=partition([cue(.1),cue(.3),cue(7.2,80),cue(7.3,80)],[],0,7.5,640,360);
+  assert.equal(shots.length,3);
+  assert.equal(shots[1].proposals.length,0);
+  assert.ok(shots[1].start<.31 && shots[1].end===7.2);
+  assert.equal(shots[0].proposals.length,2);assert.equal(shots[2].proposals.length,2);
+});
+test('one isolated erroneous outline does not start a new camera',()=>{
+  const shots=partition([cue(0),cue(.4,120),cue(.81)],[],0,1,640,360);
+  assert.equal(shots.length,1);assert.equal(shots[0].proposals.length,2);
+  assert.deepEqual(partition([],[],0,1,640,360),[{start:0,end:1,proposals:[]}]);
+});
+test('a small scene change requires independent table motion to declare a cut',()=>{
+  const a=new Uint8Array(12*8*3),b=a.slice();
+  b.fill(70,0,3);assert.equal(change(a,b),0);
+  b.fill(70,0,3*16);assert.equal(change(a,b),1);
+  b.fill(70);assert.equal(change(a,b),2);
+});
