@@ -238,3 +238,82 @@ test('calibration distinguishes a slow 10 cm translation from measured stationar
   for(let i=151;i<230;i++) noisy.motion(linear([0,i%2?.09:-.09,0]),i/100);
   assert.equal(noisy.state.still,true);near(noisy.state.position,zero);
 });
+
+test('residual stroke velocity is cleared after a quiet dwell, independent of its magnitude',()=>{
+  const tr=calibrated();
+  let t=1.3;
+  for(let i=0;i<14;i++) tr.motion(linear([0,7,0]),t+=.012);
+  assert.ok(tr.state.velocity[0]>.9);
+  for(let i=0;i<22;i++) tr.motion(linear(zero),t+=.012);
+  assert.equal(tr.state.still,true);
+  const p=tr.state.position.slice();assert.ok(p[0]>.05);
+  for(let i=0;i<180;i++) tr.motion(linear(zero),t+=.012);
+  near(tr.state.velocity,zero);near(tr.state.position,p);
+  assert.equal(tr.motion(linear([0,3,0]),t+=.012).still,false);
+  assert.ok(tr.state.velocity[0]>0);
+});
+
+test('a tilted raw-only IMU with gravity leakage and fused-pose jitter latches position across sample rates and polarity',()=>{
+  const rad=Math.PI/180, beta=56, gamma=-31;
+  const up=[-Math.cos(beta*rad)*Math.sin(gamma*rad),Math.sin(beta*rad),Math.cos(beta*rad)*Math.cos(gamma*rad)];
+  for(const hz of [6,10,30,60,120]) for(const sign of [-1,1]) {
+    const tr=calibrated({reading:{...total([0,0,G],sign),...gyroscope(0,0,0)}});
+    let t=1.3;
+    // Deliberately mismatched attitude and accelerometer tilt implies >0.35 m/s²
+    // of uncompensated acceleration if the old face-up threshold is used.
+    for(let i=0;i<Math.ceil(.18*hz);i++) {
+      t+=1/hz;tr.orientation({alpha:18,beta:beta+2.5,gamma},t);
+      tr.motion({...total(up.map((v,j)=>G*v+(j===1?4.6:0)),sign),...gyroscope(0,0,28)},t);
+    }
+    const hold=(i,extra=0)=>{
+      t+=(1+(i%3-1)*.08)/hz;
+      tr.orientation({alpha:18+.34*(i%2?1:-1),beta:beta+2.5+.32*(i%2?1:-1),gamma},t);
+      return tr.motion({...total(up.map((v,j)=>G*v+(.006*(i%2?1:-1))+(j===1?extra:0)),sign),
+        ...gyroscope(.28,-.13,.2)},t);
+    };
+    for(let i=0;i<Math.ceil(.58*hz);i++)hold(i);
+    assert.equal(tr.state.still,true,'settled at '+hz+' Hz');
+    const p=tr.state.position.slice();assert.ok(Math.hypot(...p)>.02);
+    for(let i=0;i<Math.ceil(4*hz);i++) {
+      const state=hold(i);assert.equal(state.still,true);near(state.position,p);near(state.velocity,zero);
+    }
+    assert.equal(hold(4,2).still,false);assert.ok(Math.hypot(...tr.state.velocity)>0);
+  }
+});
+
+test('post-stroke gravity-free residual at a new pose is learned without a gyro and a subsequent slow stroke is preserved',()=>{
+  const tr=calibrated();
+  let t=1.3;
+  tr.orientation({alpha:40,beta:35,gamma:-20},t);
+  const offset=[.14,-.07,.09], n=80;
+  for(let i=0;i<12;i++)tr.motion(linear([1.9,2.6,-.8]),t+=1/n);
+  for(let i=0;i<32;i++)tr.motion(linear(offset),t+=1/n);
+  assert.equal(tr.state.still,true);
+  const p=tr.state.position.slice();for(let i=0;i<2*n;i++)tr.motion(linear(offset),t+=1/n);
+  near(tr.state.position,p);
+  for(let i=0;i<2*n;i++){
+    tr.motion(linear(offset.map((v,j)=>v+(j===2?(i<n?.10:-.10):0))),t+=1/n);
+    assert.equal(tr.state.still,false);
+  }
+  tr.motion(linear(offset),t+=1/n);
+  assert.ok(Math.abs(Math.hypot(...tr.state.position.map((v,i)=>v-p[i]))-.10)<1e-5);
+});
+
+test('a proven gyro holds the resting racket heading during compass wander and the next physical turn remains visible',()=>{
+  const tr=calibrated({reading:gyroSample(0,0,0)});
+  let t=1.3;
+  for(let i=0;i<10;i++) {
+    t+=.01;tr.orientation({...faceUp,alpha:i},t);tr.motion(gyroSample(0,0,80),t);
+  }
+  for(let i=0;i<35;i++) {t+=.01;tr.orientation({...faceUp,alpha:10},t);tr.motion(gyroSample(0,0,0),t);}
+  assert.equal(tr.state.still,true);
+  const held=tr.state.longAxis.slice();
+  for(let i=1;i<=200;i++){
+    t+=.01;tr.orientation({...faceUp,alpha:10+.04*i},t);tr.motion(gyroSample(0,0,.3),t);
+    near(tr.state.longAxis,held);
+  }
+  tr.motion(gyroSample(0,0,90),t+=.01);
+  tr.orientation({...faceUp,alpha:20},t+=.01);tr.motion(gyroSample(0,0,90),t);
+  const heading=Math.atan2(tr.state.longAxis[1],tr.state.longAxis[0])/Math.PI*180;
+  assert.ok(heading>11 && heading<13,'physical turn relative to the held 10° pose');
+});

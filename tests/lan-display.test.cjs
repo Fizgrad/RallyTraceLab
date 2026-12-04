@@ -86,6 +86,39 @@ test('role, packet ordering, timeout, commands and reconnection share one writer
   g.disconnect();
 });
 
+test('a stop and a restart use the measured pose immediately, including after loss',t=>{
+  let tick;
+  global.requestAnimationFrame=fn=>{tick=fn;return 1;};global.cancelAnimationFrame=()=>{};
+  const g=create({capture:frame,redraw:()=>{},applyCommand:()=>{},isDisplay:()=>true,isController:()=>false});
+  t.after(()=>{g.disconnect();delete global.requestAnimationFrame;delete global.cancelAnimationFrame;});
+  g.connect('display',()=>{});
+  const base=compact(frame());
+  function packet(seq,x,still){
+    return {...base,phase:'active',seq,stamp:seq*33,s:{...base.s,status:'tracking',reason:'ready',still,
+      position:[x,.15,.12],velocity:[still?0:1.25,0,0]}};
+  }
+  const moving=packet(1,.2,false),rest=packet(2,.23,true),restart=packet(3,.27,false);
+  g.receive('frame',moving);
+  g.receive('frame',rest);
+  assert.deepEqual(g.read(0).s.position,rest.s.position);
+  assert.deepEqual(g.read(performance.now()+700).s.position,rest.s.position);
+  g.receive('frame',restart);
+  assert.deepEqual(g.read(0).s.position,restart.s.position);
+  const afterLoss=packet(5,.34,false);
+  g.receive('frame',afterLoss);
+  assert.deepEqual(g.read(0).s.position,afterLoss.s.position);
+  assert.equal(g.receive('frame',packet(4,.30,false)),false);
+  tick(performance.now()+1500);
+  assert.equal(g.read(performance.now()),null);
+  assert.deepEqual(g.heldFrame.s.position,afterLoss.s.position);
+  const resumed=packet(6,.37,false);
+  g.receive('frame',resumed);
+  assert.equal(g.heldFrame,null);
+  assert.deepEqual(g.read(0).s.position,resumed.s.position);
+  g.disconnect();
+  assert.equal(g.heldFrame,null);
+});
+
 test('display preserves rest threshold and reports an unassessed handle contact without a fictitious return',()=>{
   const f=frame(),game=new Session({feed:'slow'});
   const pose={valid:true,center:[-1.45,0,.27],normal:[1,0,0],up:[0,0,1]};

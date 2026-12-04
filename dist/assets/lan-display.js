@@ -75,7 +75,10 @@
       const tangent=up.map((v,i)=>v-along*normal[i]),span=Math.hypot(...tangent);
       if(span>.7)axes={normal,longAxis:tangent.map(v=>v/span)};
     }
-    const frame={...b,s:{...b.s,position:mix(a.s.position,b.s.position,u),...axes}};
+    // A confirmed stop fixes a measured endpoint. On lift-off the first new
+    // measurement is already available, so neither transition needs a blend.
+    const blendPose=!a.s.still&&!b.s.still&&a.s.reason===b.s.reason;
+    const frame={...b,s:blendPose?{...b.s,position:mix(a.s.position,b.s.position,u),...axes}:b.s};
     const old=a.game,cur=b.game;
     if(old?.ball&&cur?.ball&&old.phase===cur.phase&&!!old.incomingBounce===!!cur.incomingBounce&&!!old.landing===!!cur.landing) {
       frame.game={...cur,ball:{...cur.ball,t:old.ball.t+(cur.ball.t-old.ball.t)*u,p:mix(old.ball.p,cur.ball.p,u)}};
@@ -119,7 +122,10 @@
       if(role!=='display'||kind!=='frame'||!isDisplay()||!valid(payload)||latest&&payload.seq<=latest.seq)return false;
       const now=performance.now();
       if(!latest||payload.epoch!==latest.epoch||stale)trail=[];
-      previous=!stale&&latest&&now-lastArrival<180?latest:null;latest=payload;lastArrival=now;stale=false;
+      // Skip missing samples on the unordered channel instead of replaying a
+      // movement across a network gap.
+      previous=!stale&&latest&&payload.seq===latest.seq+1&&now-lastArrival<100?latest:null;
+      latest=payload;lastArrival=now;stale=false;
       if(payload.s.status==='tracking'&&payload.s.reason==='ready'){
         const p=payload.s.position;
         trail.push({t:now,p:[-1.45+p[0],p[1],payload.origin/100+p[2]]});
@@ -132,9 +138,11 @@
     return {connect,disconnect,receive,command(c){if(role==='display'&&!stale&&latest&&validCommand(c))send('command',c);},
       get connected(){return !!role;},
       get stale(){return stale;},get trail(){return trail;},
+      get heldFrame(){return stale&&latest?.s.status==='tracking'?latest:null;},
       read(now){if(stale||!latest)return null;if(!previous)return latest;
         const dt=latest.stamp-previous.stamp;
-        return intermediate(previous,latest,dt>0?Math.min(1,Math.max(0,(now-lastArrival)/dt)):1);}
+        const blendTime=Math.min(dt,1000/30);
+        return intermediate(previous,latest,blendTime>0?Math.min(1,Math.max(0,(now-lastArrival)/blendTime)):1);}
     };
   }
   const api={create,compact,valid,validCommand,intermediate};

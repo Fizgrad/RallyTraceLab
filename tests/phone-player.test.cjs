@@ -54,6 +54,11 @@ async function receive(paintEvery,remote) {
   }
   const state=mirror.capture(now).game;
   assert.equal(state.phase,'ended');assert.equal(state.outcome,'in');
+  const paused=mirror.capture(now+700);
+  assert.equal(paused.s.reason,'sampleGap');
+  assert.equal(paused.hz,0);assert.equal(paused.canServe,false);
+  assert.deepEqual(paused.s.position,mirror.capture(now).s.position);
+  assert.equal(mirror.capture(now).s.reason,'ready');
   mirror.applyCommand({action:'recenter'});
   assert.equal(mirror.capture(now).game,null);
   return structuredClone(state);

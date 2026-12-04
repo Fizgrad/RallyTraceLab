@@ -208,7 +208,12 @@
     }
   }
   function localState(now) {
-    const s=tracker.state, cm=origin.valueAsNumber;
+    let s=tracker.state;
+    if(listening && s.status==='tracking' && s.reason==='ready' && now-lastMotion>500) {
+      // The transport heartbeat can outlive the last physical sample.
+      s={...s,reason:'sampleGap',still:false,angularVelocity:null};
+    }
+    const cm=origin.valueAsNumber;
     return {s,origin:Number.isFinite(cm)?cm:2,phase,message,epoch,shotId,moved,
       hz:listening && samplePeriod && now-lastMotion<=500?1/samplePeriod:0,centered:now<centeredUntil,
       game:game?.state||null,countdown:serveAt?Math.max(1,Math.ceil((serveAt-now)/1000)):0,
@@ -243,12 +248,15 @@
       f.phase='idle';f.canServe=false;f.game=null;f.hz=0;f.countdown=0;
       f.message=mirror.stale?'手机数据已中断，正在等候新读数。':
         mirror.connected?'已连接，等待手机发送拍面数据。':'等待连接手机球拍。';
+      f.practiceNote=f.message;
     }
     const {s,phase}=f,tracked=s.status==='tracking';
-    const p=[-1.45+s.position[0],s.position[1],f.origin/100+s.position[2]];
+    const measured=displayMode?(remote||mirror.heldFrame):f;
+    const sensor=measured?.s,known=sensor?.status==='tracking';
+    const p=measured?[-1.45+sensor.position[0],sensor.position[1],measured.origin/100+sensor.position[2]]:null;
     const shownTrail=displayMode?mirror.trail:trail;
-    const pose=displayMode&&!remote?null:{center:p,normal:s.normal,up:s.longAxis};
-    window.RubberRallyScene.drawPhone(canvas,pose,shownTrail.map(point=>point.p),view,f.game?.ball?f.game:null);
+    const pose=!displayMode||known?{center:p,normal:sensor.normal,up:sensor.longAxis}:null;
+    window.RubberRallyScene.drawPhone(canvas,pose,shownTrail.map(point=>point.p),view,measured?.game?.ball?measured.game:null);
     if (!force && now-lastReadout<75) return;
     lastReadout = now;
     practiceReadouts(f);
@@ -281,12 +289,12 @@
     progress.hidden = s.status !== 'calibrating';
     progress.value = s.progress;
     setText('phone-hz',f.hz ? Math.round(f.hz)+' Hz' : '— Hz');
-    setText('phone-angle',tracked ? format(Math.acos(Math.max(-1,Math.min(1,s.normal[2])))*180/Math.PI,1) : '—');
-    setText('phone-height',tracked ? format(p[2]*100,1) : '—');
+    setText('phone-angle',known ? format(Math.acos(Math.max(-1,Math.min(1,sensor.normal[2])))*180/Math.PI,1) : '—');
+    setText('phone-height',known ? format(p[2]*100,1) : '—');
     setText('phone-speed',tracked && s.reason==='ready' ? format(Math.hypot(...s.velocity),2) : '—');
     for (let axis=0;axis<3;axis++) {
       const cells = $('phone-vectors').rows[axis].cells;
-      cells[1].textContent = tracked ? format(s.position[axis]*100,1) : '—';
+      cells[1].textContent = known ? format(sensor.position[axis]*100,1) : '—';
       cells[2].textContent = tracked && s.reason==='ready' ? format(s.velocity[axis],2) : '—';
       cells[3].textContent = tracked && s.reason==='ready' ? format(s.acceleration[axis],2) : '—';
     }

@@ -168,7 +168,7 @@ RubberI18n.add({
   "结束练习": "End practice",
   "等待手机球拍完成水平校准。": "Waiting for the phone racket to finish level calibration.",
   "怎样读位移": "Understanding displacement",
-  "手机估计一次短挥拍的相对位移。静止阈值取校准噪声均方根的三倍，线性加速度和扣除重力两种模式的下限分别为 0.03 和 0.06 m/s²。很慢的移动可能被当作静止，连续挥拍会积累漂移。把手机移回起点并停稳后可归零。接球时若相邻运动样本间隔超过 50 ms，本球停止判定。": "The phone estimates relative displacement over a short swing. The rest threshold is three times the RMS calibration noise, with a floor of 0.03 m/s² for linear acceleration and 0.06 m/s² when subtracting gravity. Very slow motion can register as rest, and drift accumulates across swings. To reset position, return the phone to the starting point and hold still. A gap longer than 50 ms between motion samples during the incoming flight ends the attempt without a result.",
+  "手机估计每次短挥拍的相对位移。挥拍后保持当前握拍角度，等加速度与转动读数稳定，球拍就会停在该处。很慢的移动可能被当作静止。多次挥拍后若位置偏移，把手机移回起点并点击「位移归零」。接球时若相邻运动样本间隔超过 50 ms，本球停止判定。": "The phone estimates relative displacement during each short stroke. Hold it at the finishing angle. When acceleration and rotation settle, the racket holds its position. Very slow movement can register as rest. If position drifts after repeated strokes, bring the phone back to the starting point and reset displacement. A gap longer than 50 ms between motion samples during the incoming flight ends the attempt without a result.",
   "查看轨迹": "View trajectory",
   "触球坐标": "Contact coordinates",
   "原点在台面中心。X 向对方，Y 沿台宽，Z 向上。": "The origin is the center of the tabletop. X points toward your opponent, Y runs across the table and Z points up.",

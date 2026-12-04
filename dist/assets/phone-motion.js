@@ -11,6 +11,7 @@
   // Bound unanchored turning. A stationary phone can retain its last
   // orientation indefinitely because the browser may publish only on change.
   const maxGyroPrediction=.35, gyroNoise=.35, maxGyroRate=4000;
+  const settleSeconds=.18, restWindow=.25, quietGyro=3, gyroBiasLimit=.8;
   const zero=()=>[0,0,0];
   const norm=v=>Math.hypot(...v);
   const dot=(a,b)=>a.reduce((sum,x,i)=>sum+x*b[i],0);
@@ -71,14 +72,19 @@
       this.recentTurn=-Infinity;
       this.window=null;
       this.heading=null;
+      this.restOffset=null;
+      this.rebiasAfterMove=false;
       this.sign=1;
       this.linearBias=null;
       this.rawBias=null;
       this.gyroBias=zero();
+      this.hasMeasuredTurn=false;
+      this.headingCorrection=0;
       this.bodyRate=null;
       this.predictionTime=0;
       this.needAnchor=false;
-      this.quietSince=null;
+      this.restSamples=[];
+      this.hold=null;
       this.prevA=null;
       return this.state;
     }
@@ -94,19 +100,32 @@
       this.state.position=zero();
       this.state.velocity=zero();
       this.prevA=null;
-      this.quietSince=null;
+      this.restSamples=[];
       return this.state;
     }
 
     orientation(event,t) {
       if(this.state.status==='idle' || !Number.isFinite(t) || t<this.poseAt) return this.state;
       const axes=orientationAxes(event);
-      if(this.anchor && axes && t>this.poseAt) {
-        // Ignore sub-degree event quantization when inferring stationary periods.
-        const degrees=rotationAngle(this.anchor,axes);
-        if(degrees>.30 && degrees/(t-this.poseAt)>4) this.recentTurn=t;
+      const step=this.anchor && axes ? rotationAngle(this.anchor,axes) : 0;
+      if(step>2.5 && t>this.poseAt && step/(t-this.poseAt)>4) this.recentTurn=t;
+      this.anchor=axes;
+      this.pose=axes;
+      const held=this.hold?.pose;
+      if(axes && held && this.hasMeasuredTurn && this.bodyRate && norm(this.bodyRate)<gyroBiasLimit &&
+          Math.abs(t-this.lastMotionAt)<=maxStep && step<2.5 &&
+          Math.hypot(...axes.map((axis,i)=>axis[2]-held[i][2]))<.026) {
+        // A credible stationary gyro and unchanged gravity direction can
+        // reject slow compass drift. Preserve its offset when the next stroke
+        // begins, so the displayed racket does not jump to the drifted heading.
+        let k=0;
+        for(let i=1;i<3;i++) if(Math.abs(held[i][2])<Math.abs(held[k][2])) k=i;
+        this.headingCorrection=Math.atan2(held[k][1],held[k][0])-Math.atan2(axes[k][1],axes[k][0]);
+        this.pose=held;
+      } else if(axes && this.headingCorrection) {
+        const c=Math.cos(this.headingCorrection),s=Math.sin(this.headingCorrection);
+        this.pose=axes.map(([x,y,z])=>[c*x-s*y,s*x+c*y,z]);
       }
-      this.anchor=this.pose=axes;
       this.poseAt=t;
       this.predictionTime=0;
       this.needAnchor=false;
@@ -116,7 +135,7 @@
         // pose to the latest motion sample using only that short interval.
         const lag=this.lastMotionAt-t;
         if(this.bodyRate && lag>0 && lag<=.08 && norm(this.bodyRate)>=gyroNoise) {
-          this.pose=gyroStep(axes,this.bodyRate,lag);
+          this.pose=gyroStep(this.pose,this.bodyRate,lag);
           this.predictionTime=lag;
         }
         this.reportPose();
@@ -133,7 +152,9 @@
 
     reportPose() {
       [this.state.rightAxis,this.state.longAxis,this.state.normal]=this.pose.map(axis=>this.toTable(axis));
-      this.state.angularVelocity=this.bodyRate?this.toTable(rotate(this.pose,this.bodyRate)):null;
+      this.state.angularVelocity=this.bodyRate ? this.toTable(rotate(this.pose,this.bodyRate)) : null;
+      if(this.state.still && this.hold && this.bodyRate && norm(this.bodyRate)<gyroBiasLimit)
+        this.state.angularVelocity=zero();
     }
 
     predictPose(gyro,t,dt) {
@@ -141,7 +162,9 @@
       const previous=this.bodyRate;
       this.bodyRate=rate;
       const span=Math.max(0,Math.min(dt,t-this.poseAt));
-      if(rate && span>0 && !this.needAnchor) {
+      if(rate && norm(rate)>6) this.hasMeasuredTurn=true;
+      const restingGyro=this.state.still && rate && norm(rate)<gyroBiasLimit;
+      if(rate && span>0 && !this.needAnchor && !restingGyro) {
         // Use the mean rate after the fused pose if it fell inside this
         // interval. All rates are in body coordinates, in degrees per second.
         const mean=previous?rate.map((w,i)=>w+(previous[i]-w)*.5*span/dt):rate;
@@ -162,7 +185,8 @@
       this.state.still=false;
       if(reason==='waitingOrientation' || reason==='sampleGap') this.state.angularVelocity=null;
       this.prevA=null;
-      this.quietSince=null;
+      this.restSamples=[];
+      this.hold=null;
       if(this.state.status==='calibrating') {
         this.window=null;
         this.state.progress=0;
@@ -213,10 +237,66 @@
       this.state.source=linear?'linear':'gravity';
       this.state.restThreshold=this.thresholds[this.state.source];
       this.state.still=true;
-      this.quietSince=t;
+      const base=this.state.source==='linear' ? zero() : scale(up,G);
+      this.hold={source:this.state.source,body:base,pose:this.pose,threshold:this.state.restThreshold};
+      this.restOffset={body:zero(),pose:this.pose,source:this.state.source};
       this.prevA=zero();
       this.reportPose();
       return this.state;
+    }
+
+    // Detect rest using the body-frame signal. Fused attitude jitter changes
+    // gravity subtraction even when the physical accelerometer is perfectly still.
+    assessRest(t,dt,source,body,residual,effective,turnRate,gravityConsistent) {
+      const floor=this.thresholds[source];
+      const h=this.hold;
+      if(h && h.source===source && turnRate<quietGyro &&
+          rotationAngle(h.pose,this.pose)<2.5 && norm(minus(body,h.body))<=h.threshold) {
+        // Follow tiny changes slowly, so a new acceleration leaves the hold on
+        // its first meaningful sample. All learning happens at verified rest.
+        const fraction=1-Math.exp(-dt/1.5);
+        h.body=add(h.body,scale(minus(body,h.body),fraction));
+        if(this.restOffset) this.restOffset.body=add(this.restOffset.body,
+          scale(minus(residual,this.restOffset.body),fraction));
+        return true;
+      }
+      if(h) {
+        if(rotationAngle(h.pose,this.pose)>=2.5) this.rebiasAfterMove=true;
+        this.hold=null;
+      }
+      if(turnRate>6 || norm(effective)>.8 || t-this.recentTurn<.15) this.rebiasAfterMove=true;
+      // A small, constant acceleration measured from a clean level calibration
+      // remains observable. Relax the absolute magnitude test only after an
+      // appreciable stroke or tilt, with stable samples and a plausible gravity.
+      const residualLimit=source==='gravity' ? .95 : .40;
+      if(turnRate>=quietGyro || norm(effective)>Math.max(residualLimit,2*floor)) {
+        this.restSamples=[];
+        return false;
+      }
+      const samples=this.restSamples;
+      if(samples.length && (samples[0].source!==source || rotationAngle(samples[0].pose,this.pose)>2.5)) samples.length=0;
+      samples.push({t,body,residual,pose:this.pose,source,gravityConsistent});
+      // Keep three independent samples even at 5–7 Hz; sample-gap handling
+      // already caps the time represented by those last three measurements.
+      while(samples.length>3 && t-samples[0].t>restWindow) samples.shift();
+      if(samples.length<3 || t-samples[0].t<settleSeconds) return false;
+      const mean=(key,list=samples)=>scale(list.reduce((sum,s)=>add(sum,s[key]),zero()),1/list.length);
+      // A braking/reversal ramp can have zero average while both halves are
+      // moving. Reject a coherent change of acceleration across the window.
+      const split=Math.floor(samples.length/2);
+      if(norm(minus(mean('body',samples.slice(0,split)),mean('body',samples.slice(split))))>Math.max(.045,floor)) return false;
+      const meanBody=mean('body'), meanResidual=mean('residual');
+      const oldOffset=minus(residual,effective);
+      const meanAcceleration=norm(minus(meanResidual,oldOffset));
+      const spread=Math.sqrt(samples.reduce((sum,s)=>sum+norm(minus(s.body,meanBody))**2,0)/samples.length);
+      const biasSupported=this.rebiasAfterMove && norm(meanResidual)<=residualLimit &&
+        samples.every(s=>s.gravityConsistent);
+      if(spread>Math.max(floor,source==='gravity'?.14:.10) || (meanAcceleration>floor && !biasSupported)) return false;
+      this.restOffset={body:meanResidual,pose:this.pose,source};
+      this.hold={body:meanBody,pose:this.pose,source,threshold:Math.max(floor,3*spread)};
+      this.restSamples=[];
+      this.rebiasAfterMove=false;
+      return true;
     }
 
     motion(event,t) {
@@ -251,24 +331,30 @@
       if(!source) return this.interrupt('waitingMotion');
       const offset=source==='linear'?this.linearBias:this.rawBias;
       const body=scale(minus(source==='linear'?linear:raw,offset),this.sign);
-      const acc=this.toTable(rotate(this.pose,body));
-      if(source==='gravity') acc[2]-=G;
-      this.state.restThreshold=this.thresholds[source];
-      const quiet=norm(acc)<this.state.restThreshold && turnRate<4 && t-this.recentTurn>.12;
-      if(quiet && this.quietSince===null) this.quietSince=t;
-      if(!quiet) this.quietSince=null;
-      const quietTime=quiet?t-this.quietSince:0;
-      // ZUPT is a short-stroke heuristic. A constant-velocity glide is
-      // indistinguishable from rest with inertial measurements alone.
-      const still=quiet && (this.state.still || (quietTime>.23 && norm(this.state.velocity)<.22) || quietTime>1);
-      const previous=this.prevA;
+      const up=this.pose.map(axis=>axis[2]);
+      const residual=source==='gravity'?minus(body,scale(up,G)):body;
+      if(this.restOffset && (this.restOffset.source!==source || rotationAngle(this.restOffset.pose,this.pose)>5)) {
+        this.restOffset=null;
+      }
+      const effective=this.restOffset ? minus(residual,this.restOffset.body) : residual;
+      const acc=this.toTable(rotate(this.pose,effective));
+      const gravityConsistent=!raw || !this.rawBias || (source==='linear' && norm(raw)<.1) ||
+        Math.abs(norm(minus(raw,this.rawBias))-G)<.35;
+      const still=this.assessRest(t,dt,source,body,residual,effective,turnRate,gravityConsistent);
+      const previous=this.state.source===source?this.prevA:null;
       this.state.reason='ready';
       this.state.still=still;
       this.state.source=source;
-      this.state.acceleration=acc;
+      this.state.restThreshold=this.hold?.threshold ?? this.thresholds[source];
+      this.state.acceleration=still?zero():acc;
       if(still) {
         this.state.velocity=zero();
         this.prevA=zero();
+        if(gyro && turnRate<gyroBiasLimit) {
+          const fraction=1-Math.exp(-dt/3);
+          this.gyroBias=add(this.gyroBias,scale(minus(gyro,this.gyroBias),fraction));
+          this.state.angularVelocity=zero();
+        }
       } else {
         // Integrate only measured, continuous intervals. Piecewise-linear
         // acceleration gives exact velocity and displacement on each ramp.
