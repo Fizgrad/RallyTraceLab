@@ -64,3 +64,6 @@ window.RubberI18n.add({
   '跟踪已停止，已保留本次观测。':'Tracking stopped. Observations have been kept.',
   '没有找到球，请检查画面或手动标记。':'No ball was found. Check the footage or mark observations manually.'
 });
+window.RubberI18n.rule(/^1 段三维轨迹(?: · (.+))?$/, (_, issue) =>
+  '1 fitted flight' + (issue ? ' · ' + window.RubberI18n.t(issue) : ''));
+window.RubberI18n.rule(/(^| · )1 个观测点$/, (_, prefix) => prefix + '1 observation');

@@ -31,7 +31,7 @@ async function exercisePage() {
       speed:parseFloat(get('speed').textContent), xyz:get('xyz').textContent.split('/').map(Number),
       rms:parseFloat(get('error').textContent)};
     document.getElementById('language-switch').click();
-    result.english=link.textContent;
+    result.english=link.textContent;result.flights=get('fit').textContent;
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }
 }
@@ -66,7 +66,7 @@ async function main() {
   try {
     const r=await result;
     assert.ok(!r.error,r.error);assert.match(r.focal,/f = 11[0-9]{2} px/);
-    assert.ok(r.points>=15,JSON.stringify(r)); assert.equal(r.english,'Video reconstruction');
+    assert.ok(r.points>=15,JSON.stringify(r)); assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 fitted flight');
     // Independently generated clip at 0.400 s, SI units. Tolerate decoding and sampling variation.
     assert.ok(Math.abs(r.xyz[2]-.894)<.08 && r.speed>2 && r.speed<3.3 && r.rms<2,JSON.stringify(r));
     console.log('Synthetic video through production UI',r);
