@@ -309,7 +309,7 @@
   function route() {
     const match = /^#rall(?:ies|y-([a-z\d]+)(-long)?)$/.exec(location.hash);
     const role=pairRole(location.hash), newDisplay=role==='display';
-    const next = match ? 'rally' : (role||location.hash==='#phone') ? 'phone' : 'lab';
+    const next = match ? 'rally' : location.hash==='#video' ? 'video' : (role||location.hash==='#phone') ? 'phone' : 'lab';
     if(displayMode!==newDisplay){
       if(newDisplay){
         savedSettings=[origin.value,$('phone-feed').value,$('phone-rubber').value];
@@ -325,12 +325,15 @@
     if(!role)mirror.disconnect();
     if (routeMode==='phone' && next!=='phone') end('idle','已离开手机球拍。再次使用时，请重新水平校准。');
     if (routeMode==='lab' && next!=='lab') document.dispatchEvent(new Event('rubberbox:leave-single'));
+    if (routeMode==='video' && next!=='video') document.dispatchEvent(new Event('rubberbox:leave-video'));
+    $('video-workspace').hidden = next !== 'video';
+    document.body.classList.toggle('video-mode',next==='video');
     $('single-workspace').hidden = next !== 'lab';
     $('rally-workspace').hidden = next !== 'rally';
     workspace.hidden = next !== 'phone';
     document.body.classList.toggle('phone-mode',next==='phone');
     document.body.classList.toggle('rally-mode',next==='rally');
-    for (const mode of ['lab','rally','phone']) {
+    for (const mode of ['lab','rally','phone','video']) {
       const link = $(mode+'-mode');
       if (mode===next) link.setAttribute('aria-current','page');
       else link.removeAttribute('aria-current');

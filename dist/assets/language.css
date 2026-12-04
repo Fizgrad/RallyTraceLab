@@ -7,7 +7,7 @@
 html[lang=en] .mat-kind { display: none; }
 html[lang=en] .brand span { letter-spacing: -.045em; }
 @media(max-width:960px) { .mast-inner .brand-description { display: none; } }
-@media(max-width:680px) {
+@media(max-width:960px) {
   .mast-inner { height: auto; padding-block: 8px; display: grid; grid-template-columns: 1fr auto; gap: 7px; }
   .mast-inner .brand { justify-self: start; }
   .mast-actions { grid-area: 1 / 2; justify-self: end; gap: 5px; }

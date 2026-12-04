@@ -1,0 +1,103 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {detectTable, detectBall, measureDiameter} = require('../dist/assets/video-detection.js');
+
+function image(width, height, paint) {
+  const data = new Uint8ClampedArray(width*height*4);
+  for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+    data.set([...paint(x,y),255],4*(width*y+x));
+  }
+  return {width,height,data};
+}
+
+const nearView = [[62,252],[378,242],[286,73],[151,82]];
+const sideView = [[62.60,176.93],[368.45,200.39],[344.11,118.03],[118.26,105.36]];
+const dist = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
+
+function court(corners,tableColour) {
+  return image(440,287,(x,y)=>{
+    const edges = corners.map((p,i)=>{
+      const q=corners[(i+1)%4];
+      return ((q[0]-p[0])*(p[1]-y)-(q[1]-p[1])*(p[0]-x))/dist(p,q);
+    });
+    const depth=Math.min(...edges), grain=((5*x+7*y)%8)-4;
+    if (depth<0) return [73+grain,59+grain,49+grain];
+    if (depth<2 || Math.abs(y-152)<1) return [218,226,221];
+    return tableColour.map((v,i)=>v+grain+.06*y-i*.005*x);
+  });
+}
+
+test('recovers the outer white perimeter despite a transverse net stripe and lighting gradient',()=>{
+  for (const color of [[32,91,142],[28,107,72]]) {
+    const table=detectTable(court(nearView,color));
+    assert.ok(table);
+    for (let i=0;i<4;i++) {
+      assert.ok(dist(table.corners[i],nearView[i])<3, JSON.stringify(table.corners));
+    }
+  }
+});
+
+test('locates the baselines in sideline footage and rejects dominant blue or empty frames',()=>{
+  const table=detectTable(court(sideView,[20,54,114]));
+  assert.ok(table);
+  for (const p of sideView) assert.ok(table.corners.some(q=>dist(p,q)<4));
+  assert.ok(dist(table.corners[0],table.corners[1])<120,'baseline is the short edge');
+  for (const color of [[15,70,118],[91,90,92]]) assert.equal(detectTable(image(64,48,()=>color)),null);
+  assert.equal(detectTable({width:20,height:20,data:[]}),null);
+});
+
+function balls(discs=[], background=[28,70,101]) {
+  return image(320,200,(x,y)=>{
+    const base=background.map(v=>v+(x*3+y*7)%3);
+    if (x===40 || x===41) return [225,226,222];  // stationary table marking
+    for (const b of discs) {
+      const dx=x-b.x,dy=y-b.y,angle=b.angle||0;
+      const u=dx*Math.cos(angle)+dy*Math.sin(angle),v=-dx*Math.sin(angle)+dy*Math.cos(angle);
+      const d=(Math.hypot(u/b.rx,v/(b.ry||b.rx))-1)*b.rx;
+      const weight=Math.max(0, Math.min(1,.5-d/(b.blur||1)));
+      if (weight>0 && (b.clip==null || dx<b.clip)) {
+        return (b.fill||[225,231,229]).map((z,i)=>base[i]+weight*(z-base[i]));
+      }
+    }
+    return base;
+  });
+}
+
+test('reports a subpixel centre, an apparent disc diameter in frame pixels, and a conservative diameter uncertainty',()=>{
+  for (const fill of [[225,231,229],[238,153,54]]) {
+    const old=balls([{x:67,y:84,rx:4.5,fill}]);
+    const found=detectBall(balls([{x:84.2,y:81.7,rx:4.5,fill}]),old);
+    assert.ok(found);
+    assert.ok(Math.hypot(found.x-84.2,found.y-81.7)<.7);
+    assert.ok(Math.abs(found.diameterPx-9)<1);
+    assert.ok(found.diameterSigmaPx>=.8);
+  }
+});
+
+test('does not convert motion streak, partly masked disc, defocus, undersampling or clipped whites into a metric-size observation',()=>{
+  for (const shape of [{rx:5.8,ry:2.5,angle:.6},{rx:5,clip:1},{rx:4.8,blur:6},{rx:2},{rx:4,fill:[255,255,255]}]) {
+    const found=detectBall(balls([{x:93,y:70,...shape}]),balls([{x:79,y:70,...shape}]),
+      {history:[{x:79,y:70,t:1}],t:1.02});
+    assert.ok(found,JSON.stringify(shape));
+    assert.equal(found.diameterPx,null,JSON.stringify(shape));
+    assert.equal(found.diameterSigmaPx,null);
+  }
+});
+
+test('static lines, a camera cut and equal candidates yield gaps, while a recent track can disambiguate',()=>{
+  const bg=balls(), a={x:95,y:75,rx:4}, b={x:225,y:110,rx:4};
+  assert.equal(detectBall(bg,null),null);
+  assert.equal(detectBall(bg,bg),null);
+  assert.equal(detectBall(balls(),balls([],[199,203,171])),null);
+  assert.equal(detectBall(balls([a,b]),bg),null);
+  const tracked=detectBall(balls([a,b]),bg,{history:[{x:89,y:73,t:.25}],t:.28});
+  assert.ok(tracked && Math.abs(tracked.x-a.x)<1);
+});
+
+test('native crop measurement recovers a resolvable diameter after an approximate centre search',()=>{
+  const frame=balls([{x:153.4,y:92.3,rx:6}]);
+  const result=measureDiameter(frame,152.7,92.9,5.7);
+  assert.ok(Math.abs(result.diameterPx-12)<.8);
+  assert.equal(measureDiameter(frame,1,2,5).diameterPx,null);
+  assert.equal(measureDiameter(balls([{x:80,y:60,rx:8,ry:3}]),80,60,5).diameterPx,null);
+});

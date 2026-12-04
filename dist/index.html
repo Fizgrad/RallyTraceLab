@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="assets/comparison.css">
   <link rel="stylesheet" href="assets/language.css">
   <link rel="stylesheet" href="assets/optical.css">
+  <link rel="stylesheet" href="assets/video-studio.css">
   <script defer src="assets/i18n.js"></script>
   <script defer src="assets/en-markup.js"></script>
   <script defer src="assets/en-lab.js"></script>
@@ -52,6 +53,11 @@
   <script defer src="assets/lan-peer.js"></script>
   <script defer src="assets/lan-ui.js"></script>
   <script defer src="assets/motion-library.js"></script>
+  <script defer src="assets/en-video.js"></script>
+  <script defer src="assets/video-detection.js"></script>
+  <script defer src="assets/video-geometry.js"></script>
+  <script defer src="assets/video-replay.js"></script>
+  <script defer src="assets/video-studio.js"></script>
   <script defer src="assets/language-ui.js"></script>
 </head>
 <body>
@@ -72,6 +78,7 @@
   <symbol id="i-play" viewBox="0 0 24 24"><path d="m7 4.9 12 7.1-12 7.1z" fill="currentColor" stroke-linejoin="round"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.5"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M5 5v14m14-14L8 12l11 7z"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M6 4v16m12-16v16M3 9h3m-3 6h3m12-6h3m-3 6h3"/></symbol>
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 19.5h18M5 16v-3m5 3V8m5 8v-6m5 6V4"/></symbol>
   <symbol id="i-activity" viewBox="0 0 24 24"><path d="M2 13h5l3-8 4.3 14 3-8H22"/></symbol>
   <symbol id="i-speed" viewBox="0 0 24 24"><path d="M3.5 18a9.5 9.5 0 1 1 17 0M12 13l5-5M5 13h2m10 0h2M12 5v2"/><circle cx="12" cy="13" r="1.5"/></symbol>
@@ -90,7 +97,7 @@
   <div class="wrap mast-inner">
     <a class="brand" href="#main" aria-label="拍迹实验室首页"><svg aria-hidden="true"><use href="#i-logo"/></svg><span>拍迹实验室</span></a>
     <span class="brand-description">乒乓球物理模拟</span>
-    <nav class="mode-nav" aria-label="模拟模式"><a id="lab-mode" href="#main" aria-current="page">单球实验</a><a id="rally-mode" href="#rallies">双人回合</a><a id="phone-mode" href="#phone">手机球拍</a></nav>
+    <nav class="mode-nav" aria-label="模拟模式"><a id="lab-mode" href="#main" aria-current="page">单球实验</a><a id="rally-mode" href="#rallies">双人回合</a><a id="phone-mode" href="#phone">手机球拍</a><a id="video-mode" href="#video">视频重建</a></nav>
     <div class="mast-actions"><button type="button" id="language-switch" class="language-switch" lang="en" aria-label="Switch to English">English</button>
     <button id="open-guide" class="guide-button" aria-label="模型说明" title="模型说明"><svg class="ic"><use href="#i-book"/></svg><span>模型说明</span></button></div>
   </div>
@@ -218,6 +225,38 @@
         <table class="rally-shots"><thead><tr><th scope="col">击球时刻</th><th scope="col">动作</th><th scope="col">出球速度</th><th scope="col">出球转速</th></tr></thead><tbody id="rally-strokes"></tbody></table>
       </section>
     </div>
+  </section>
+  <section id="video-workspace" hidden aria-labelledby="vid-heading">
+    <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>用固定机位拍下的乒乓球视频，测量球的位置、速度和落点。</p></div>
+      <div class="vid-tools"><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
+    </div>
+    <p class="vid-message" id="vid-message" role="status">请选择本地视频，或打开合成示例。视频在本机处理。</p>
+    <div class="vid-grid">
+      <section class="panel vid-source"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-film"/></svg></span>原始画面</h2><output id="vid-name"></output></div>
+        <div class="vid-matte"><div id="vid-frame"><div id="vid-layer"><video id="vid-player" playsinline muted preload="auto"></video><canvas id="vid-overlay" aria-label="在原始画面上标记位置"></canvas></div><span id="vid-empty">等待视频</span></div></div>
+        <div class="vid-caption">绿线为球台边界，青线连接画面观测点。</div><div class="vid-transport"><button id="vid-play" disabled>播放</button><input id="vid-timeline" type="range" min="0" max="1" step="0.001" value="0" aria-label="视频时间" disabled><output id="vid-clock">0.000 s</output></div>
+        <div class="vid-under"><label>跳至（s） <input id="vid-time" type="number" min="0" step="0.001" value="0.000"></label><button id="vid-zoom" aria-pressed="false">局部放大 4×</button></div>
+      </section>
+      <section class="panel vid-virtual"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-cube"/></svg></span>三维回放</h2><select id="vid-view" aria-label="球台视角"><option value="perspective">透视</option><option value="top">俯视</option><option value="side">侧视</option></select></div>
+        <canvas id="vid-scene" width="800" height="450" tabindex="0" aria-label="重建轨迹，可拖动旋转视角"></canvas><div class="vid-under"><span>青线为拟合轨迹，紫点为单帧球径定位，橙色编号为标注落台。</span><span>拖动旋转 · 滚轮缩放</span><button id="vid-reset-view">重置视角</button></div>
+      </section>
+      <section class="panel vid-card"><h2>球台标定</h2>
+        <p>从一名球员的位置面向对手，依次标记近左、近右、远右、远左四个角。1–2 必须是同一条端线。</p>
+        <div class="vid-tools"><button id="vid-find">识别四角</button><button id="vid-corners">手动标四角</button><button id="vid-rotate">切换起始角</button><button id="vid-reverse">反转顺序</button></div>
+        <details><summary>相机参数</summary><div class="vid-tools"><label>已知焦距（原视频 px） <input type="number" id="vid-focal" min="1" step="any" inputmode="decimal"></label><button id="vid-net">标记球网顶部中点</button><button id="vid-net-clear">清除网点</button><button id="vid-new-shot" title="清除已有观测，从当前帧开始标定另一个固定镜头。">清空并开始新镜头</button></div><p>正对端线时，可增加网高中点或输入已标定的像素焦距。固定机位、固定变焦，使用已校正畸变的画面。模型假设像素为正方形，主点位于画面中心。</p></details>
+        <div class="vid-tools"><button id="vid-confirm" class="vid-primary">确认标定</button><output id="vid-cal"></output></div>
+      </section>
+      <section class="panel vid-card"><h2>球跟踪</h2>
+        <p>选择同一固定镜头内的短回合。核对轨迹，在落台和击球帧标记事件，让两侧的飞行分别拟合。</p>
+        <div class="vid-tools"><label>开始（s） <input id="vid-from" type="number" min="0" step="0.001" value="0"></label><label>结束（s） <input id="vid-to" type="number" min="0" step="0.001" value="3"></label><button id="vid-track" class="vid-primary">跟踪选段</button><button id="vid-stop" hidden>停止跟踪</button></div>
+        <div class="vid-tools"><button id="vid-center">标记球心</button><button id="vid-diameter">量取球径</button><select id="vid-event" aria-label="当前观测事件"><option value="flight">飞行</option><option value="bounce">落台</option><option value="hit">击球</option></select><button id="vid-delete">删除该点</button></div>
+        <div class="vid-tools"><button id="vid-prev">上一观测点</button><button id="vid-next">下一观测点</button><output id="vid-count"></output></div>
+      </section>
+    </div>
+    <section class="panel vid-card vid-results"><div class="vid-results-head"><h2>当前帧测量</h2><output id="vid-fit"></output></div>
+      <dl class="vid-metrics"><div><dt>球心像素 u / v</dt><dd id="vid-uv">—</dd></div><div><dt>画面球径</dt><dd id="vid-size">—</dd></div><div><dt>球径估算相机距离</dt><dd id="vid-range">—</dd></div><div><dt>拟合球速</dt><dd id="vid-speed">—</dd></div><div><dt>球心 X / Y / Z（m）</dt><dd id="vid-xyz">—</dd><small id="vid-method"></small></div><div><dt>内点重投影 RMS</dt><dd id="vid-error">—</dd></div></dl>
+      <p id="vid-landing"></p><p>台面中心为原点，X 指向对面，Y 指向近方球员左手侧，Z 从台面向上。球径按 40 mm 计算。距离范围按固定标定下的球径读数误差估算。飞行拟合使用重力、空气阻力及零旋转假设。普通视频中的无标记球无法直接测量转速。</p>
+    </section>
   </section>
   <section id="phone-workspace" hidden aria-labelledby="phone-heading">
     <div class="intro"><div><h1 id="phone-heading">手机球拍</h1><p id="phone-intro">拿起手机，观察挥拍轨迹、拍面方向和三轴加速度。</p></div>

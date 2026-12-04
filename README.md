@@ -6,6 +6,19 @@
 
 RallyTrace Lab is a browser-based table tennis simulator. Compare rubbers with the same incoming ball, inspect each stroke in a rally, or use your phone as a motion-tracked racket.
 
+## 视频重建 / Video reconstruction
+
+在顶部选择「视频重建」，导入本地固定机位录像或打开合成示例。先核对球台四角并确认标定，再跟踪选段。可以点击原片修正球心、量取清晰球径，并标记落台和击球帧。台面中心为坐标原点，三维回放与原片使用同一时间轴。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video)
+
+Open a local fixed-camera recording or the synthetic example. Confirm the four table corners, track a short interval and review the observations. A sharp 40 mm ball outline provides a metric depth estimate. For a flight fit, the solver uses the timed ball centres, usable diameters and any marked bounces with a gravity-and-drag model that assumes zero spin. The interface reports image reprojection error in pixels. Metric accuracy depends on the video, calibration and flight model. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
+
+Run the end-to-end synthetic check with Chrome installed. To reproduce the real-video holdout, download the test_2 annotation archive and provide its ball markup file. The holdout compares six image positions against a fit using seven other frames. [OpenTTGames data and annotations](https://lab.osai.ai/)
+
+```sh
+node tests/validate-video-browser.cjs
+node tests/validate-video-flight.cjs /path/to/ball_markup.json --check
+```
+
 ## 手机挥拍 / Phone racket
 
 在 GitHub Pages 版中，电脑打开「手机球拍 → 电脑大屏」，手机打开「手机控制器」。两台设备接入同一局域网，交换电脑邀请和手机回复两段配对文本。连上后在手机上水平校准，即可在电脑上看到球拍和球路。

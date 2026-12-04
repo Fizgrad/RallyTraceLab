@@ -31,6 +31,9 @@ jobs:
       - name: Run tests
         run: node --test tests/*.test.cjs
 
+      - name: Check video reconstruction through the browser
+        run: node tests/validate-video-browser.cjs
+
       - name: Check the optical, racket and stroke annotation datasets
         run: |
           python3 tests/fetch-benchmarks.py "$RUNNER_TEMP/benchmarks"

@@ -293,5 +293,12 @@
     if(front) paintPaddle(c,ctx,paddle,eye);
     ctx.restore();
   }
-  window.RubberRallyScene={draw,drawPhone};
+  // Measured-video replays share this court without creating synthetic strokes or spin.
+  function prepareTableLayer(canvas,positions,view,orbit,layer) {
+    const bounds=boxCorners([-T.halfLength,-T.netHalf,-T.height],[T.halfLength,T.netHalf,T.net]);
+    for(const p of positions) bounds.push(p);
+    const camera=makeCamera(bounds,view,true,orbit.yaw,orbit.pitch,orbit.zoom);
+    return background(canvas,camera,layer);
+  }
+  window.RubberRallyScene={draw,drawPhone,tableLayer:{prepare:prepareTableLayer,startFrame,trace,ring}};
 })();
