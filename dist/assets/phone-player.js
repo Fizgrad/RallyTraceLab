@@ -153,9 +153,9 @@
       if (!state.still) moved = true;
       const cutoff = t-1.3;
       while (trail.length && trail[0].t<cutoff) trail.shift();
-      if (!trail.length || t-trail.at(-1).t>=.012) trail.push({t,p:center()});
+      if (!trail.length || t-trail.at(-1).t>=.012) trail.push({t,p:center(state.position)});
     } else trail = [];
-    if(game) sampleGame(stamp,valid && state.reason==='ready');
+    if(game) sampleGame(stamp,state,valid);
     queueDraw();
   }
   function checkFeed() {
@@ -171,13 +171,11 @@
       fail(lastMotion ? '运动数据已中断。把手机平放，重新开始校准。' : '尚未收到加速度读数。请在装有运动传感器的手机上打开，并检查浏览器权限。');
     }
   }
-  function center() {
-    const p = tracker.state.position;
+  function center(p) {
     return [-1.45+p[0],p[1],(Number.isFinite(origin.valueAsNumber) ? origin.valueAsNumber : 2)/100+p[2]];
   }
-  function gamePose(now) {
-    const s=tracker.state;
-    return {center:center(),normal:s.normal,up:s.longAxis,velocity:s.velocity,angularVelocity:s.angularVelocity,
+  function gamePose(now,s=tracker.state) {
+    return {center:center(s.position),normal:s.normal,up:s.longAxis,velocity:s.velocity,angularVelocity:s.angularVelocity,
       valid:listening && s.status==='tracking' && s.reason==='ready' && lastMotion>0 && now-lastMotion<=window.RubberPhoneRally.maxContactInterval*1000};
   }
   function stopGame(note='') {
@@ -193,8 +191,8 @@
       canvas.scrollIntoView({block:'start'});
     render(true);
   }
-  function sampleGame(stamp,valid) {
-    const pose=gamePose(stamp);
+  function sampleGame(stamp,state,valid) {
+    const pose=gamePose(stamp,state);
     pose.valid=pose.valid && valid;
     if(serveAt) {
       if(stamp<serveAt) return;

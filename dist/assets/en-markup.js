@@ -168,7 +168,7 @@ RubberI18n.add({
   "结束练习": "End practice",
   "等待手机球拍完成水平校准。": "Waiting for the phone racket to finish level calibration.",
   "怎样读位移": "Understanding displacement",
-  "手机估计每次短挥拍的相对位移。挥拍后保持当前握拍角度，等加速度与转动读数稳定，球拍就会停在该处。很慢的移动可能被当作静止。多次挥拍后若位置偏移，把手机移回起点并点击「位移归零」。接球时若相邻运动样本间隔超过 50 ms，本球停止判定。": "The phone estimates relative displacement during each short stroke. Hold it at the finishing angle. When acceleration and rotation settle, the racket holds its position. Very slow movement can register as rest. If position drifts after repeated strokes, bring the phone back to the starting point and reset displacement. A gap longer than 50 ms between motion samples during the incoming flight ends the attempt without a result.",
+  "手机估计每次短挥拍的相对位移。跟踪器结合加速度、转动和估计速度判断收拍，保留挥拍中短暂的匀速移动。若没有测到明显减速，持续约一秒的平稳移动仍可能被判为静止。多次挥拍后若位置偏移，把手机移回起点并点击「位移归零」。接球时若相邻运动样本间隔超过 50 ms，本球停止判定。": "The phone estimates relative displacement during each short stroke. The tracker uses acceleration, rotation and estimated speed to detect a stop and preserve brief coasting during a stroke. Without a measured deceleration, smooth motion lasting about a second can still register as rest. If position drifts after repeated strokes, bring the phone back to the starting point and reset displacement. A gap longer than 50 ms between motion samples during the incoming flight ends the attempt without a result.",
   "查看轨迹": "View trajectory",
   "触球坐标": "Contact coordinates",
   "原点在台面中心。X 向对方，Y 沿台宽，Z 向上。": "The origin is the center of the tabletop. X points toward your opponent, Y runs across the table and Z points up.",

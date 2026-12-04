@@ -239,18 +239,62 @@ test('calibration distinguishes a slow 10 cm translation from measured stationar
   assert.equal(noisy.state.still,true);near(noisy.state.position,zero);
 });
 
-test('residual stroke velocity is cleared after a quiet dwell, independent of its magnitude',()=>{
+test('short coasting strokes retain velocity until braking, and a 30 cm out-and-back closes',()=>{
+  for(const hz of [60,120]) {
+    const tr=calibrated();
+    // Accelerate to 0.6 m/s over 0.10 s, coast for 0.40 s, then brake over
+    // 0.10 s. The distance is 0.6 * (0.05 + 0.40 + 0.05) = 0.30 m.
+    // After a pause, a raised-cosine velocity profile smoothly returns 0.30 m.
+    for(let i=1;i<=Math.round(2.1*hz);i++) {
+      const t=i/hz;
+      let a=0;
+      if(t<.1)a=3*Math.PI*Math.sin(Math.PI*t/.1);
+      if(t>.5 && t<.6)a=-3*Math.PI*Math.sin(Math.PI*(t-.5)/.1);
+      if(t>1.1 && t<1.7)a=-Math.PI/.6*Math.sin(2*Math.PI*(t-1.1)/.6);
+      tr.motion(linear([0,a,0]),1.3+t);
+      if(t===.4) {
+        assert.equal(tr.state.still,false);
+        assert.ok(Math.abs(tr.state.velocity[0]-.6)<.015);
+        assert.ok(Math.abs(tr.state.position[0]-.21)<.006);
+      }
+      if(t===.85) {
+        assert.equal(tr.state.still,true,'quick hold after observed braking');
+        near(tr.state.position,[.30,0,0],.008);
+      }
+    }
+    assert.equal(tr.state.still,true);near(tr.state.position,zero,.008);
+  }
+});
+
+test('a prolonged quiet interval bounds residual velocity when braking samples are absent',()=>{
   const tr=calibrated();
   let t=1.3;
   for(let i=0;i<14;i++) tr.motion(linear([0,7,0]),t+=.012);
   assert.ok(tr.state.velocity[0]>.9);
-  for(let i=0;i<22;i++) tr.motion(linear(zero),t+=.012);
+  for(let i=0;i<55;i++) tr.motion(linear(zero),t+=.012);
+  assert.equal(tr.state.still,false);
+  assert.ok(tr.state.velocity[0]>.9);
+  for(let i=0;i<38;i++) tr.motion(linear(zero),t+=.012);
   assert.equal(tr.state.still,true);
   const p=tr.state.position.slice();assert.ok(p[0]>.05);
   for(let i=0;i<180;i++) tr.motion(linear(zero),t+=.012);
   near(tr.state.velocity,zero);near(tr.state.position,p);
   assert.equal(tr.motion(linear([0,3,0]),t+=.012).still,false);
   assert.ok(tr.state.velocity[0]>0);
+});
+
+test('a tilted stroke with measured braking and a small final residual settles promptly',()=>{
+  const hz=100, tr=calibrated({reading:{...linear(zero),...total([0,0,G]),...gyroscope(0,0,0)}});
+  let stoppedAt;
+  for(let i=1;i<=90;i++) {
+    const t=i/hz,beta=64*Math.min(1,t/.26),radians=beta*Math.PI/180;
+    const acceleration=t<=.13?4.1:t<=.26?-3.3:.12;
+    tr.orientation({...faceUp,beta},1.3+t);
+    tr.motion({...linear([acceleration,0,0]),...total([acceleration,G*Math.sin(radians),G*Math.cos(radians)]),
+      ...gyroscope(t<=.26?64/.26:.7,0,0)},1.3+t);
+    if(t>.26 && tr.state.still && stoppedAt===undefined) stoppedAt=t-.26;
+  }
+  assert.ok(stoppedAt>=.17 && stoppedAt<=.25,'hold latency after imperfect braking '+stoppedAt);
 });
 
 test('a tilted raw-only IMU with gravity leakage and fused-pose jitter latches position across sample rates and polarity',()=>{
@@ -271,7 +315,8 @@ test('a tilted raw-only IMU with gravity leakage and fused-pose jitter latches p
       return tr.motion({...total(up.map((v,j)=>G*v+(.006*(i%2?1:-1))+(j===1?extra:0)),sign),
         ...gyroscope(.28,-.13,.2)},t);
     };
-    for(let i=0;i<Math.ceil(.58*hz);i++)hold(i);
+    // The stimulus contains an acceleration pulse and no recorded braking.
+    for(let i=0;i<Math.ceil(1.4*hz);i++)hold(i);
     assert.equal(tr.state.still,true,'settled at '+hz+' Hz');
     const p=tr.state.position.slice();assert.ok(Math.hypot(...p)>.02);
     for(let i=0;i<Math.ceil(4*hz);i++) {
@@ -287,7 +332,7 @@ test('post-stroke gravity-free residual at a new pose is learned without a gyro 
   tr.orientation({alpha:40,beta:35,gamma:-20},t);
   const offset=[.14,-.07,.09], n=80;
   for(let i=0;i<12;i++)tr.motion(linear([1.9,2.6,-.8]),t+=1/n);
-  for(let i=0;i<32;i++)tr.motion(linear(offset),t+=1/n);
+  for(let i=0;i<Math.ceil(1.3*n);i++)tr.motion(linear(offset),t+=1/n);
   assert.equal(tr.state.still,true);
   const p=tr.state.position.slice();for(let i=0;i<2*n;i++)tr.motion(linear(offset),t+=1/n);
   near(tr.state.position,p);

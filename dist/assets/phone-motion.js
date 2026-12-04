@@ -12,6 +12,7 @@
   // orientation indefinitely because the browser may publish only on change.
   const maxGyroPrediction=.35, gyroNoise=.35, maxGyroRate=4000;
   const settleSeconds=.18, restWindow=.25, quietGyro=3, gyroBiasLimit=.8;
+  const unbrakedQuietSeconds=1;
   const zero=()=>[0,0,0];
   const norm=v=>Math.hypot(...v);
   const dot=(a,b)=>a.reduce((sum,x,i)=>sum+x*b[i],0);
@@ -39,11 +40,22 @@
   function gyroStep(axes,rate,dt) {
     const magnitude=norm(rate);
     if(dt<=0 || magnitude<gyroNoise) return axes;
-    const [x,y,z]=scale(rate,1/magnitude),angle=magnitude*DEG*dt;
+    return turnAbout(axes,scale(rate,1/magnitude),magnitude*DEG*dt);
+  }
+  function turnAbout(axes,[x,y,z],angle) {
     const s=Math.sin(angle),c=Math.cos(angle),k=1-c;
     return [[c+x*x*k,y*x*k+z*s,z*x*k-y*s],
       [x*y*k-z*s,c+y*y*k,z*y*k+x*s],
       [x*z*k+y*s,y*z*k-x*s,c+z*z*k]].map(axis=>rotate(axes,axis));
+  }
+  function interpolateAxes(start,end,fraction) {
+    // The columns of startᵀ end describe the relative rotation in the first
+    // device frame. Follow its short arc across Euler wrap and vertical poses.
+    const m=end.map(axis=>start.map(base=>dot(base,axis)));
+    const v=[m[1][2]-m[2][1],m[2][0]-m[0][2],m[0][1]-m[1][0]];
+    const s=norm(v)/2, c=(m[0][0]+m[1][1]+m[2][2]-1)/2;
+    if(s<1e-7)return c>0?start:null; // An exact half-turn has no unique direction.
+    return turnAbout(start,scale(v,.5/s),Math.atan2(s,c)*fraction);
   }
   function rotationAngle(oldAxes,newAxes) {
     const trace=oldAxes.reduce((sum,axis,i)=>sum+dot(axis,newAxes[i]),0);
@@ -68,6 +80,7 @@
       this.pose=null;
       this.anchor=null;
       this.poseAt=-Infinity;
+      this.poseHistory=[];
       this.lastMotionAt=null;
       this.recentTurn=-Infinity;
       this.window=null;
@@ -84,6 +97,8 @@
       this.predictionTime=0;
       this.needAnchor=false;
       this.restSamples=[];
+      this.quietFrom=null;
+      this.peakSpeed=0;
       this.hold=null;
       this.prevA=null;
       return this.state;
@@ -101,6 +116,8 @@
       this.state.velocity=zero();
       this.prevA=null;
       this.restSamples=[];
+      this.quietFrom=null;
+      this.peakSpeed=0;
       return this.state;
     }
 
@@ -129,7 +146,16 @@
       this.poseAt=t;
       this.predictionTime=0;
       this.needAnchor=false;
-      if(!axes) return this.interrupt('waitingOrientation');
+      const history=this.poseHistory;
+      if(!axes) {
+        history.length=0;
+        return this.interrupt('waitingOrientation');
+      }
+      // Save the measured anchor at its own timestamp, before projecting any
+      // late orientation forward to the latest motion callback.
+      if(history.length && history.at(-1).t===t)history.pop();
+      history.push({t,axes:this.pose});
+      while(history.length>1 && (history[1].t<t-maxStep || history.length>96))history.shift();
       if(this.heading) {
         // Event delivery may be interleaved. Align a slightly delayed fused
         // pose to the latest motion sample using only that short interval.
@@ -186,6 +212,8 @@
       if(reason==='waitingOrientation' || reason==='sampleGap') this.state.angularVelocity=null;
       this.prevA=null;
       this.restSamples=[];
+      this.quietFrom=null;
+      this.peakSpeed=0;
       this.hold=null;
       if(this.state.status==='calibrating') {
         this.window=null;
@@ -249,6 +277,8 @@
     // gravity subtraction even when the physical accelerometer is perfectly still.
     assessRest(t,dt,source,body,residual,effective,turnRate,gravityConsistent) {
       const floor=this.thresholds[source];
+      const previousQuiet=this.quietFrom;
+      this.quietFrom=null;
       const h=this.hold;
       if(h && h.source===source && turnRate<quietGyro &&
           rotationAngle(h.pose,this.pose)<2.5 && norm(minus(body,h.body))<=h.threshold) {
@@ -292,16 +322,57 @@
       const biasSupported=this.rebiasAfterMove && norm(meanResidual)<=residualLimit &&
         samples.every(s=>s.gravityConsistent);
       if(spread>Math.max(floor,source==='gravity'?.14:.10) || (meanAcceleration>floor && !biasSupported)) return false;
+      // Quiet accelerometers also occur during a constant-velocity stroke. A
+      // small remaining velocity is plausible after a measured deceleration.
+      // Without it, preserve the integrated motion over a short glide. The
+      // longer dwell bounds drift if the braking samples were never observed.
+      const velocityNoise=Math.min(.05,Math.max(.01,2*floor*settleSeconds));
+      const stoppedSpeed=Math.max(velocityNoise,Math.min(.18,.30*this.peakSpeed));
+      this.quietFrom=previousQuiet??samples[0].t;
+      if(norm(this.state.velocity)>stoppedSpeed && t-this.quietFrom<unbrakedQuietSeconds) return false;
       this.restOffset={body:meanResidual,pose:this.pose,source};
       this.hold={body:meanBody,pose:this.pose,source,threshold:Math.max(floor,3*spread)};
       this.restSamples=[];
       this.rebiasAfterMove=false;
+      this.peakSpeed=0;
       return true;
     }
 
     motion(event,t) {
       if(this.state.status==='idle' || !Number.isFinite(t) ||
           (this.lastMotionAt!==null && t<=this.lastMotionAt)) return this.state;
+      const sampleGap=this.lastMotionAt!==null && t-this.lastMotionAt>maxStep;
+      if(t>=this.poseAt || !this.pose || sampleGap)return this.measure(event,t);
+
+      // Motion and fused orientation arrive on separate streams. The newest
+      // display pose may be in the future of this acceleration measurement.
+      const history=this.poseHistory, i=history.findIndex(sample=>sample.t>=t);
+      const left=history[i-1], right=history[i];
+      let axes=null;
+      if(right?.t===t)axes=right.axes;
+      else if(left && right && right.t-left.t<=maxStep)
+        axes=interpolateAxes(left.axes,right.axes,(t-left.t)/(right.t-left.t));
+      if(!axes) {
+        this.lastMotionAt=t;
+        return this.interrupt('waitingOrientation');
+      }
+      const latest=this.pose;
+      this.pose=axes;
+      try {
+        // The game consumes this timestamped snapshot. The renderer reads
+        // state and retains the newer pose as soon as this callback finishes.
+        return {...this.measure(event,t)};
+      } finally {
+        this.pose=latest;
+        if(this.heading) {
+          const validRate=this.state.angularVelocity!==null;
+          this.reportPose();
+          if(!validRate)this.state.angularVelocity=null;
+        }
+      }
+    }
+
+    measure(event,t) {
       const dt=this.lastMotionAt===null?0:t-this.lastMotionAt;
       this.lastMotionAt=t;
       const linear=xyz(event?.acceleration),raw=xyz(event?.accelerationIncludingGravity),r=event?.rotationRate;
@@ -362,6 +433,7 @@
           const v0=this.state.velocity, p0=this.state.position;
           this.state.velocity=v0.map((v,i)=>v+(previous[i]+acc[i])*.5*dt);
           this.state.position=p0.map((p,i)=>p+v0[i]*dt+(2*previous[i]+acc[i])*dt*dt/6);
+          this.peakSpeed=Math.max(this.peakSpeed,norm(this.state.velocity));
         }
         this.prevA=acc;
       }
