@@ -5,6 +5,8 @@
   const FRAME = 'rubberbox.frame.v1', CONTROL = 'rubberbox.control.v1';
   const serverPairing = globalThis.document?.querySelector('meta[name="rallytrace-pairing"]')?.content === 'server'
     && /^https?:$/.test(globalThis.location?.protocol);
+  const cloud = globalThis.window?.RubberLanCloud;
+  const qrPairing = serverPairing || Boolean(cloud?.supported);
   const SDP_LIMIT = 24576, FRAME_LIMIT = 16384, CONTROL_LIMIT = 4096;
   const validToken = value => typeof value === 'string' && /^[\w-]{22}$/.test(value);
   const problem = code => Object.assign(new Error(code), {code});
@@ -164,7 +166,9 @@
     }
     releaseRoom(s) {
       const room=s.room;s.room=null;
-      if(room) request('close',{invite:room.invite,hostKey:room.hostKey}).catch(()=>{});
+      if(!room)return;
+      if(room.close)room.close();
+      else request('close',{invite:room.invite,hostKey:room.hostKey}).catch(()=>{});
     }
     dispose(s) {
       s.abort.abort();
@@ -202,14 +206,32 @@
             const room=await request('create',{offer},s.abort.signal);
             if(validToken(room.invite)&&validToken(room.hostKey)&&Number.isFinite(room.expiresAt)) s.room=room;
             if(this.current!==s)this.releaseRoom(s);
-          } catch { /* Existing offline/static copies use the same direct peer via two codes. */ }
+          } catch { /* The manual offer remains usable if the service is unavailable. */ }
+        } else if(cloud?.supported) {
+          try {
+            const room=await cloud.host(offer,s.abort.signal);
+            if(this.current===s)s.room=room;
+            else room.close();
+          } catch { /* A blocked WebSocket still leaves a complete manual offer. */ }
         }
         this.active(s);
         const room=s.room;
         this.setStatus('waiting',room?'':'manual-only');
-        if(room)this.poll(s);
+        if(room?.answer)this.cloudAnswer(s,room);
+        else if(room)this.poll(s);
         return {token:room?.invite||null,expiresAt:room?.expiresAt||null,offer:encode(offer,s.manualKey)};
       } catch(e) {return this.rejectSetup(s,e);}
+    }
+    async cloudAnswer(s,room) {
+      try {
+        const answer=await room.answer;
+        if(this.current!==s || s.room!==room || s.pc.remoteDescription)return;
+        await this.applyAnswer(s,description(answer,'answer'));
+      } catch(e) {
+        if(this.current!==s || s.room!==room || s.pc.remoteDescription)return;
+        this.releaseRoom(s);
+        this.setStatus('waiting',e.code==='invite-expired'?'invite-expired':'signal-unavailable');
+      }
     }
     async poll(s) {
       if(this.current!==s || !s.room || s.everConnected || s.pc.remoteDescription)return;
@@ -247,12 +269,26 @@
       const reply=decode(code,'answer');
       if(reply.key!==s.manualKey)throw problem('wrong-invitation');
       await this.applyAnswer(s,reply.description);
+      this.releaseRoom(s);
     }
     async join(token) {
-      if(!serverPairing)throw problem('manual-only');
+      if(!qrPairing)throw problem('manual-only');
       if(!validToken(token))throw problem('invalid-invite');
       const s=this.begin('phone');
       try {
+        if(!serverPairing) {
+          const claim=await cloud.join(token,s.abort.signal);
+          if(this.current!==s){claim.close();throw problem('cancelled');}
+          s.room=claim;
+          await s.pc.setRemoteDescription(description(claim.offer,'offer'));
+          const answer=await gather(s,'answer');
+          this.active(s);
+          this.startConnecting(s);
+          try {await claim.respond(answer);}
+          catch(e) {if(!s.everConnected)throw e;}
+          this.active(s);
+          return;
+        }
         const clientKey=randomKey(),auth={invite:token,clientKey};
         let claim;
         try {claim=await request('join',auth,s.abort.signal);}
@@ -308,7 +344,7 @@
     sendFrame(value) {return this.send('frame',value);}
     sendControl(value) {return this.send('control',value);}
   }
-  const api={Peer,validToken,serverPairing};
+  const api={Peer,validToken,serverPairing,qrPairing};
   if(typeof window!=='undefined')window.RubberLan=api;
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })();

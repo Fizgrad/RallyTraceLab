@@ -23,9 +23,13 @@ node tests/validate-video-flight.cjs /path/to/ball_markup.json --check
 
 ## 手机挥拍 / Phone racket
 
-在 GitHub Pages 版中，电脑打开「手机球拍 → 电脑大屏」，手机打开「手机控制器」。两台设备接入同一局域网，交换电脑邀请和手机回复两段配对文本。连上后在手机上水平校准，即可在电脑上看到球拍和球路。
+两台设备连入同一 Wi-Fi。在电脑上打开「手机球拍 → 电脑大屏」，用手机系统相机扫描二维码并打开链接。手机会自动连接，在手机上完成水平校准后即可挥拍。二维码 3 分钟内有效，一次可连接一台手机。GitHub Pages 版通过 PeerJS Cloud 交换加密的连接信息，连上后拍面和球路数据通过局域网直传。[打开电脑大屏](https://fizgrad.github.io/RallyTraceLab/?lang=zh#phone-display)
 
-On GitHub Pages, open **Phone racket → Computer display** on the computer and **Phone controller** on the phone. On the same local network, exchange the two pairing texts, then calibrate the phone on a level surface. Automatic QR pairing is also available when self-hosting the included Worker with its D1 database.
+挥拍后可以在出手的位置和角度停住。手机根据短时间内的加速度和转动判断是否停稳，随后将速度归零，电脑保留最后的拍位。再次挥拍会恢复跟踪。位置是从校准点积分得到的相对估计，多次挥拍累积的位置误差可用「位移归零」校正。点「球拍视窗 → 网页全屏」可放大预览，手机横放或竖放均会重新构图。
+
+On the same Wi-Fi, open **Phone racket → Computer display**, scan its QR code with the phone camera and open the link. The controller connects automatically. Tap the calibration button on the phone to enable its sensors. GitHub Pages uses PeerJS Cloud for the encrypted pairing exchange. Racket and ball data travel over a direct local WebRTC connection. The self-hosted Worker uses its own pairing endpoint. Manual pairing is available if the signaling service is unreachable.
+
+Hold the phone still at the end of a stroke, including with the face tilted. Once the accelerometer and rotation readings settle, the tracker zeros the velocity and holds the measured position until the next movement. Position is relative to calibration. Recentring corrects accumulated position error across strokes. Choose **Full screen** in the racket preview to fill the viewport in portrait or landscape.
 
 ## 本地运行 / Run locally
 

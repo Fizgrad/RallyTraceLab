@@ -20,7 +20,14 @@
   }
   function currentToken() {return location.hash.startsWith(joinPrefix)?joinedToken(location.hash.slice(joinPrefix.length)):'';}
   function inviteUrl(token) {
-    const url=new URL(location.href);url.hash='phone-join='+token;return url.href;
+    const localFile=location.protocol==='file:';
+    const loopback=/^(localhost|127\.[\d.]+|\[::1\])$/i.test(location.hostname);
+    const url=!network.serverPairing && (localFile||loopback)
+      ?new URL('https://fizgrad.github.io/RallyTraceLab/'):new URL(location.pathname,location.origin);
+    const language=new URLSearchParams(location.search).get('lang');
+    if(language==='en'||language==='zh') url.searchParams.set('lang',language);
+    url.hash='phone-join='+token;
+    return url.href;
   }
   function displayCode(url) {
     const qr=qrcodegen.QrCode.encodeText(url,qrcodegen.QrCode.Ecc.MEDIUM);
@@ -39,7 +46,7 @@
     invitation=code=answer='';
   }
   function clearInputs() {
-    $('lan-in').value='';$('lan-out').value='';$('lan-invite').value='';manual.open=!network.serverPairing;note();
+    $('lan-in').value='';$('lan-out').value='';$('lan-invite').value='';manual.open=!network.qrPairing;note();
   }
   function explain(reason) {
     const key=String(reason||'').toLowerCase();
@@ -54,7 +61,7 @@
     if(!role) return;
     const host=role==='host', connected=phase==='connected';
     const retry=phase==='disconnected'||phase==='error'||phase==='idle';
-    const manualOnly=reason==='manual-only'||reason==='invite-expired';
+    const manualOnly=['manual-only','invite-expired','signal-unavailable'].includes(reason);
     if(manualOnly) invitation='';
     if(retry && !host) answer='';
     const canShare=host && invitation && !connected && !retry;
@@ -62,8 +69,8 @@
     $('lan-title').textContent=host?'连接手机球拍':'连接电脑大屏';
     $('lan-code-view').hidden=!canShare;
     $('lan-copy-link').hidden=!canShare;
-    $('lan-join').hidden=!network.serverPairing || host || !retry;
-    $('lan-invite-field').hidden=!network.serverPairing || host || !retry || !!currentToken();
+    $('lan-join').hidden=!network.qrPairing || host || !retry;
+    $('lan-invite-field').hidden=!network.qrPairing || host || !retry || !!currentToken();
     $('lan-start').hidden=!host || (phase==='preparing') || connected;
     $('lan-start').textContent=phase==='idle'?'生成邀请':'生成新邀请';
     $('lan-disconnect').hidden=!connected && phase!=='connecting' && phase!=='waiting';
@@ -83,15 +90,15 @@
       if(phase==='connected') text=host?'手机已连接。在手机上水平校准后拿起挥拍，这里会同步显示动作和球路。':'已连接电脑。在此页开始水平校准，然后拿起手机挥拍。';
       else if(phase==='preparing') text='正在准备本机的连接信息…';
       else if(phase==='connecting') text=answer?'把下方手机回复文本发给电脑，等待连接。':'正在建立设备间的直连…';
-      else if(phase==='waiting' && host && canShare) text='电脑和手机连同一个 Wi-Fi。用手机系统相机扫此码，在手机页面点「连接这台电脑」。邀请有效期约 3 分钟。';
-      else if(phase==='waiting' && host && manualOnly) text=reason==='invite-expired'?'二维码邀请已过期。可生成新邀请，或用下方配对文本继续。':'在同一局域网的手机上打开本站，进入「手机控制器」。把下方电脑邀请文本发到手机。';
+      else if(phase==='waiting' && host && canShare) text='手机连上同一 Wi-Fi，用系统相机扫码，打开链接后会自动连接。二维码 3 分钟内有效。';
+      else if(phase==='waiting' && host && manualOnly) text=reason==='invite-expired'?'二维码邀请已过期。可生成新邀请，或用下方配对文本继续。':network.qrPairing?'暂时无法连接扫码配对服务。可以重新生成邀请，或展开手动配对。':'在同一局域网的手机上打开本站，进入「手机控制器」。把下方电脑邀请文本发到手机。';
       else if(phase==='waiting' && host) text='正在生成手机邀请…';
       else if(phase==='waiting' && !host) text='请复制下方回复文本，在电脑大屏的手动配对区粘贴并确认。';
       else if(phase==='error') text=explain(reason);
       else if(phase==='disconnected') text='设备连接已断开。请保持两端网页在前台，重新配对。';
-      else if(!network.serverPairing) text=host?'生成邀请后，把电脑邀请文本发到同一局域网的手机。':'让两台设备连入同一局域网，在电脑上打开「电脑大屏」，把电脑的邀请文本粘贴到下方。';
+      else if(!network.qrPairing) text=host?'生成邀请后，把电脑邀请文本发到同一局域网的手机。':'让两台设备连入同一局域网，在电脑上打开「电脑大屏」，把电脑的邀请文本粘贴到下方。';
       else if(host) text='生成邀请后，用同一局域网中的手机扫码。';
-      else text=location.hash.startsWith('#phone-join=')?'已打开电脑邀请。请确认两端连同一个 Wi-Fi，再点「连接这台电脑」。':'用手机系统相机扫描电脑大屏上的二维码，或在这里粘贴电脑提供的邀请链接。';
+      else text='用手机系统相机扫描电脑大屏上的二维码，或在这里粘贴电脑提供的邀请链接。';
     }
     $('lan-message').textContent=text;
   }
@@ -166,12 +173,16 @@
   }
   function route(force=false) {
     if(!force && routeHash===location.hash)return;
+    if(routeHash && routeHash!==location.hash && isExpanded()) exitTheater(false);
     routeHash=location.hash;
     const next=routeHash==='#phone-display'?'host':routeHash==='#phone-controller'||routeHash.startsWith('#phone-join=')?'phone':'';
     if(!next && !role){panel.hidden=true;updateTabs('solo');return;}
     drop();clearInputs();role=next;panel.hidden=!next;updateTabs(next||'solo');
     if(next==='host')host();
-    else if(next==='phone')showState('idle');
+    else if(next==='phone') {
+      if(currentToken() && network.qrPairing) join();
+      else showState('idle');
+    }
   }
   function updateTabs(active) {
     for(const a of $('lan-roles').children) {
@@ -179,29 +190,48 @@
     }
     $('phone-heading').textContent={host:'电脑大屏',phone:'手机控制器',solo:'手机球拍'}[active];
     $('phone-intro').textContent={host:'用手机挥拍，在电脑上看拍面、球路与落点。',phone:'连接电脑后在手机上校准，保持此页打开即可挥拍。',solo:'拿起手机，观察挥拍轨迹、拍面方向和三轴加速度。'}[active];
-    $('lan-fullscreen').hidden=active!=='host';
-    if(active!=='host' && (document.fullscreenElement===scene || scene.classList.contains('lan-expanded'))) exitTheater();
+  }
+  function isExpanded() {
+    return document.fullscreenElement===scene || scene.classList.contains('lan-expanded');
   }
   function fullscreenState() {
-    const active=document.fullscreenElement===scene || scene.classList.contains('lan-expanded'),b=$('lan-fullscreen');
+    const active=isExpanded(),b=$('lan-fullscreen');
+    const label=active?'退出全屏':'网页全屏';
     b.setAttribute('aria-pressed',active);
-    b.title=active?'退出全屏':'全屏球台';b.setAttribute('aria-label',b.title);
+    b.title=label;b.setAttribute('aria-label',label);
+    $('lan-fullscreen-label').textContent=label;
     b.querySelector('use').setAttribute('href',active?'#i-collapse':'#i-expand');
     document.body.classList.toggle('lan-overlay-open',scene.classList.contains('lan-expanded'));
   }
-  function exitTheater() {
+  function exitTheater(returnHistory=true) {
+    const inPage=scene.classList.contains('lan-expanded');
     scene.classList.remove('lan-expanded');
     if(document.fullscreenElement===scene)document.exitFullscreen().catch(()=>{});
     fullscreenState();
+    if(returnHistory && inPage && history.state?.phonePreview===location.hash) history.back();
   }
   $('lan-fullscreen').addEventListener('click',async()=>{
-    if(document.fullscreenElement===scene || scene.classList.contains('lan-expanded')) {exitTheater();return;}
-    try {await scene.requestFullscreen();}
-    catch {scene.classList.add('lan-expanded');}
+    if(isExpanded()) {exitTheater();return;}
+    const activeRoute=location.hash;
+    if(role==='host' && scene.requestFullscreen) {
+      try {await scene.requestFullscreen();return;} catch { /* Use the page viewport where native fullscreen is unavailable. */ }
+    }
+    if(location.hash!==activeRoute) return;
+    scene.classList.add('lan-expanded');
+    // Mobile Back dismisses the preview before it can leave the connected controller.
+    try {history.pushState({...history.state,phonePreview:activeRoute},'',location.href);} catch {}
     fullscreenState();
   });
   document.addEventListener('fullscreenchange',fullscreenState);
-  document.addEventListener('keydown',e=>{if(e.key==='Escape' && scene.classList.contains('lan-expanded'))exitTheater();});
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && scene.classList.contains('lan-expanded')){e.preventDefault();exitTheater();}
+  });
+  window.addEventListener('popstate',()=>{
+    const restored=history.state?.phonePreview===location.hash && !$('phone-workspace').hidden;
+    if(restored || scene.classList.contains('lan-expanded')){
+      scene.classList.toggle('lan-expanded',restored);fullscreenState();
+    }
+  });
   $('lan-start').addEventListener('click',host);
   $('lan-join').addEventListener('click',()=>join());
   $('lan-exchange').addEventListener('click',()=>role==='host'?accept():join(true));

@@ -256,7 +256,8 @@
     const p=measured?[-1.45+sensor.position[0],sensor.position[1],measured.origin/100+sensor.position[2]]:null;
     const shownTrail=displayMode?mirror.trail:trail;
     const pose=!displayMode||known?{center:p,normal:sensor.normal,up:sensor.longAxis}:null;
-    window.RubberRallyScene.drawPhone(canvas,pose,shownTrail.map(point=>point.p),view,measured?.game?.ball?measured.game:null);
+    const scene=canvas.parentElement,expanded=scene && (document.fullscreenElement===scene || scene.classList.contains('lan-expanded'));
+    window.RubberRallyScene.drawPhone(canvas,pose,shownTrail.map(point=>point.p),view,measured?.game?.ball?measured.game:null,expanded);
     if (!force && now-lastReadout<75) return;
     lastReadout = now;
     practiceReadouts(f);
@@ -308,6 +309,17 @@
     const threshold=Number.isFinite(s.restThreshold)?' · 静止加速度阈值 '+s.restThreshold.toFixed(2)+' m/s²':'';
     setText('phone-source',tracked ? source+threshold+' · 位移相对校准点或最近归零点。' : '拍面倾角以屏幕朝上为 0°，竖直为 90°。');
   }
+  function resizeCanvas() {
+    const {width,height}=canvas.getBoundingClientRect();
+    if(!(width>0 && height>0))return false;
+    const ratio=Math.min(window.devicePixelRatio||1,2,4096/Math.max(width,height));
+    const w=Math.max(1,Math.round(width*ratio)),h=Math.max(1,Math.round(height*ratio));
+    if(canvas.width===w && canvas.height===h)return false;
+    canvas.width=w;canvas.height=h;return true;
+  }
+  function refreshSize() {
+    if(!workspace.hidden && resizeCanvas())queueDraw();
+  }
   function queueDraw() {
     if (!frame) frame = requestAnimationFrame(()=>{
       frame = 0;
@@ -349,7 +361,7 @@
     const length = match?.[2] ? 'long' : match?.[1] ? 'standard' : null;
     window.RubberRallyPlayer.route(match ? match[1]||'' : null,length);
     if (next==='phone') {
-      helpLink();
+      resizeCanvas();helpLink();
       if (!displayMode && phase==='idle' && available()) {phase='error';message=available();}
       render(true);
     }
@@ -392,6 +404,8 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden) suspend();});
   window.addEventListener('rubberbox:language',()=>render(true));
   window.addEventListener('pagehide',suspend);
+  if(window.ResizeObserver)new window.ResizeObserver(refreshSize).observe(canvas);
+  window.addEventListener('resize',refreshSize);
   window.addEventListener('hashchange',route);
   route();
 })();

@@ -6,7 +6,7 @@
 .lan-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 20px; padding: 0 18px 16px; }
 .lan-copy { flex: 1 1 230px; min-width: 0; max-width: 700px; }
 #lan-code-view { padding: 2px; line-height: 0; border: 1px solid var(--line); background: #fff; border-radius: 5px; }
-#lan-qr { width: 140px; height: 140px; display: block; image-rendering: pixelated; }
+#lan-qr { width: min(225px, 64vw); height: auto; display: block; image-rendering: pixelated; }
 #lan-message,#lan-manual p,#lan-action-note { font-size: 13px; line-height: 1.65; color: #4b5b43; }
 .lan-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-block: 7px 0; }
 .lan-actions:has(> :not([hidden])) { margin-bottom: 7px; }
@@ -18,10 +18,30 @@
 .lan-field textarea { resize: vertical; }
 #lan-action-note:not(:empty) { margin-top: 5px; }
 @media(max-width:520px) { #lan-roles a { padding: 6px 9px; } .lan-body { padding-inline: 12px; } #lan-panel { margin-bottom: 12px; } }
-.lan-scene-tools { display: flex; align-items: center; gap: 5px; }
+@media(max-width:850px) {
+  #phone-workspace:has([data-lan-role="phone"][aria-current="page"]) .phone-layout {
+    grid-template-areas: "controls" "scene" "practice" "data" "reference";
+  }
+}
+.lan-scene-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+#phone-scene .panel-head { flex-wrap: wrap; }
+#lan-fullscreen { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; white-space: nowrap; }
+#lan-fullscreen .ic { width: 15px; height: 15px; }
+@media(pointer:coarse) { #lan-fullscreen { min-height: 44px; } }
 #phone-scene:fullscreen,#phone-scene.lan-expanded { display: flex; flex-direction: column; justify-content: stretch; width: 100%; height: 100%; background: var(--paper); border: 0; border-radius: 0; }
-#phone-scene.lan-expanded { position: fixed; inset: 0; z-index: 80; }
-.lan-overlay-open { overflow: hidden; }
+#phone-scene.lan-expanded {
+  position: fixed; inset: 0; z-index: 80; width: 100%; height: 100%; height: 100dvh;
+  box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.lan-overlay-open { overflow: hidden; overscroll-behavior: none; }
+#phone-scene.lan-expanded .phone-readouts,#phone-scene.lan-expanded .phone-quick { flex-shrink: 0; }
+@media(max-height:490px) {
+  #phone-scene.lan-expanded .panel-head { min-height: 36px; padding-block: 2px; }
+  #phone-scene.lan-expanded .phone-readouts { padding-block: 4px; }
+  #phone-scene.lan-expanded .phone-readouts > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center; gap: 3px; }
+  #phone-scene.lan-expanded .phone-readouts span { margin: 0; }
+  #phone-scene.lan-expanded .phone-readouts strong { font-size: 16px; }
+}
 #phone-scene:fullscreen #phone-canvas,#phone-scene.lan-expanded #phone-canvas { flex: 1 1 0; min-height: 0; width: 100%; height: 0; object-fit: contain; }
 #phone-scene:fullscreen .panel-head,#phone-scene.lan-expanded .panel-head { flex-shrink: 0; }
 @media(max-width:355px){.phone-display-mode #phone-scene .panel-head{gap:3px;padding-inline:7px}.phone-display-mode #phone-scene .view-tabs button{padding-inline:5px}.lan-scene-tools{gap:2px}}

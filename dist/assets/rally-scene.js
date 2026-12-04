@@ -54,11 +54,11 @@
     for(const x of [low[0],high[0]]) for(const y of [low[1],high[1]]) for(const z of [low[2],high[2]]) points.push([x,y,z]);
     return points;
   }
-  function makeCamera(points,view,live,yaw,pitch,zoom=1) {
+  function makeCamera(points,view,live,yaw,pitch,zoom=1,width=W,height=H) {
     const c=Object.create(S.Court.prototype);
     const preset=axes[view]||axes.perspective;
     c.yaw=rad(yaw??preset[0]);c.pitch=rad(pitch??preset[1]);
-    c.view=view;c.ortho=view==='side'||view==='top';c.width=W;c.height=H;
+    c.view=view;c.ortho=view==='side'||view==='top';c.width=width;c.height=height;
     const sy=Math.sin(c.yaw),cy=Math.cos(c.yaw),sp=Math.sin(c.pitch),cp=Math.cos(c.pitch);
     c.right=[cy,-sy,0];c.down=[-sy*sp,-cy*sp,-cp];c.forward=[sy*cp,cy*cp,-sp];
     const lo=[Infinity,Infinity,Infinity],hi=[-Infinity,-Infinity,-Infinity];
@@ -70,9 +70,9 @@
       const [x,y]=c.project(p);left=Math.min(left,x);right=Math.max(right,x);
       top=Math.min(top,y);bottom=Math.max(bottom,y);
     }
-    const availableHeight=live?H-62:H-125;
-    c.s=zoom*Math.min((W-88)/Math.max(.5,right-left),availableHeight/Math.max(.5,bottom-top));
-    c.cx=W/2-(left+right)*c.s/2;c.cy=(live?.51:.5)*H-(top+bottom)*c.s/2;
+    const availableHeight=height-(live?62:125);
+    c.s=zoom*Math.min((width-88)/Math.max(.5,right-left),availableHeight/Math.max(.5,bottom-top));
+    c.cx=width/2-(left+right)*c.s/2;c.cy=(live?.51:.5)*height-(top+bottom)*c.s/2;
     c.setTableMasks();
     const eye=minus(c.target,scale(c.forward,c.distance));
     if(!c.ortho && eye[2]<0) {
@@ -110,21 +110,22 @@
   function background(canvas,c,layer=document.createElement('canvas')) {
     if(layer.width!==canvas.width)layer.width=canvas.width;
     if(layer.height!==canvas.height)layer.height=canvas.height;
-    const ctx=layer.getContext('2d'),k=Math.min(layer.width/W,layer.height/H);
-    const ox=(layer.width-W*k)/2,oy=(layer.height-H*k)/2;
+    const {width,height}=c;
+    const ctx=layer.getContext('2d'),k=Math.min(layer.width/width,layer.height/height);
+    const ox=(layer.width-width*k)/2,oy=(layer.height-height*k)/2;
     ctx.setTransform(1,0,0,1,0,0);
     ctx.fillStyle='#142625';ctx.fillRect(0,0,layer.width,layer.height);
     ctx.setTransform(k,0,0,k,ox,oy);ctx.lineJoin='round';
-    const bg=ctx.createRadialGradient(W*.53,H*.32,0,W*.51,H*.49,W*.73);
+    const bg=ctx.createRadialGradient(width*.53,height*.32,0,width*.51,height*.49,Math.max(width,height)*.73);
     bg.addColorStop(0,'#2b4440');bg.addColorStop(.55,'#1b302e');bg.addColorStop(1,'#101f21');
-    ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);c.drawGrid(ctx);
+    ctx.fillStyle=bg;ctx.fillRect(0,0,width,height);c.drawGrid(ctx);
     if(c.belowSurface)drawUnderside(ctx,c);else c.drawTableAssembly(ctx);
     return {c,layer,k,ox,oy};
   }
   function startFrame(canvas,state) {
     const ctx=canvas.getContext('2d'),{k,ox,oy,layer}=state;
     ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.drawImage(layer,0,0);
-    ctx.setTransform(k,0,0,k,ox,oy);ctx.beginPath();ctx.rect(0,0,W,H);ctx.clip();
+    ctx.setTransform(k,0,0,k,ox,oy);ctx.beginPath();ctx.rect(0,0,state.c.width,state.c.height);ctx.clip();
     ctx.lineJoin='round';ctx.lineCap='round';return ctx;
   }
   function trace(c,ctx,points,color,width,dash=[]) {
@@ -238,10 +239,20 @@
   }
   // The display accepts a world pose directly. The caller sets the reference point
   // and passes metre-valued displacement estimates in the same table frame.
-  function drawPhone(canvas,pose=defaultPhone,trail=[],view='perspective',game=null) {
+  function drawPhone(canvas,pose=defaultPhone,trail=[],view='perspective',game=null,expanded=false) {
     if(!canvas.width||!canvas.height) return;
     const {center,normal,up}=pose||defaultPhone;
+    const portrait=clamp((1.2-canvas.width/canvas.height)/.55,0,1);
     const low=game?[-2.2,-1.05,-.76]:[-2.13,-.63,-.16],high=game?[1.85,1.05,.84]:[-.58,.63,.86];
+    // A portrait perspective looks down the long axis from the racket end.
+    // Use the extra vertical space to show the far end and both sidelines.
+    const tableShare=expanded?1:view==='side'?0:portrait;
+    if(!game && tableShare) {
+      high[0]=lerp(high[0],T.halfLength+.08,tableShare);
+      low[1]=lerp(low[1],-T.netHalf,tableShare);high[1]=lerp(high[1],T.netHalf,tableShare);
+      low[2]=lerp(low[2],-T.height,tableShare);
+      high[2]=lerp(high[2],Math.max(.4,center[2]+.21),tableShare);
+    }
     // Hold the framing steady unless a moving object leaves the working area.
     for(const point of [center,game?.ball?.p,game?.target]) if(point) for(let i=0;i<3;i++) {
       low[i]=Math.min(low[i],Math.floor((point[i]-.21)*4)/4);
@@ -250,7 +261,11 @@
     const key=(globalThis.RubberI18n?.lang??'zh')+view+low.join(',')+high.join(',');
     let state=cache.get(canvas);
     if(!state||state.phoneKey!==key||state.layer.width!==canvas.width||state.layer.height!==canvas.height) {
-      const c=makeCamera(boxCorners(low,high),view,true);
+      const scaleFactor=Math.min(canvas.width/W,canvas.height/H);
+      const [baseYaw,basePitch]=axes[view]||axes.perspective;
+      const yaw=view==='side'?baseYaw:lerp(baseYaw,90,portrait);
+      const pitch=view==='perspective'?lerp(basePitch,48,portrait):basePitch;
+      const c=makeCamera(boxCorners(low,high),view,true,yaw,pitch,1,canvas.width/scaleFactor,canvas.height/scaleFactor);
       state={...background(canvas,c,state?.layer),phoneKey:key};cache.set(canvas,state);
     }
     const {c}=state,ctx=startFrame(canvas,state);
