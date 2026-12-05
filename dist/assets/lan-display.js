@@ -35,7 +35,7 @@
     if(g===null)return true;
     if(!g||!['idle','incoming','outgoing','ended'].includes(g.phase)||
       ![null,'in','out','net','miss','interrupted','unassessed'].includes(g.outcome)||
-      ![null,'ownTable','floor','tableSide','volley','edge','handle'].includes(g.fault))return false;
+      ![null,'ownTable','floor','tableSide','volley','edge','handle','positionCorrection'].includes(g.fault))return false;
     return (g.ball===null?g.phase==='idle':point(g.ball)&&v3(g.ball.v,250)&&v3(g.ball.w,12000))&&
       (g.target===null||v3(g.target,50))&&event(g.incomingBounce)&&event(g.landing)&&
       (g.hit===null||(point(g.hit)&&number(g.hit.speed,0,250)&&number(g.hit.spin,0,2000)))&&
@@ -44,7 +44,7 @@
   function compact(f) {
     const s=f.s;
     return {...f,s:{status:s.status,reason:s.reason,progress:s.progress,still:s.still,source:s.source,restThreshold:s.restThreshold,
-      position:vector(s.position),velocity:vector(s.velocity),acceleration:vector(s.acceleration),normal:vector(s.normal),longAxis:vector(s.longAxis),
+      position:vector(s.position),positionUncertain:!!s.positionUncertain,velocity:vector(s.velocity),acceleration:vector(s.acceleration),normal:vector(s.normal),longAxis:vector(s.longAxis),
       gyroAvailable:s.gyroAvailable,angularVelocity:vector(s.angularVelocity)},game:compactGame(f.game)};
   }
   function valid(f) {
@@ -54,7 +54,7 @@
       number(f.origin,-75,250)&&['slow','fast'].includes(f.feed)&&materials.includes(f.rubber)&&flag(f.moved)&&flag(f.centered)&&flag(f.canServe)&&
       number(f.countdown,0,2)&&number(f.hz,0,5000)&&['idle','calibrating','tracking'].includes(s.status)&&reasons.includes(s.reason)&&
       number(s.progress,0,1.001)&&(s.restThreshold==null||number(s.restThreshold,0,4))&&flag(s.still)&&[null,'linear','gravity'].includes(s.source)&&v3(s.position,150)&&v3(s.velocity,150)&&
-      v3(s.acceleration,1000)&&poseAxis(s.normal)&&poseAxis(s.longAxis)&&Math.abs(s.normal.reduce((sum,v,i)=>sum+v*s.longAxis[i],0))<.03&&
+      (s.positionUncertain===undefined||flag(s.positionUncertain))&&v3(s.acceleration,1000)&&poseAxis(s.normal)&&poseAxis(s.longAxis)&&Math.abs(s.normal.reduce((sum,v,i)=>sum+v*s.longAxis[i],0))<.03&&
       flag(s.gyroAvailable)&&(s.angularVelocity===null||v3(s.angularVelocity,6000))&&validGame(f.game);
   }
   function validCommand(c) {

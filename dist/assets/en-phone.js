@@ -1,4 +1,7 @@
 RubberI18n.add({
+  '位移待归零':'Position reset advised',
+  '收拍位置校正时，球与拍面发生重叠，本次触球无法判定。':'The position correction placed the racket against the ball. Contact could not be determined.',
+  '收拍时仍有较大的估计速度，位置可能已经偏移。请把手机移回起点再点「位移归零」。':'The speed estimate remained high at the end of a stroke, so the position may have drifted. Return the phone to the starting point and reset displacement.',
   '待配对':'Ready to pair', '正在准备':'Preparing', '等待手机':'Waiting for phone', '正在连接':'Connecting', '已连接':'Connected', '连接中断':'Disconnected', '未连接':'Not connected', '等待电脑':'Waiting for computer', '待连接':'Ready to connect',
   '连接手机球拍':'Connect a phone racket', '连接电脑大屏':'Connect to the computer', '生成邀请':'Create invitation', '生成新邀请':'New invitation', '断开连接':'Disconnect', '取消配对':'Cancel pairing',
   '电脑邀请文本':'Computer invitation', '手机回复文本':'Phone reply', '接收手机回复':'Accept phone reply', '生成手机回复':'Generate reply',
@@ -82,4 +85,4 @@ RubberI18n.add({
 RubberI18n.rule(/^准备接球 · ([\d.]+) 秒后发球$/, (_, n) => 'Get ready · Ball feeds in ' + n + ' s');
 RubberI18n.rule(/^触拍后 (.+)$/, (_, value) => 'After contact · ' + value);
 
-window.RubberI18n.add({'静止和直线匀速运动都可能读出零线性加速度。手机惯性传感器无法独立区分两者，也无法给出球馆中的绝对位置。':'Both rest and constant-velocity motion can produce zero linear acceleration. Phone inertial sensors alone cannot distinguish the two or establish absolute position in the hall.'});
+window.RubberI18n.add({'静止和直线匀速运动都可能读出零线性加速度。若未测到明显减速，约一秒的匀速移动也可能被判为静止。接球时若相邻样本间隔超过 50 ms，本球停止判定。':'Rest and constant-velocity motion can both produce zero linear acceleration. Without a clear deceleration, about a second of steady movement can register as rest. A gap longer than 50 ms between motion samples during an incoming ball ends the attempt.'});

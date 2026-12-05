@@ -25,11 +25,11 @@ node tests/validate-video-flight.cjs /path/to/ball_markup.json --check
 
 两台设备连入同一 Wi-Fi。在电脑上打开「手机球拍 → 电脑大屏」，用手机系统相机扫描二维码并打开链接。手机会自动连接，在手机上完成水平校准后即可挥拍。二维码 3 分钟内有效，一次可连接一台手机。GitHub Pages 版通过 PeerJS Cloud 交换加密的连接信息，连上后拍面和球路数据通过局域网直传。[打开电脑大屏](https://fizgrad.github.io/RallyTraceLab/?lang=zh#phone-display)
 
-挥拍后可以在出手的位置和角度停住。手机根据短时间内的加速度和转动判断是否停稳，随后将速度归零，电脑保留最后的拍位。再次挥拍会恢复跟踪。位置是从校准点积分得到的相对估计，多次挥拍累积的位置误差可用「位移归零」校正。点「球拍视窗 → 网页全屏」可放大预览，手机横放或竖放均会重新构图。
+挥拍后可以在出手的位置和角度停住。手机检测到减速并停稳后，将速度归零并校正等待确认期间的漂移。如果静止时的加速度偏差能解释一次短挥结束时的残余速度，还会修正这次挥拍的终点。电脑显示手机估计的拍位。再次挥拍会恢复跟踪。位置是从校准点积分得到的相对估计，多次挥拍累积的位置误差可用「位移归零」校正。点「球拍视窗 → 网页全屏」可放大预览，手机横放或竖放均会重新构图。
 
 On the same Wi-Fi, open **Phone racket → Computer display**, scan its QR code with the phone camera and open the link. The controller connects automatically. Tap the calibration button on the phone to enable its sensors. GitHub Pages uses PeerJS Cloud for the encrypted pairing exchange. Racket and ball data travel over a direct local WebRTC connection. The self-hosted Worker uses its own pairing endpoint. Manual pairing is available if the signaling service is unreachable.
 
-Hold the phone still at the end of a stroke, including with the face tilted. Once the accelerometer and rotation readings settle, the tracker zeros the velocity and holds the measured position until the next movement. Position is relative to calibration. Recentring corrects accumulated position error across strokes. Choose **Full screen** in the racket preview to fill the viewport in portrait or landscape.
+Hold the phone still at the end of a stroke, including with the face tilted. After detecting braking and rest, the tracker zeros the velocity and corrects drift accumulated while confirming the stop. If the resting accelerometer bias explains the residual speed of a short stroke, the tracker also refines the estimated endpoint. Position is relative to calibration. Recentring corrects accumulated position error across strokes. Choose **Full screen** in the racket preview to fill the viewport in portrait or landscape.
 
 ## 本地运行 / Run locally
 
@@ -63,3 +63,22 @@ node tests/validate-contacts.cjs /tmp/rallytrace-benchmarks/rackets --check
 node tests/validate-flight.cjs /tmp/rallytrace-benchmarks/flight --check
 python3 model/extract-rally-cadence.py /tmp/rallytrace-benchmarks/cadence --check
 ```
+
+### 手机惯性定位回放 / Inertial endpoint replay
+
+用 Ruhr Hand Motion Catalog 中两位受试者（4 和 12）双手各 90 次搬运圆柱体的记录，检验约 25 cm 移动后的相对位置。Xsens 以 100 Hz 记录传感器数据，六台 Vicon 相机以 250 Hz 提供独立终点。此离线评估报告位移长度绝对误差的中位数和第 90 百分位，并单独报告高度误差、算法判定停稳的次数，以及触发位置不确定提示的次数。快速搬运动作中出现的较大误差也计入统计。[论文及实验方法](https://pmc.ncbi.nlm.nih.gov/articles/PMC12290106/) · [数据档案](https://osf.io/j3qc8/)
+
+Download and extract `Ruhr_HandMotion_CenterOutTask.tar.gz` (SHA-256 `ebcde74b260f4a1e7b57ce0bb626bb6ee0703e6ba75c258267211933da3d8c79`). Pass the directory containing `ExcludedTrials.txt` and `Output/measurement` to the command below. It runs locally with Node.js 24 and its standard library. An optional second argument selects a different tracker module for a paired comparison. [Archive metadata](https://api.osf.io/v2/files/68960c8dee9fc1bd9ef62e6f/)
+
+```sh
+node tests/validate-phone-catalog.cjs /path/to/Ruhr_HandMotion_CenterOutTask
+```
+
+Within each hand session, the last 1.5 s of recording 0 supply the level calibration. Each remaining trial starts with a fresh tracker using that calibration. In chronological recording order, the script identifies the target and its zero-based repetition, applies the authors’ optical and inertial exclusion lists, and requires both markers at both ends. Over each 35-frame endpoint window the marker midpoint must stay within 3 mm of its coordinate-wise median. The tracker receives Xsens gyroscope readings and fused attitude for both replays. One uses gravity-free acceleration rotated into device axes, and the other uses total acceleration. The optical marker midpoints supply the reference displacement length and change in height. The results characterize handheld transfers using this instrument and these two participants. Testing browser sampling, phone hardware and racket strokes requires separate recordings.
+
+351 次有效搬运的光学起终点距离中位数为 24.70 cm。下表比较每次估计距离与光学距离之差的绝对值，单位为 cm。旧版对应 `db76266`，统计包含触发位置不确定提示的全部试次。
+
+| 加速度输入 / Acceleration input | 旧版中位 / Baseline median | 新版中位 / Revised median | 旧版 P90 / Baseline P90 | 新版 P90 / Revised P90 |
+| --- | ---: | ---: | ---: | ---: |
+| 去重力 / Gravity-free | 2.08 | 1.45 | 59.57 | 59.57 |
+| 含重力 / Including gravity | 1.83 | 1.33 | 54.21 | 54.21 |

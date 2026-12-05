@@ -38,6 +38,10 @@ test('telemetry retains SI values, spin, exact hit and landing through a whole m
 
 test('wire frames reject malformed geometry and impossible data and cover the lab materials',()=>{
   const f=compact(frame());
+  const uncertain=frame();uncertain.s.positionUncertain=true;
+  assert.equal(compact(uncertain).s.positionUncertain,true);
+  assert.ok(valid({...f,s:{...f.s,positionUncertain:undefined}}));
+  assert.equal(valid({...f,s:{...f.s,positionUncertain:'yes'}}),false);
   for(const rubber of Object.keys(materials))assert.ok(valid({...f,rubber}));
   for(const bad of [null,{}, {...f,seq:-1},{...f,s:{...f.s,position:[NaN,1,2]}},
     {...f,s:{...f.s,longAxis:f.s.normal}},{...f,game:{phase:'outgoing',trail:[]}}])assert.equal(valid(bad),false);

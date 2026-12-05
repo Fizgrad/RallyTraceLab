@@ -13,6 +13,8 @@
   const maxGyroPrediction=.35, gyroNoise=.35, maxGyroRate=4000;
   const settleSeconds=.18, restWindow=.25, quietGyro=3, gyroBiasLimit=.8;
   const unbrakedQuietSeconds=1;
+  // Endpoint refinement is for short, continuously sampled strokes.
+  const maxStrokeSeconds=2.5, maxStrokeStep=.05, maxEndpointShift=.08;
   const zero=()=>[0,0,0];
   const norm=v=>Math.hypot(...v);
   const dot=(a,b)=>a.reduce((sum,x,i)=>sum+x*b[i],0);
@@ -67,7 +69,8 @@
     return Math.max(floor,3*rms);
   }
   function initialState() {
-    return {status:'idle',reason:'idle',progress:0,position:zero(),velocity:zero(),acceleration:zero(),
+    return {status:'idle',reason:'idle',progress:0,position:zero(),positionBeforeCorrection:null,positionUncertain:false,
+      velocity:zero(),acceleration:zero(),
       normal:[0,0,1],longAxis:[1,0,0],rightAxis:[0,-1,0],still:false,source:null,restThreshold:null,
       gyroAvailable:false,angularVelocity:null};
   }
@@ -99,6 +102,7 @@
       this.restSamples=[];
       this.quietFrom=null;
       this.peakSpeed=0;
+      this.stroke=null;
       this.hold=null;
       this.prevA=null;
       return this.state;
@@ -112,6 +116,9 @@
     }
 
     recenter() {
+      this.stroke=null;
+      this.state.positionBeforeCorrection=null;
+      this.state.positionUncertain=false;
       this.state.position=zero();
       this.state.velocity=zero();
       this.prevA=null;
@@ -205,6 +212,8 @@
     }
 
     interrupt(reason) {
+      this.stroke=null;
+      this.state.positionBeforeCorrection=null;
       this.state.reason=reason;
       this.state.acceleration=zero();
       this.state.velocity=zero();
@@ -273,6 +282,58 @@
       return this.state;
     }
 
+    refineEndpoint(quietAt,bodyBias,noise,stoppedSpeed) {
+      const stroke=this.stroke;
+      if(!stroke || this.peakSpeed<.08)return;
+      const end=stroke.findIndex(sample=>sample.t===quietAt);
+      if(end<2)return;
+      const quiet=stroke[end],duration=quiet.t-stroke[0].t;
+      if(duration<settleSeconds || norm(quiet.velocity)>stoppedSpeed)return;
+
+      // A weak braking tail can pass the hold threshold while the device is
+      // still travelling. Only rewind across a window with a stable signal.
+      // Three means also distinguish a symmetric braking pulse from noise.
+      const samples=this.restSamples,groupSize=Math.floor(samples.length/3);
+      if(groupSize<2)return;
+      const groups=[samples.slice(0,groupSize),samples.slice(groupSize,-groupSize),samples.slice(-groupSize)];
+      const means=groups.map(group=>scale(group.reduce((sum,s)=>add(sum,s.body),zero()),1/group.length));
+      const within=groups.reduce((total,group,i)=>total+group.reduce(
+        (sum,s)=>sum+norm(minus(s.body,means[i]))**2,0),0);
+      const differenceLimit=Math.max(noise/Math.sqrt(samples.length),
+        3*Math.sqrt(2*within/((samples.length-3)*groupSize)));
+      if(norm(minus(means[0],means[1]))>differenceLimit || norm(minus(means[1],means[2]))>differenceLimit ||
+          norm(minus(means[0],means[2]))>differenceLimit)return;
+
+      // Once rest is confirmed, discard the drift integrated while waiting
+      // for that confirmation. There is no constraint on endpoint position.
+      let position=quiet.position;
+      if(norm(bodyBias)>noise) {
+        // Predict how a persistent body-frame bias would have accumulated in
+        // this particular stroke, including rotations of the racket.
+        let velocityError=zero(),positionError=zero(),last=rotate(stroke[0].axes,bodyBias);
+        for(let i=1;i<=end;i++) {
+          const a=rotate(stroke[i].axes,bodyBias),dt=stroke[i].t-stroke[i-1].t;
+          positionError=positionError.map((p,j)=>p+velocityError[j]*dt+(2*last[j]+a[j])*dt*dt/6);
+          velocityError=velocityError.map((v,j)=>v+(last[j]+a[j])*dt/2);
+          last=a;
+        }
+        const predicted=this.toTable(velocityError),speedError=norm(predicted);
+        if(speedError>noise*duration) {
+          const gain=dot(predicted,quiet.velocity)/(speedError*speedError);
+          const mismatch=norm(minus(quiet.velocity,scale(predicted,gain)));
+          // Two independent consistency checks: residual speed on stopping
+          // must agree with both the size and direction predicted by the bias.
+          if(gain>=.35 && gain<=1.65 && mismatch<=Math.max(noise*duration,.35*norm(quiet.velocity)))
+            position=minus(position,scale(this.toTable(positionError),Math.min(1,gain)));
+        }
+      }
+      const shift=norm(minus(position,this.state.position));
+      if(shift>.0005 && shift<=maxEndpointShift) {
+        this.state.positionBeforeCorrection=this.state.position;
+        this.state.position=position;
+      }
+    }
+
     // Detect rest using the body-frame signal. Fused attitude jitter changes
     // gravity subtraction even when the physical accelerometer is perfectly still.
     assessRest(t,dt,source,body,residual,effective,turnRate,gravityConsistent) {
@@ -330,6 +391,10 @@
       const stoppedSpeed=Math.max(velocityNoise,Math.min(.18,.30*this.peakSpeed));
       this.quietFrom=previousQuiet??samples[0].t;
       if(norm(this.state.velocity)>stoppedSpeed && t-this.quietFrom<unbrakedQuietSeconds) return false;
+      if(t-this.quietFrom<unbrakedQuietSeconds)
+        this.refineEndpoint(samples[0].t,minus(meanResidual,oldOffset),floor,stoppedSpeed);
+      else if(norm(this.state.velocity)>stoppedSpeed)
+        this.state.positionUncertain=true;
       this.restOffset={body:meanResidual,pose:this.pose,source};
       this.hold={body:meanBody,pose:this.pose,source,threshold:Math.max(floor,3*spread)};
       this.restSamples=[];
@@ -373,6 +438,7 @@
     }
 
     measure(event,t) {
+      this.state.positionBeforeCorrection=null;
       const dt=this.lastMotionAt===null?0:t-this.lastMotionAt;
       this.lastMotionAt=t;
       const linear=xyz(event?.acceleration),raw=xyz(event?.accelerationIncludingGravity),r=event?.rotationRate;
@@ -411,14 +477,18 @@
       const acc=this.toTable(rotate(this.pose,effective));
       const gravityConsistent=!raw || !this.rawBias || (source==='linear' && norm(raw)<.1) ||
         Math.abs(norm(minus(raw,this.rawBias))-G)<.35;
-      const still=this.assessRest(t,dt,source,body,residual,effective,turnRate,gravityConsistent);
       const previous=this.state.source===source?this.prevA:null;
+      const startPose=this.state.still?this.hold?.pose:null;
+      const continuous=previous && dt>0 && dt<=maxStrokeStep+1e-9;
+      if(!continuous || (this.stroke && (t-this.stroke[0].t>maxStrokeSeconds || this.stroke.length>=512)))this.stroke=null;
+      const still=this.assessRest(t,dt,source,body,residual,effective,turnRate,gravityConsistent);
       this.state.reason='ready';
       this.state.still=still;
       this.state.source=source;
       this.state.restThreshold=this.hold?.threshold ?? this.thresholds[source];
       this.state.acceleration=still?zero():acc;
       if(still) {
+        this.stroke=null;
         this.state.velocity=zero();
         this.prevA=zero();
         if(gyro && turnRate<gyroBiasLimit) {
@@ -431,9 +501,12 @@
         // acceleration gives exact velocity and displacement on each ramp.
         if(previous && dt>0) {
           const v0=this.state.velocity, p0=this.state.position;
+          if(continuous && startPose)
+            this.stroke=[{t:t-dt,axes:startPose,position:p0,velocity:v0}];
           this.state.velocity=v0.map((v,i)=>v+(previous[i]+acc[i])*.5*dt);
           this.state.position=p0.map((p,i)=>p+v0[i]*dt+(2*previous[i]+acc[i])*dt*dt/6);
           this.peakSpeed=Math.max(this.peakSpeed,norm(this.state.velocity));
+          if(this.stroke)this.stroke.push({t,axes:this.pose,position:this.state.position,velocity:this.state.velocity});
         }
         this.prevA=acc;
       }

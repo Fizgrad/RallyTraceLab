@@ -95,6 +95,35 @@ test('continuous finite-face sweep catches a fast pass entirely between two samp
   assert.equal(play({feed:'fast'},at).hit,null);
 });
 
+test('a stationary endpoint adjustment cannot sweep through a ball, and a real movement over the same interval still can',()=>{
+  const pose=y=>({...base,normal:[0,1,0],center:[-1.45,y,.27]});
+  function atContact() {
+    const game=new Session({feed:'fast'});game.start(base);
+    const early=game.state.targetTime-.016;
+    while(game.state.t<early-1e-9)game.step(Math.min(1/120,early-game.state.t),pose(-.04));
+    assert.equal(game.state.hit,null);
+    return game;
+  }
+  const adjusted=atContact(),physical=atContact(),left=pose(-.04),right=pose(.04);
+  adjusted.step(.032,{...right,uncorrectedCenter:left.center});
+  assert.equal(adjusted.state.hit,null);
+  assert.deepEqual(adjusted.previous.center,right.center);
+  physical.step(.032,{...left,uncorrectedCenter:right.center});
+  assert.ok(physical.state.hit);
+  assert.ok(Math.abs(physical.state.hit.centerVelocity[1]-2.5)<1e-8);
+});
+
+test('a correction that places a separated racket against the ball leaves the contact unassessed',()=>{
+  const game=new Session(),physical={...base,center:[-1.51,0,.27]};
+  game.start(physical);
+  game.state.ball={...game.state.ball,p:[-1.437,0,.27],v:[-1,0,0],w:[0,0,0]};
+  game.step(.001,{...base,uncorrectedCenter:physical.center});
+  assert.equal(game.state.outcome,'unassessed');
+  assert.equal(game.state.fault,'positionCorrection');
+  game.step(.01,base);
+  assert.equal(game.state.hit,null);
+});
+
 test('timestamped samples resolve a 100 ms excursion and reject duplicates, stale velocity and discontinuities',()=>{
   const excursion=new Session({feed:'fast'}),origin=321;
   excursion.start(base,origin);

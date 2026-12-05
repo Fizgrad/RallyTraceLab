@@ -225,10 +225,13 @@
       const next=samplePose(pose);
       if(!Number.isFinite(dt) || (!g.hit && (!next || dt>maxContactInterval+1e-9))) return this.finish('interrupted');
       if(dt<=0) return g;
+      // The endpoint is refined after this IMU interval. Only the physical
+      // motion up to that instant may contribute to impact velocity.
+      const sweepEnd=next && finite(pose?.uncorrectedCenter)?{...next,center:pose.uncorrectedCenter}:next;
       // Recentring or a lost sensor frame can teleport the tracked origin.
       // Such a discontinuity must never drive a high-speed sweep through a ball.
-      if(!g.hit && length(minus(next.center,this.previous.center))>.10+45*dt) return this.finish('interrupted');
-      const frame=g.hit?null:sweep(this.previous,next,dt),start=g.ball.t,end=start+dt;
+      if(!g.hit && length(minus(sweepEnd.center,this.previous.center))>.10+45*dt) return this.finish('interrupted');
+      const frame=g.hit?null:sweep(this.previous,sweepEnd,dt),start=g.ball.t,end=start+dt;
       this.previous=next;
       while(g.phase!=='ended' && g.ball.t<end-1e-11) {
         const b=g.ball,h=Math.min(P.STEP,end-b.t),full=P.advance(b,h,this.config.air);
@@ -240,6 +243,16 @@
         else if(world) this.surface(world,obstacle.kind);
         else {g.ball=full;this.remember();}
         if(g.ball.t>5 && g.phase!=='ended') this.finish(g.outcome||(g.hit?'out':'miss'));
+      }
+      if(g.phase==='incoming' && sweepEnd!==next) {
+        const physical=frame.at(1);
+        if(bladeDistance(g.ball.p,physical).gap>2e-7 &&
+            bladeDistance(g.ball.p,{...physical,center:next.center}).gap<=2e-7) {
+          // The position update alone introduced an overlap. There is no
+          // measured impact time or contact speed, including on the next tick.
+          g.fault='positionCorrection';
+          return this.finish('unassessed');
+        }
       }
       return g;
     }

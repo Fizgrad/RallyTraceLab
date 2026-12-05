@@ -151,6 +151,7 @@
     const state = tracker.motion(e,t);
     if (state.status==='tracking' && state.reason==='ready') {
       if (!state.still) moved = true;
+      if (state.positionBeforeCorrection) { trail=[]; epoch++; }
       const cutoff = t-1.3;
       while (trail.length && trail[0].t<cutoff) trail.shift();
       if (!trail.length || t-trail.at(-1).t>=.012) trail.push({t,p:center(state.position)});
@@ -175,7 +176,8 @@
     return [-1.45+p[0],p[1],(Number.isFinite(origin.valueAsNumber) ? origin.valueAsNumber : 2)/100+p[2]];
   }
   function gamePose(now,s=tracker.state) {
-    return {center:center(s.position),normal:s.normal,up:s.longAxis,velocity:s.velocity,angularVelocity:s.angularVelocity,
+    return {center:center(s.position),uncorrectedCenter:s.positionBeforeCorrection?center(s.positionBeforeCorrection):null,
+      normal:s.normal,up:s.longAxis,velocity:s.velocity,angularVelocity:s.angularVelocity,
       valid:listening && s.status==='tracking' && s.reason==='ready' && lastMotion>0 && now-lastMotion<=window.RubberPhoneRally.maxContactInterval*1000};
   }
   function stopGame(note='') {
@@ -221,7 +223,9 @@
   function practiceReadouts(f) {
     const tracking=f.s.status==='tracking', state=f.game;
     const outcome={in:'回球落在对方台内',net:'触网，后续落点未判定',out:'回球出界',miss:'未接到来球',interrupted:'接球时采样中断，本球未判定。连续采样后可再发球。'};
-    const fault={edge:'触及拍边，缺少拍边碰撞数据，回球未判定。',handle:'触及拍柄，缺少拍柄碰撞数据，回球未判定。',ownTable:'回球先落在己方台面',floor:'回球直接落地',tableSide:'回球碰到台侧',volley:'来球在己方落台前被截击'};
+    const fault={edge:'触及拍边，缺少拍边碰撞数据，回球未判定。',handle:'触及拍柄，缺少拍柄碰撞数据，回球未判定。',
+      positionCorrection:'收拍位置校正时，球与拍面发生重叠，本次触球无法判定。',
+      ownTable:'回球先落在己方台面',floor:'回球直接落地',tableSide:'回球碰到台侧',volley:'来球在己方落台前被截击'};
     let phase='待发球',note=tracking ? '拿起手机，在近端准备好后点「发一球」。' : '等待手机球拍完成水平校准。';
     if(f.practiceNote) note=f.practiceNote;
     if(f.countdown) {phase='准备';note='准备接球 · '+f.countdown+' 秒后发球';}
@@ -268,12 +272,16 @@
       if (tracked && s.reason!=='ready') badge = '等待数据';
       if (states[s.reason]) detail = states[s.reason];
       else if (f.centered) detail = '已归零。下一次挥拍将从当前原点开始。';
+      else if (tracked && s.positionUncertain) {
+        badge='位移待归零';
+        detail='收拍时仍有较大的估计速度，位置可能已经偏移。请把手机移回起点再点「位移归零」。';
+      }
       else if (!f.moved) detail = '校准完成，可以拿起手机挥拍。';
       else detail = s.still ? '手机已停稳，当前位置保留在球台中。' : '正在跟踪手机的移动和拍面方向。';
     }
     setText('phone-status',detail);
     setText('phone-badge',badge);
-    $('phone-badge').classList.toggle('warn',phase==='error');
+    $('phone-badge').classList.toggle('warn',phase==='error' || !!s.positionUncertain);
     start.querySelector('span').textContent = tracked ? '重新水平校准' : '开始水平校准';
     start.hidden=displayMode;
     start.disabled = displayMode || phase === 'permission' || (listening && !tracked);
