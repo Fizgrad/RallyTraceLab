@@ -236,7 +236,7 @@
   </section>
   <section id="video-workspace" data-analysis="idle" hidden aria-labelledby="vid-heading">
     <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动识别球台、跟踪乒乓球并重建飞行轨迹。</p></div>
-      <div class="vid-tools"><label for="vid-detector">识别方式</label><select id="vid-detector"><option value="classic">常规识别</option><option value="ai">AI 辅助识别</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
+      <div class="vid-tools"><label for="vid-detector">识别方式</label><select id="vid-detector"><option value="ai" selected>AI 辅助识别</option><option value="classic">常规识别</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
     </div>
     <p class="vid-message" id="vid-message" role="status">选择本地视频即可开始，视频只在本机处理。</p>
     <output id="vid-ai-status" aria-live="polite" hidden></output>

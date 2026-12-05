@@ -24,13 +24,14 @@ async function exercisePage() {
     input.files=files.files;
     input.dispatchEvent(new Event('change',{bubbles:true}));
   }
-  async function checkAI() {
+  const requests=()=>fetch('/ai-requests').then(r=>r.json());
+  async function checkAI(defaultLoads) {
     const selector=get('detector'), status=get('ai-status');
-    const requests=()=>fetch('/ai-requests').then(r=>r.json());
     const before=await requests();
-    if(selector.value!=='classic' || before.model || before.table || before.wasm) throw Error('Classic tracking loaded AI assets');
+    if(selector.value!=='classic' || ['model','table','wasm'].some(key=>before[key]!==defaultLoads[key]))
+      throw Error('Standard detection requested AI assets');
 
-    // Exercise the visible recovery before any successful AI request can cache a model.
+    // The fixture serves uncached model weights so failures can be exercised on a new scan.
     await fetch('/block-ball',{method:'POST',body:'on'});
     selector.value='ai';
     selector.dispatchEvent(new Event('change',{bubbles:true}));
@@ -109,13 +110,23 @@ async function exercisePage() {
     const link=document.getElementById('video-mode');
     link.click();
     await wait(()=>link.getAttribute('aria-current')==='page','Video workspace');
-    get('demo').click();
-    await wait(()=>get('name').textContent.length>0,'Demo load');
-    const demo=await readFit();
-
+    const selector=get('detector'), initial=await requests();
+    if(selector.value!=='ai' || initial.model || initial.table || initial.wasm)
+      throw Error('A fresh workspace should select AI and wait for a video before loading it');
     const response=await fetch('videos/video-calibration.mp4');
     if(!response.ok) throw Error('Reference file could not be loaded');
     const clip=await response.blob();
+    upload(clip,'default-upload.mp4');
+    await wait(()=>get('name').textContent==='default-upload.mp4' && ['complete','partial'].includes(studio.dataset.analysis),'First upload with default detector');
+    const defaultLoads=await requests(), status=get('ai-status');
+    if(status.dataset.mode!=='ai' || status.dataset.table!=='ai' || !defaultLoads.model || !defaultLoads.table || !defaultLoads.wasm)
+      throw Error('Both AI models must run on the first upload without changing the detector');
+    selector.value='classic';
+    selector.dispatchEvent(new Event('change',{bubbles:true}));
+    await wait(()=>studio.dataset.analysis==='complete','Switch to standard detection');
+    get('demo').click();
+    await wait(()=>get('name').textContent!=='default-upload.mp4' && get('name').textContent.length>0,'Demo load');
+    const demo=await readFit();
     upload(clip,'superseded.mp4');
     await wait(()=>get('name').textContent==='superseded.mp4' && studio.dataset.analysis==='scanning','File scan start');
     get('stop').click();
@@ -138,7 +149,7 @@ async function exercisePage() {
     const file=await readFit();
     const editedPoints=await checkPointEdits();
     document.getElementById('language-switch').click();
-    const flights=get('fit').textContent, ai=await checkAI();
+    const flights=get('fit').textContent, ai=await checkAI(defaultLoads);
     const result={demo,file,editedPoints,ai,english:link.textContent,flights,englishAI:get('detector').selectedOptions[0].textContent};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }
@@ -162,8 +173,7 @@ async function exercisePlaybackFallback() {
       };
     };
     document.getElementById('video-mode').click();
-    get('detector').value='ai';
-    get('detector').dispatchEvent(new Event('change',{bubbles:true}));
+    if(get('detector').value!=='ai') throw Error('Expected AI to be selected on first visit');
     get('demo').click();
     const deadline=performance.now()+45000;
     while(!['complete','partial','error'].includes(studio.dataset.analysis)) {
