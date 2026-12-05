@@ -27,6 +27,18 @@ videos = {
 media_tag = '<script type="application/json" id="rally-media">'
 html = html.replace(media_tag + "{}</script>", media_tag + json.dumps(videos, separators=(",", ":")) + "</script>")
 
+# The AI worker turns these into local Blob URLs only when AI detection starts.
+ai_names = ("video-ai-worker.js", "ort.wasm.min.js", "ort-wasm-simd-threaded.mjs",
+            "ort-wasm-simd-threaded.wasm", "ballnet.onnx", "tablenet.onnx")
+ai_files = {name: base64.b64encode((STATIC / "assets" / name).read_bytes()).decode("ascii")
+            for name in ai_names}
+ai_tag = '<script type="application/json" id="video-ai-files">'
+html = html.replace(ai_tag + "{}</script>", ai_tag + json.dumps(ai_files, separators=(",", ":")) + "</script>")
+ai_notices = ("ballnet-NOTICE.txt", "tablenet-NOTICE.txt", "ort-LICENSE.txt", "ort-ThirdPartyNotices.txt")
+licences = {name: (STATIC / "assets" / name).read_text(encoding="utf-8") for name in ai_notices}
+html = html.replace("</body>", '<script type="application/json" id="video-ai-licences">' +
+                    json.dumps(licences, ensure_ascii=False).replace("<", "\\u003c") + "</script>\n</body>")
+
 # Inline classic scripts at the end of the document to preserve defer ordering.
 scripts = re.findall(r'  <script defer src="(assets/[\w.-]+)"></script>\n', html)
 html = re.sub(r'  <script defer src="assets/[\w.-]+"></script>\n', "", html)

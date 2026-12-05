@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {detectTable, detectBall, measureDiameter} = require('../dist/assets/video-detection.js');
+const {detectTable, tableFromMask, detectBall, measureDiameter} = require('../dist/assets/video-detection.js');
 
 function image(width, height, paint) {
   const data = new Uint8ClampedArray(width*height*4);
@@ -44,6 +44,51 @@ test('locates the baselines in sideline footage and rejects dominant blue or emp
   assert.ok(dist(table.corners[0],table.corners[1])<120,'baseline is the short edge');
   for (const color of [[15,70,118],[91,90,92]]) assert.equal(detectTable(image(64,48,()=>color)),null);
   assert.equal(detectTable({width:20,height:20,data:[]}),null);
+});
+
+function lowResMask(inside, value=1) {
+  const width=128, height=72;
+  const data=Uint8Array.from({length:width*height},(_,j)=>{
+    const x=j%width, y=Math.floor(j/width);
+    return inside((x+.5)*440/width-.5,(y+.5)*287/height-.5,x,y) ? value : 0;
+  });
+  return {width,height,data};
+}
+
+function insideTable(corners, x, y) {
+  return corners.every((a,i)=>{
+    const b=corners[(i+1)%4];
+    return (b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0])<=0;
+  });
+}
+
+test('refines low-resolution AI masks against image edges, bridging the net and ignoring a small island',()=>{
+  for (const [q,value] of [[nearView,1],[sideView,255]]) {
+    const mask=lowResMask((x,y,u,v)=>v!==35 && insideTable(q,x,y) || u>1 && u<8 && v>3 && v<7,value);
+    const found=tableFromMask(court(q,[46,83,109]),mask);
+    assert.ok(found && found.confidence>.65);
+    for (const point of q) assert.ok(found.corners.some(p=>dist(point,p)<4),JSON.stringify(found.corners));
+  }
+});
+
+test('restores rounded segmentation corners from the visible straight edges of a shallow table',()=>{
+  const shallow=[[46,187],[388,199],[291,148],[134,141]];
+  const mask=lowResMask((x,y)=>insideTable(shallow,x,y) && shallow.every(([u,v])=>Math.hypot(x-u,y-v)>12));
+  const found=tableFromMask(court(shallow,[46,83,109]),mask);
+  assert.ok(found);
+  for (const point of shallow) assert.ok(found.corners.some(p=>dist(point,p)<5),JSON.stringify(found.corners));
+});
+
+test('rejects cropped, empty, sparse, round and unsupported AI table masks',()=>{
+  const frame=court(nearView,[46,83,109]);
+  const truncated=[[0,252],...nearView.slice(1)];
+  const invalid=[null,{width:32,height:32,data:[]},lowResMask(()=>false),
+    lowResMask((x,y)=>Math.hypot(x-195,y-120)<4),
+    lowResMask((x,y)=>insideTable(truncated,x,y) || x<4 && y>246 && y<254),
+    lowResMask((x,y)=>Math.hypot((x-220)/1.8,y-165)<64)];
+  for (const bad of invalid) assert.equal(tableFromMask(frame,bad),null);
+  const plausible=lowResMask((x,y)=>insideTable(nearView,x,y));
+  assert.equal(tableFromMask(image(440,287,()=>[77,77,77]),plausible),null);
 });
 
 function balls(discs=[], background=[28,70,101]) {

@@ -12,6 +12,14 @@ RallyTrace Lab is a browser-based table tennis simulator. Compare rubbers with t
 
 Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. The solver uses usable 40 mm ball outlines, gravity and drag with a zero-spin assumption. Metric accuracy depends on the camera, footage and flight model. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
 
+在「识别方式」选「AI 辅助识别」，再导入录像。球台模型（125 KB）从单帧分出台面，在源图像上用边线细化四角，再通过球网和多帧一致性校验机位。台面轮廓不清时会尝试常规识别。球心模型（79 KB）结合连续三帧定位乒乓球。两者都在本机浏览器运行，首次使用 AI 会按需加载约 11 MB 的 WebAssembly 运行库。也可逐帧手动校正台角，或批量编辑球心。
+
+Choose **Detection method → AI-assisted detection** before importing a recording. A small RGB model segments the tabletop, and the app checks candidate corners against visible edges and across frames. A second model tracks the ball using three consecutive frames. The default **Standard detection** works without downloading model weights. AI inference runs locally in a Web Worker using single-threaded WebAssembly. The provided weights carry CC BY-NC-SA 4.0 terms. [Table model and data](dist/assets/tablenet-NOTICE.txt) · [Ball model and data](dist/assets/ballnet-NOTICE.txt)
+
+在 OpenTTGames 的两个固定机位测试片段各抽取 24 张有台面标注的画面，与标注对照，台面区域的平均交并比（IoU）分别为 94.2% 和 93.4%。在 107 张视角、颜色和遮挡变化更大的有台合成图上，平均交并比为 54.5%。面积重合度和四角位置应分别核对。单目录像中的球速、深度与旋转仍受标定和可观测性限制。[OpenTTGames 数据和标注说明](https://lab.osai.ai/)
+
+On 24 sampled frames of the 1920 × 1080 recording `test_2`, the four corners from the combined multi-frame fit differed from our manual reference by 0.7, 1.0, 3.4 and 7.2 source pixels. On `test_3`, 14 of 24 AI proposals passed image-edge checks, rising to 19 usable proposals with the standard fallback. These are fixed-camera image-plane checks. [Manual corner reference](tests/validate-video-flight.cjs)
+
 The local sequential reader uses WebCodecs with Mediabunny 1.66.5. Other browser-supported codecs fall back to the native media element. The bundled reader includes the Input, BlobSource, CanvasSink, MP4, QTFF, WEBM and MATROSKA exports. [Corresponding Mediabunny source](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz) · [MPL 2.0 licence](dist/assets/Mediabunny-LICENSE.txt)
 
 Run the end-to-end synthetic check with Chrome installed. To reproduce the real-video holdout, download the test_2 annotation archive and provide its ball markup file. The holdout compares six image positions against a fit using seven other frames. [OpenTTGames data and annotations](https://lab.osai.ai/)

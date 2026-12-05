@@ -15,6 +15,7 @@
 .vid-upload input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .vid-message,.vid-card p,.vid-under,.vid-card output{font-size:13px;line-height:1.6;color:#55644d}
 .vid-message{padding:8px 12px;background:var(--pale);border-left:3px solid #92ae72;margin:0 0 15px}
+#vid-ai-status:not([hidden]){display:block;margin:-5px 0 14px;color:var(--muted);font-size:13px;line-height:1.5}
 .vid-matte,#vid-scene{background:#1b322d}
 .vid-matte{display:grid;place-items:center}
 #vid-layer{position:absolute;inset:0;transform-origin:0 0}

@@ -24,6 +24,38 @@ async function exercisePage() {
     input.files=files.files;
     input.dispatchEvent(new Event('change',{bubbles:true}));
   }
+  async function checkAI() {
+    const selector=get('detector'), status=get('ai-status');
+    const requests=()=>fetch('/ai-requests').then(r=>r.json());
+    const before=await requests();
+    if(selector.value!=='classic' || before.model || before.table || before.wasm) throw Error('Classic tracking loaded AI assets');
+
+    // Exercise the visible recovery before any successful AI request can cache a model.
+    await fetch('/block-ball',{method:'POST',body:'on'});
+    selector.value='ai';
+    selector.dispatchEvent(new Event('change',{bubbles:true}));
+    await wait(()=>status.dataset.mode==='fallback','A blocked AI model falls back to classic detection');
+    await wait(()=>studio.dataset.analysis==='complete','Classic fallback fits the reference clip');
+    if(status.hidden || !status.textContent.trim() || (await requests()).blocked===0) {
+      throw Error('Missing model failure feedback');
+    }
+    await fetch('/block-ball',{method:'POST',body:'off'});
+    await fetch('/block-table',{method:'POST',body:'on'});
+    get('auto').click();
+    await wait(()=>status.dataset.mode==='ai' && status.dataset.table==='fallback','Ball AI remains active after table model failure');
+    await wait(()=>['complete','partial'].includes(studio.dataset.analysis),'Table fallback finishes the reference clip');
+    if(!(await requests()).blockedTable) throw Error('Blocked table model was never requested');
+
+    await fetch('/block-table',{method:'POST',body:'off'});
+    get('auto').click();
+    await wait(()=>status.dataset.mode==='ai','WASM model loads for retry');
+    await wait(()=>['complete','partial'].includes(studio.dataset.analysis),'AI finishes the reference clip');
+    const after=await requests();
+    if(status.dataset.mode!=='ai' || status.dataset.table!=='ai' || !after.model || !after.wasm || !after.table) {
+      throw Error('AI models did not run to completion: '+JSON.stringify({requests:after,mode:status.dataset.mode,table:status.dataset.table}));
+    }
+    return {assetRequests:after,status:status.textContent};
+  }
   async function recordBlankVideo() {
     const canvas=document.createElement('canvas');
     canvas.width=96;canvas.height=64;
@@ -106,7 +138,8 @@ async function exercisePage() {
     const file=await readFit();
     const editedPoints=await checkPointEdits();
     document.getElementById('language-switch').click();
-    const result={demo,file,editedPoints,english:link.textContent,flights:get('fit').textContent};
+    const flights=get('fit').textContent, ai=await checkAI();
+    const result={demo,file,editedPoints,ai,english:link.textContent,flights,englishAI:get('detector').selectedOptions[0].textContent};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }
 }
@@ -115,6 +148,8 @@ async function main() {
   const dist=path.resolve(__dirname,'../dist'),profile=await mkdtemp(path.join(os.tmpdir(),'rtl-video-'));
   let finish,fail;
   const result=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
+  const aiRequests={model:0,table:0,wasm:0,blocked:0,blockedTable:0};
+  let blockBall=false,blockTable=false;
   const server=http.createServer(async(req,res)=>{
     try {
       if(req.url==='/result' && req.method==='POST') {
@@ -122,11 +157,29 @@ async function main() {
         res.end(); finish(JSON.parse(body));return;
       }
       const uri=new URL(req.url,'http://localhost').pathname;
+      if(uri==='/ai-requests') {
+        res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store'}).end(JSON.stringify(aiRequests));return;
+      }
+      if((uri==='/block-ball' || uri==='/block-table') && req.method==='POST') {
+        let command='';for await(const chunk of req) command+=chunk;
+        if(uri==='/block-ball') blockBall=command==='on'; else blockTable=command==='on';
+        res.end();return;
+      }
+      if(uri.endsWith('/ballnet.onnx')) {
+        if(blockBall) {aiRequests.blocked++;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
+        aiRequests.model++;
+      }
+      if(uri.endsWith('/tablenet.onnx')) {
+        if(blockTable) {aiRequests.blockedTable++;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
+        aiRequests.table++;
+      }
+      if(uri.endsWith('.onnx')) res.setHeader('Cache-Control','no-store');
+      if(uri.endsWith('.wasm')) aiRequests.wasm++;
       const file=path.resolve(dist,'.'+(uri==='/'?'/index.html':uri));
       if(!file.startsWith(dist+path.sep)) {res.writeHead(404).end();return;}
       let data=await readFile(file);
       if(uri==='/') data=data.toString().replace('</body>','<script>window.addEventListener("load",'+exercisePage.toString()+')</script></body>');
-      const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css','.mp4':'video/mp4','.svg':'image/svg+xml'};
+      const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.wasm':'application/wasm','.css':'text/css','.mp4':'video/mp4','.svg':'image/svg+xml'};
       res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'}).end(data);
     } catch {res.writeHead(404).end();}
   });
@@ -143,6 +196,7 @@ async function main() {
     assert.ok(!r.error,r.error);
     assert.equal(r.file.name,'training-clip.mp4');
     assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 fitted flight');
+    assert.match(r.englishAI,/AI/i);
     for(const fit of [r.demo,r.file]) {
       assert.match(fit.focal,/f = 11[0-9]{2} px/);
       assert.ok(fit.points>=15,JSON.stringify(fit));

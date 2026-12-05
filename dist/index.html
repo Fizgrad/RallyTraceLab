@@ -57,6 +57,7 @@
   <script defer src="assets/motion-library.js"></script>
   <script defer src="assets/en-video.js"></script>
   <script defer src="assets/video-detection.js"></script>
+  <script defer src="assets/video-ai.js"></script>
   <script defer src="assets/video-geometry.js"></script>
   <script defer src="assets/video-replay.js"></script>
   <script defer src="assets/video-reader.js"></script>
@@ -235,9 +236,10 @@
   </section>
   <section id="video-workspace" data-analysis="idle" hidden aria-labelledby="vid-heading">
     <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动识别球台、跟踪乒乓球并重建飞行轨迹。</p></div>
-      <div class="vid-tools"><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
+      <div class="vid-tools"><label for="vid-detector">识别方式</label><select id="vid-detector"><option value="classic">常规识别</option><option value="ai">AI 辅助识别</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
     </div>
     <p class="vid-message" id="vid-message" role="status">选择本地视频即可开始，视频只在本机处理。</p>
+    <output id="vid-ai-status" aria-live="polite" hidden></output>
     <div class="vid-aid"><output id="vid-coverage"></output><button id="vid-assist" hidden>补标台角并重建</button></div>
     <div class="vid-job" id="vid-job" hidden><progress id="vid-progress" max="1" value="0" aria-label="视频分析进度"></progress><output id="vid-percent"></output><button id="vid-stop" hidden>停止分析</button></div>
     <div class="vid-tools vid-jumps" id="vid-picks" hidden><label for="vid-flights">跳到球路</label><select id="vid-flights"></select><button id="vid-replay-flight">回放这段</button></div>
@@ -364,6 +366,7 @@
   </section>
 </main>
 <script type="application/json" id="rally-media">{}</script>
+<script type="application/json" id="video-ai-files">{}</script>
 <a id="jump-viewer" class="jump-viewer" href="#viewer" hidden><svg class="ic"><use href="#i-up"/></svg>查看轨迹</a>
 <template id="stance-template"><section class="inspect-card">
   <div class="inspect-title"><h3>触球坐标</h3><span id="from-floor"></span></div><output id="stance-coords"></output>

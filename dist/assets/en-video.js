@@ -1,4 +1,13 @@
 window.RubberI18n.add({
+  '识别方式':'Detection method','常规识别':'Standard detection','AI 辅助识别':'AI-assisted detection',
+  '正在加载本机 AI 识别模型…':'Loading the AI models on this device…',
+  'AI 正在识别球台和球心，台面轮廓不清时会尝试常规识别。':'AI is detecting the table and ball. Unclear table outlines are checked with standard detection.',
+  'AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。':'The table model could not run. Standard detection is locating the table and AI is tracking the ball.',
+  'AI 未能运行，本次分析已改用常规识别。':'AI could not run. This analysis is using standard detection.',
+  '当前浏览器无法逐帧读取这段视频，本次分析已改用常规识别。':'This browser could not decode this video frame by frame. This analysis is using standard detection.',
+  '正在识别当前帧的球台…':'Detecting the table in this frame…',
+  'AI 球台识别不可用，已使用常规方法识别四角。':'AI table detection was unavailable. Standard detection found the four corners.',
+  'AI 球台识别不可用，请手动标四角。':'AI table detection was unavailable. Mark the four corners manually.',
   '导入视频，自动识别球台、跟踪乒乓球并重建飞行轨迹。':'Import a video to detect the table, track the ball and reconstruct its flight.',
   '选择本地视频即可开始，视频只在本机处理。':'Choose a video to begin. All processing stays on this device.',
   '重新自动分析':'Run analysis again','视频分析进度':'Video analysis progress','停止分析':'Stop analysis',

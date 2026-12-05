@@ -31,6 +31,7 @@
     const input=open(blob);
     const dispose=()=>input.dispose();
     signal.addEventListener('abort',dispose,{once:true});
+    let inspecting=false;
     try {
       const track=await input.getPrimaryVideoTrack();
       if(!track || !await track.canDecode() || signal.aborted) return false;
@@ -41,7 +42,12 @@
       let yielded=false, lastYield=performance.now();
       for await(const frame of sink.canvases(Math.max(first,start-offset-.00001), stop-offset+.00001)) {
         if(signal.aborted) return false;
-        inspect(frame.canvas,frame.timestamp+offset);
+        // CanvasSink recycles this canvas for the next frame. Hold it until
+        // the consumer has finished inference and any native-size measurement.
+        inspecting=true;
+        await inspect(frame.canvas,frame.timestamp+offset);
+        inspecting=false;
+        if(signal.aborted) return false;
         yielded=true;
         if(performance.now()-lastYield>35) {
           await new Promise(resolve=>setTimeout(resolve,0));
@@ -49,7 +55,10 @@
         }
       }
       return yielded;
-    } catch { return false; } // Unsupported containers/codecs use the media element.
+    } catch(error) {
+      if(inspecting && !signal.aborted) throw error;
+      return false; // Unsupported containers/codecs use the media element.
+    }
     finally {signal.removeEventListener('abort',dispose);if(!signal.aborted) dispose();}
   }
   window.RubberVideoReader={read,duration};

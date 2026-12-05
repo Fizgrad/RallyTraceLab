@@ -25,6 +25,7 @@
   const workspace=document.getElementById('video-workspace');
   let records=[], active=null, sourceBlob=null, firstPTS=0, flightEnd=null, analyzed=0, autoOnLoad=true;
   let sourceDuration=0,durationProbe=null,undoStack=[],redoStack=[],overrides=new Map(),editor=null;
+  let cornerProbe=null;
   function state(value) {workspace.dataset.analysis=value;}
   function emptyShot(start,end) {
     return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],bounces:[],
@@ -42,6 +43,10 @@
   }
   // Keep original Chinese UI strings so the shared DOM localizer can switch in either direction.
   function message(text) { $('message').textContent = text; }
+  function aiStatus(mode='',table='',text='') {
+    const el=$('ai-status');
+    el.dataset.mode=mode;el.dataset.table=table;el.textContent=text;el.hidden=!text;
+  }
   function write(id, value) {
     const el = $(id);
     if (el.textContent !== value) el.textContent = value;
@@ -52,12 +57,15 @@
       $(id).disabled = !editing;
     $('track').disabled = !editing;
     $('auto').disabled = !editing;
+    $('detector').disabled = !!scan;
     $('stop').hidden = !scan;
     for (const id of ['confirm','rotate','reverse']) $(id).disabled = !editing || corners.length !== 4;
     $('net-clear').disabled = !editing || !netTop;
     $('prev').disabled = $('next').disabled = !editing || !points.length;
   }
   function markMode(next) {
+    cornerProbe?.abort();
+    cornerProbe=null;
     mode = next; edge = null;
     $('frame').toggleAttribute('data-marking', !!mode);
     if (mode) player.pause();
@@ -174,13 +182,29 @@
     detailCtx.drawImage(source,x,y,width,height,0,0,width,height);
     return detector.measureDiameter(detailCtx.getImageData(0,0,width,height),u-x,v-y,radius);
   }
-  function detectCorners() {
+  async function detectCorners() {
     markMode('');
+    if(!ready || scan) return;
+    if($('detector').value==='ai') player.pause();
     const {frame,sx,sy}=capture(player);
-    const result=detector.detectTable(frame);
+    let result=null,failed=false;
+    if($('detector').value==='ai') {
+      const task=new AbortController(), record=active, time=player.currentTime;
+      cornerProbe=task;
+      message('正在识别当前帧的球台…');
+      let tracker;
+      try {
+        tracker=await window.RubberVideoAI.create({signal:task.signal});
+        if(!task.signal.aborted) result=detector.tableFromMask(frame,await tracker.tableMask(frame));
+      } catch {failed=true;}
+      finally {tracker?.close();if(cornerProbe===task) cornerProbe=null;}
+      if(task.signal.aborted || scan || active!==record || player.currentTime!==time) return;
+    }
+    if(!result) result=detector.detectTable(frame);
     corners=result?result.corners.map(([u,v])=>[u*sx,v*sy]):[];
     netTop=null; invalidate();
-    message(result?'已识别四角，请核对编号；1–2 应位于同一条端线。':'未找到完整台面，请手动标四角。');
+    if(failed) message(result?'AI 球台识别不可用，已使用常规方法识别四角。':'AI 球台识别不可用，请手动标四角。');
+    else message(result?'已识别四角，请核对编号；1–2 应位于同一条端线。':'未找到完整台面，请手动标四角。');
   }
   function selected() {
     // A paused seek can be inside a frame. Prefer its actual presentation timestamp.
@@ -354,11 +378,13 @@
     if (!scan) return;
     const job=scan; scan=null;
     job.abort.abort();clearTimeout(job.watchdog);
+    job.tracker?.close();
+    if($('ai-status').dataset.mode==='loading') aiStatus();
     job.decoder.pause(); job.decoder.removeAttribute('src'); job.decoder.load();
     $('preview').hidden=true;$('job').hidden=true;enableControls();
   }
   function resetSource(blob,label) {
-    clearScan(); session++;
+    clearScan();aiStatus();session++;
     if(frameCallback) player.cancelVideoFrameCallback(frameCallback);
     cancelAnimationFrame(rafId); frameCallback=0;
     player.pause(); ready=false;
@@ -372,6 +398,7 @@
     paint(); player.src=url; player.load();
   }
   function seek(t) {
+    cornerProbe?.abort();
     flightEnd=null;player.pause(); clock=Math.max(0,Math.min(sourceDuration,t)); lastPTS=null;
     player.currentTime=clock; paint();
   }
@@ -541,7 +568,8 @@
     const w=player.videoWidth,h=player.videoHeight;
     if(job.auto) {
       const end=result==='complete'?sourceDuration:Math.max(0,job.lastTime+.00001);
-      const ranges=window.RubberVideoShots.partition(job.probes,job.cuts,0,end,w,h);
+      const probes=job.probes.filter(p=>p.t<=end);
+      const ranges=window.RubberVideoShots.partition(probes,job.cuts,0,end,w,h);
       const previousRecords=records, rebuilt=[];
       for(const r of ranges) {
         if(scan!==job) return;
@@ -606,7 +634,7 @@
     decoder.muted=true;decoder.playsInline=true;decoder.preload='auto';decoder.playbackRate=.25;
     const seeds=records.flatMap(r=>r.points.filter(p=>p.manual && !p.excluded)).sort((a,b)=>a.t-b.t);
     const job={decoder,auto,start,stop,accepted:[],lastTime:-1,history:[],previous:null,
-      abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null};
+      abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null,tracker:null,tableFailed:false};
     scan=job;enableControls();refreshEditor();paint();state('scanning');
     $('assist').hidden=true;$('auto').hidden=true;$('job').hidden=false;$('stop').disabled=false;
     $('progress').value=0;$('percent').textContent='0%';message('正在自动识别球台并跟踪乒乓球…');
@@ -616,45 +644,84 @@
     };
     const preview=$('preview'), previewCtx=preview.getContext('2d');
     let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,seedIndex=0;
-    function inspect(source,t) {
-      if(scan!==job || job.finishing || t<start-.00001 || t<=job.lastTime+.00001 || t>stop+.00001) return;
-      timeout();
+    const current=()=>scan===job && !job.finishing;
+    function useClassic(text='AI 未能运行，本次分析已改用常规识别。') {
+      job.tracker?.close();job.tracker=null;
+      aiStatus('fallback','classic',text);
+    }
+    async function inspect(source,t) {
+      if(!current() || t<start-.00001 || t<=job.lastTime+.00001 || t>stop+.00001) return;
+      clearTimeout(job.watchdog);
       const {frame:img,sx,sy}=capture(player,source);
       const signature=window.RubberVideoShots.signature(img);
       const shots=window.RubberVideoShots, change=shots.change(job.signature,signature);
       function startShot() {
         if(!job.cuts.length || t-job.cuts.at(-1)>.08) job.cuts.push(t);
         job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;
+        job.tracker?.reset();
       }
       if(change===2) startShot();
       job.signature=signature;
       if(change || t>=nextCheck) {
-        const proposal=detector.detectTable(img);
-        if(proposal) {
-          const next=window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
-          if(next) {
-            const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
-            if(change===1 && moved && t-lastProbe.t<.8) startShot();
-            if(!lastProbe || moved || t-lastProbe.t>1) warmUntil=t+.42;
-            lastProbe=next;job.probes.push(next);
+        const observe=proposal=>window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
+        let next=null;
+        if(job.tracker && !job.tableFailed) {
+          try {
+            const mask=await job.tracker.tableMask(img);
+            if(!current()) return;
+            next=observe(detector.tableFromMask(img,mask));
+          } catch {
+            if(!current()) return;
+            job.tableFailed=true;
+            aiStatus('ai','fallback','AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。');
           }
         }
-        nextCheck=t+(t<warmUntil ? .075 : proposal ? .45 : .22);
+        if(!next) next=observe(detector.detectTable(img));
+        if(next) {
+          const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
+          if(change===1 && moved && t-lastProbe.t<.8) startShot();
+          if(!lastProbe || moved || t-lastProbe.t>1) warmUntil=t+.42;
+          lastProbe=next;job.probes.push(next);
+        }
+        nextCheck=t+(t<warmUntil ? .075 : next ? .45 : .22);
       }
-      job.lastTime=t;
       while(seedIndex<seeds.length && seeds[seedIndex].t<t-.002) seedIndex++;
       const seed=seeds[seedIndex], anchored=seed && Math.abs(seed.t-t)<=.002;
-      const ball=anchored?{x:seed.u/sx,y:seed.v/sy,radius:0}:detector.detectBall(img,job.previous,{history:job.history,t});
+      let ball=null;
+      const classic=()=>detector.detectBall(img,job.previous,{history:job.history,t});
+      if(job.tracker) {
+        try {
+          // Feed every frame, including hand-marked ones, into the temporal model.
+          ball=await job.tracker.detect(img,t);
+        } catch {
+          if(!current()) return;
+          useClassic();
+        }
+        if(!current()) return;
+      }
+      if(anchored) ball={x:seed.u/sx,y:seed.v/sy,radius:0};
+      else if(!job.tracker) ball=classic();
+      else if(ball) {
+        const nearby=classic();
+        // The model supplies a centre only. Seed the independent disc measurement
+        // only with a nearby observed blob, with the distance in source pixels.
+        const radius=nearby && Math.hypot((nearby.x-ball.x)*sx,(nearby.y-ball.y)*sy)<=10 ? nearby.radius : 0;
+        ball={...ball,radius};
+        if(radius>0 && !(source!==decoder && sx>1))
+          Object.assign(ball,detector.measureDiameter(img,ball.x,ball.y,radius));
+      }
+      job.lastTime=t;
       job.previous=img;
       if(ball) {
         const u=ball.x*sx,v=ball.y*sy;
-        const size=source!==decoder && sx>1 && !anchored ?
+        const size=source!==decoder && sx>1 && ball.radius>0 && !anchored ?
           nativeDiameter(source,player.videoWidth,player.videoHeight,u,v,ball.radius*Math.sqrt(sx*sy)):
           {diameterPx:ball.diameterPx?ball.diameterPx*Math.sqrt(sx*sy):null,
            diameterSigmaPx:ball.diameterPx?ball.diameterSigmaPx*Math.sqrt(sx*sy):null};
         job.accepted.push(anchored?seed:{t,u,v,event:'flight',manual:false,confidence:ball.confidence,...size,diameterKind:'area'});
         job.history.push({t,x:ball.x,y:ball.y});if(job.history.length>5) job.history.shift();
       } else if(job.history.length && t-job.history.at(-1).t>.14) job.history=[];
+      timeout();
       if(performance.now()-lastPreview>145) {
         lastPreview=performance.now();preview.hidden=false;
         if(preview.width!==work.width || preview.height!==work.height) {preview.width=work.width;preview.height=work.height;}
@@ -673,17 +740,18 @@
         $('count').textContent=job.accepted.length+' 个观测点';
       }
     }
-    function frame(now,meta) {
+    async function frame(now,meta) {
       if(scan!==job || job.finishing) return;
       timeout();
       const copy=snapshot(decoder);
-      try { inspect(copy || decoder,copy ? copy.timestamp/1e6 : meta.mediaTime); }
+      try { await inspect(copy || decoder,copy ? copy.timestamp/1e6 : meta.mediaTime); }
       catch { finish(job,'error','无法读取视频帧，请尝试其他视频编码。'); }
       finally { copy?.close(); }
-      if(scan===job) decoder.requestVideoFrameCallback(frame);
+      if(current()) decoder.requestVideoFrameCallback(frame);
     }
     function play() {
-      if(scan!==job) return;
+      if(!current()) return;
+      if(job.tracker) useClassic('当前浏览器无法逐帧读取这段视频，本次分析已改用常规识别。');
       if(!decoder.requestVideoFrameCallback) {
         finish(job,'error','当前浏览器仅支持手动标记；请使用支持逐帧时间戳的浏览器自动跟踪。');return;
       }
@@ -693,7 +761,7 @@
     // Paused seeks apply backpressure. Decode the next presentation interval only
     // after CV finishes this one, including clips with variable frame durations.
     let previousPTS=-Infinity;
-    function inspectPaused() {
+    async function inspectPaused() {
       if(scan!==job || job.finishing) return;
       timeout();
       const copy=snapshot(decoder);
@@ -704,10 +772,10 @@
         return;
       }
       previousPTS=t;
-      try { inspect(copy,t); }
+      try { await inspect(copy,t); }
       catch { finish(job,'error','无法读取视频帧，请尝试其他视频编码。'); }
       finally { copy.close(); }
-      if(scan!==job) return;
+      if(!current()) return;
       const next=t+dt;
       if(next>stop+.00001 || next>=decoder.duration-.00001) {
         finish(job);
@@ -725,14 +793,30 @@
     },{once:true});
     decoder.addEventListener('ended',()=>finish(job),{once:true});
     decoder.addEventListener('error',()=>finish(job,'error','视频解码失败，请使用浏览器支持的视频编码。'),{once:true});
-    timeout();
-    window.RubberVideoReader.read(sourceBlob,player,firstPTS,start,stop,job.abort.signal,inspect)
-      .then(done=>{
-        if(scan!==job || job.finishing) return;
+    async function analyze() {
+      if($('detector').value==='ai') {
+        aiStatus('loading','','正在加载本机 AI 识别模型…');
+        try {
+          const tracker=await window.RubberVideoAI.create({signal:job.abort.signal});
+          if(!current()) {tracker.close();return;}
+          job.tracker=tracker;
+          aiStatus('ai','ai','AI 正在识别球台和球心，台面轮廓不清时会尝试常规识别。');
+        } catch {
+          if(!current()) return;
+          useClassic();
+        }
+      } else aiStatus();
+      timeout();
+      try {
+        const done=await window.RubberVideoReader.read(sourceBlob,player,firstPTS,start,stop,job.abort.signal,inspect);
+        if(!current()) return;
         if(done) finish(job);
-        else {decoder.src=url;decoder.load();}
-      });
+        else {job.tracker?.reset();decoder.src=url;decoder.load();}
+      } catch {if(current()) finish(job,'error','无法读取视频帧，请尝试其他视频编码。');}
+    }
+    analyze();
   }
+  $('detector').onchange=()=>{if(ready && !scan) beginTrack(true);else if(!scan) aiStatus();};
   $('track').onclick=()=>beginTrack(false);
   $('auto').onclick=()=>beginTrack(true);
   $('flights').onchange=()=>{

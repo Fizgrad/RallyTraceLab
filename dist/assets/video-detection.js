@@ -67,7 +67,24 @@
     return r;
   }
 
-  function refineCorners(frame, q, step) {
+  // Estimate a straight edge in local normal coordinates; occluders and jersey
+  // highlights can displace a minority of samples well off the playing surface.
+  function fitOffsets(offsets, tolerance) {
+    if (offsets.length>=12) {
+      const slopes=[];
+      for (let j=0;j<offsets.length;j++) for (let k=0;k<j;k++) {
+        if (offsets[j][0]-offsets[k][0]>.28) slopes.push((offsets[j][1]-offsets[k][1])/(offsets[j][0]-offsets[k][0]));
+      }
+      if (slopes.length) {
+        const slope=median(slopes), intercept=median(offsets.map(([t,d])=>d-t*slope));
+        const inliers=offsets.filter(([t,d])=>Math.abs(d-(intercept+slope*t))<tolerance);
+        if (inliers.length>=12 && inliers.length>=offsets.length*.62) return {intercept,slope,support:inliers.length/29};
+      }
+    }
+    return {intercept:0,slope:0,support:0};
+  }
+
+  function refineCorners(frame, q, step, edgeSupport) {
     const width = frame.width, height = frame.height;
     const reach = Math.max(5, Math.min(32, step*2.3 + Math.min(width,height)*.010));
     const lines = q.map((a, i) => {
@@ -115,28 +132,116 @@
           }
         }
       }
-      let intercept=0, slope=0;
-      if (offsets.length>=12) {
-        const slopes=[];
-        for (let j=0;j<offsets.length;j++) for (let k=0;k<j;k++) {
-          if (offsets[j][0]-offsets[k][0]>.28) slopes.push((offsets[j][1]-offsets[k][1])/(offsets[j][0]-offsets[k][0]));
-        }
-        if (slopes.length) {
-          const s=median(slopes), c=median(offsets.map(([t,d])=>d-t*s));
-          const inliers=offsets.filter(([t,d])=>Math.abs(d-(c+s*t))<Math.max(1.5,step*.6));
-          if (inliers.length>=12 && inliers.length>=offsets.length*.62) {intercept=c; slope=s;}
-        }
-      }
+      const fit=fitOffsets(offsets,Math.max(1.5,step*.6));
+      if (edgeSupport) edgeSupport.push(fit.support);
+      const {intercept,slope}=fit;
       const ax=a[0]+nx*intercept, ay=a[1]+ny*intercept;
       return {x:ax,y:ay,dx:dx+nx*slope,dy:dy+ny*slope};
     });
+    return intersectEdges(q,lines,reach*3,width,height);
+  }
+
+  function intersectEdges(q,lines,maxMove,width,height) {
     return q.map((p,i)=>{
       const a=lines[(i+3)%4], b=lines[i], det=a.dx*b.dy-a.dy*b.dx;
       if (!det) return p;
       const t=((b.x-a.x)*b.dy-(b.y-a.y)*b.dx)/det;
       const x=a.x+t*a.dx,y=a.y+t*a.dy;
-      return Math.hypot(x-p[0],y-p[1])<=reach*3 && x>=0 && x<width && y>=0 && y<height ? [x,y] : p;
+      return Math.hypot(x-p[0],y-p[1])<=maxMove && x>=0 && x<width && y>=0 && y<height ? [x,y] : p;
     });
+  }
+
+  // Collect foreground pixels, bridging only narrow horizontal/vertical gaps such as the net.
+  function component(mask, seen, queue, j, w, h, xGap, yGap) {
+    let read = 0, size = 1;
+    queue[0] = j; seen[j] = 1;
+    while (read < size) {
+      const p = queue[read++], x = p % w, y = Math.floor(p / w);
+      for (let axis = 0; axis < 4; axis++) {
+        const dx = axis === 0 ? -1 : axis === 1 ? 1 : 0, dy = axis === 2 ? -1 : axis === 3 ? 1 : 0;
+        const gap = dx ? xGap : yGap;
+        for (let d = 1; d <= gap; d++) {
+          const xx = x + dx * d, yy = y + dy * d;
+          if (xx < 0 || xx >= w || yy < 0 || yy >= h) break;
+          const z = yy * w + xx;
+          if (!mask[z]) continue;
+          if (!seen[z]) { seen[z] = 1; queue[size++] = z; }
+          break;
+        }
+      }
+    }
+    return size;
+  }
+
+  // The four surviving hull pixels describe an inscribed quad: rounded corners
+  // can pull a whole side inward on a shallow side-on view. Fit the actual mask
+  // boundary along each side, then intersect the lines to recover the corners.
+  function fitMaskEdges(q, data, w, h) {
+    const reach=Math.max(2,Math.min(w,h)*.06);
+    const lines=q.map((a,i)=>{
+      const b=q[(i+1)%4], c=q[(i+2)%4], e=q[(i+3)%4];
+      const dx=b[0]-a[0], dy=b[1]-a[1], length=Math.hypot(dx,dy);
+      const nx=-dy/length, ny=dx/length, offsets=[];
+      for (let k=2;k<=30;k++) {
+        const t=k/32, x=a[0]+dx*t, y=a[1]+dy*t;
+        const oppositeX=e[0]+(c[0]-e[0])*t, oppositeY=e[1]+(c[1]-e[1])*t;
+        const limit=Math.min(reach,((oppositeX-x)*nx+(oppositeY-y)*ny)*.4);
+        let inside=false;
+        for (let d=limit;d>=-limit;d-=.5) {
+          const u=Math.round(x+nx*d), v=Math.round(y+ny*d);
+          const on=u>=0 && u<w && v>=0 && v<h && data[v*w+u];
+          if (inside && !on) {offsets.push([t,d+.25]);break;}
+          inside=!!on;
+        }
+      }
+      const fit=fitOffsets(offsets,.95);
+      return {x:a[0]+nx*fit.intercept,y:a[1]+ny*fit.intercept,
+        dx:dx+nx*fit.slope,dy:dy+ny*fit.slope};
+    });
+    return intersectEdges(q,lines,reach*3,w,h);
+  }
+
+  function tableFromMask(frame, mask) {
+    if (!valid(frame) || !mask) return null;
+    const {width:w, height:h, data} = mask, n = w*h;
+    if (!Number.isInteger(w) || !Number.isInteger(h) || w<5 || h<5 || !data || data.length!==n) return null;
+    const seen = new Uint8Array(n), queue = new Int32Array(n);
+    let largest = null;
+    const gap = Math.max(2, Math.round(Math.min(w,h)*.017));
+    for (let j=0; j<n; j++) {
+      if (!data[j] || seen[j]) continue;
+      const size = component(data,seen,queue,j,w,h,gap,gap);
+      if (size>=n*.018 && (!largest || size>largest.length)) largest=queue.slice(0,size);
+    }
+    if (!largest || largest.length>n*.9) return null;
+    const left = new Int32Array(h).fill(w), right = new Int32Array(h).fill(-1);
+    for (const p of largest) {
+      const x=p%w, y=Math.floor(p/w);
+      if (!x || !y || x===w-1 || y===h-1) return null;
+      left[y]=Math.min(left[y],x); right[y]=Math.max(right[y],x);
+    }
+    const boundary=[];
+    for (let y=0;y<h;y++) {
+      // Thin appendages (net posts, balls) should not set a hull vertex.
+      if (right[y]-left[y]<2) continue;
+      boundary.push([left[y],y],[right[y],y]);
+    }
+    const hull=quadFromHull(boundary);
+    if (hull.length!==4) return null;
+    const q=fitMaskEdges(hull,data,w,h);
+    const area=(cross(q[0],q[1],q[2])+cross(q[0],q[2],q[3]))/2;
+    const fill=largest.length/area;
+    if (area<n*.018 || fill<.68 || fill>1.22) return null;
+    if (q.some((p,i)=>Math.hypot(p[0]-q[(i+1)%4][0],p[1]-q[(i+1)%4][1])<Math.min(w,h)*.048)) return null;
+    const sx=frame.width/w, sy=frame.height/h;
+    const source=q.map(([x,y])=>[(x+.5)*sx-.5,(y+.5)*sy-.5]);
+    const support=[];
+    const corners=refineCorners(frame,source,Math.max(sx,sy),support);
+    // A segmentation boundary alone is insufficient evidence of metric table edges.
+    if (support.filter(v=>v>0).length<3) return null;
+    const strength=support.reduce((a,b)=>a+b,0)/4;
+    const confidence=Math.min(.96,.40+.27*Math.min(fill,1/fill)+.30*strength);
+    return {corners:orderQuad(corners,frame.width,frame.height),confidence};
   }
 
   function detectTable(frame) {
@@ -187,23 +292,7 @@
       seen.fill(0);
       for (let j = 0; j < n; j++) {
         if (!mask[j] || seen[j]) continue;
-        let read = 0, size = 1;
-        queue[0] = j; seen[j] = 1;
-        while (read < size) {
-          const p = queue[read++], x = p % w, y = Math.floor(p / w);
-          for (let axis = 0; axis < 4; axis++) {
-            const dx = axis === 0 ? -1 : axis === 1 ? 1 : 0, dy = axis === 2 ? -1 : axis === 3 ? 1 : 0;
-            const gap=family>=3 ? (dx ? maxGap+3 : 2) : maxGap;
-            for (let d = 1; d <= gap; d++) {
-              const xx = x + dx * d, yy = y + dy * d;
-              if (xx < 0 || xx >= w || yy < 0 || yy >= h) break;
-              const z = yy * w + xx;
-              if (!mask[z]) continue;
-              if (!seen[z]) { seen[z] = 1; queue[size++] = z; }
-              break;
-            }
-          }
-        }
+        const size = component(mask, seen, queue, j, w, h, family>=3 ? maxGap+3 : maxGap, family>=3 ? 2 : maxGap);
         if (size < n * .035 || size > n * .88) continue;
         const boundary = [], left = new Int32Array(h).fill(w), right = new Int32Array(h).fill(-1), rowCount=new Uint16Array(h);
         for (let k=0; k<size; k++) {
@@ -483,7 +572,7 @@
     return discDiameter(frame,x,y,radius,1,true);
   }
 
-  const api = {detectTable,detectBall,measureDiameter};
+  const api = {detectTable,tableFromMask,detectBall,measureDiameter};
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (global) global.RubberVideoDetection = api;
 })(typeof window !== 'undefined' ? window : null);
