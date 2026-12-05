@@ -26,3 +26,14 @@ test('a small scene change requires independent table motion to declare a cut',(
   b.fill(70,0,3*16);assert.equal(change(a,b),1);
   b.fill(70);assert.equal(change(a,b),2);
 });
+
+test('does not calibrate a temporary net-to-baseline rectangle between two matching complete perimeters',()=>{
+  const full=t=>({...cue(t),perimeter:true,netEvidence:[.8,.1]});
+  const half=t=>({t,corners:[[100,200],[500,200],[460,150],[140,150]]});
+  const samples=[full(.05),full(.20),half(.43),half(.56),half(.68),full(.96),full(1.1)];
+  const parts=partition(samples,[],0,1.35,640,360);
+  assert.equal(parts.length,1);
+  assert.equal(parts[0].proposals.length,4);
+  const cut=partition(samples,[.4,.9],0,1.35,640,360);
+  assert.ok(cut.some(p=>p.proposals.length===3 && p.proposals.every(s=>!s.perimeter)));
+});

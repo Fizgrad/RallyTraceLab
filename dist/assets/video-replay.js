@@ -27,7 +27,7 @@
     const end=physics.TABLE.halfLength+.4;
     const singlePointBounds=[[-end,0,.4],[end,0,.4],[0,0,1.3]];
     let view='perspective',yaw=axes.perspective[0],pitch=axes.perspective[1],zoom=1;
-    let segments=[],bounces=[],positions=singlePointBounds,time=0,sizePoint=null,base=null,dirty=true;
+    let segments=[],bounces=[],optical=[],positions=singlePointBounds,time=0,sizePoint=null,base=null,dirty=true;
     const layer=document.createElement('canvas');
 
     function drawContacts(c,ctx,uiScale) {
@@ -55,6 +55,15 @@
         const ctx=layer.getContext('2d');
         ctx.save();ctx.lineCap='round';
         for(const segment of segments)table.trace(base.c,ctx,segment.map(s=>s.p),flightColor,2.8);
+        // Diameter observations have independent depths. Leave the space between
+        // them empty, even where there are several consecutive observations.
+        ctx.fillStyle='rgba(205,157,255,.8)';
+        for(const sample of optical) {
+          if(base.c.hiddenBelowTop(sample.p)) continue;
+          const [u,v,depth]=base.c.project(sample.p);
+          if(!base.c.ortho && base.c.distance+depth<=base.c.distance*.12) continue;
+          ctx.beginPath();ctx.arc(u,v,2*dpr/base.k,0,2*Math.PI);ctx.fill();
+        }
         drawContacts(base.c,ctx,Math.max(1,dpr/base.k));ctx.restore();
         dirty=false;
       }
@@ -77,6 +86,7 @@
         row.every((s,i)=>validPoint(s)&&(i===0||s.t>row[i-1].t)));
       bounces=(data.bounces||[]).filter(validPoint).slice().sort((a,b)=>a.t-b.t);
       positions=(segments.length?segments.flatMap(row=>row.map(s=>s.p)):singlePointBounds).concat(bounces.map(s=>s.p));
+      optical=(data.optical||[]).filter(validPoint);
       sizePoint=null;
       dirty=true;draw();
     }

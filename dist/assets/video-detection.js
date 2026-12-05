@@ -2,6 +2,8 @@
 (function (global) {
   'use strict';
 
+  const paintedTable = global ? global.RubberVideoTableLines : require('./video-table-lines.js');
+
   function valid(frame) {
     return frame && Number.isInteger(frame.width) && Number.isInteger(frame.height) &&
       frame.width > 4 && frame.height > 4 && frame.data && frame.data.length === frame.width * frame.height * 4;
@@ -244,8 +246,10 @@
     return {corners:orderQuad(corners,frame.width,frame.height),confidence};
   }
 
-  function detectTable(frame) {
+  function detectTable(frame,maskPrior=null) {
     if (!valid(frame)) return null;
+    const outlined = paintedTable?.detect(frame,maskPrior);
+    if (outlined) return {...outlined,corners:orderQuad(outlined.corners,frame.width,frame.height)};
     const step = Math.max(1, Math.ceil(Math.max(frame.width, frame.height) / 280));
     const w = Math.ceil(frame.width / step), h = Math.ceil(frame.height / step);
     const n = w * h, pixels = frame.data, mask = new Uint8Array(n), seen = new Uint8Array(n);

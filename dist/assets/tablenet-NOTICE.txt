@@ -3,6 +3,10 @@ Input: image, uint8 RGB NCHW [1,3,144,256].
 Output: mask, float32 logits [1,1,144,256]. The positive class is the playing surface.
 This model was trained for non-commercial research in RallyTrace Lab with
 OpenTTGames (game_1 and game_3) and procedurally rendered table surfaces.
+The updated weights were fine-tuned with additional projected table surfaces,
+off-table image backgrounds from the same two training recordings, and simulated
+occlusions, player-window borders, camera positions, lighting and table colours.
+Bilibili tutorial clips and the user recording were evaluated separately.
 Authors of the original dataset: Roman Voeikov, Nikolay Falaleev, and
 Ruslan Baikulov (OSAI), 2020. Dataset and semantics: https://lab.osai.ai/
 https://openaccess.thecvf.com/content_CVPRW_2020/html/w53/Voeikov_TTNet_Real-Time_Temporal_and_Spatial_Video_Analysis_of_Table_Tennis_CVPRW_2020_paper.html

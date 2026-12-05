@@ -152,7 +152,7 @@
         return cal.camera ? netEvidence(frame,cal) : 0;
       });
       return {t,corners:corners.map(([u,v])=>[u*width/frame.width,v*height/frame.height]),
-        confidence:detection.confidence,netEvidence:evidence,cornerError};
+        confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,cornerError};
     }
     const original=measure(q);
     const refined=extendVisibleEnds(frame,q);

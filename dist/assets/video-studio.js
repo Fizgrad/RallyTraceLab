@@ -28,7 +28,7 @@
   let cornerProbe=null;
   function state(value) {workspace.dataset.analysis=value;}
   function emptyShot(start,end) {
-    return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],bounces:[],
+    return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],bounces:[],optical:[],
       events:new Map(),paths:[],excluded:new Set(),reason:'',manualCamera:false};
   }
   function lowerBound(list,t) {
@@ -90,7 +90,12 @@
     record.events=new Map(analysis.events.map(p=>[p.t,p]));
     for(const p of included) if(p.manual && p.event!=='flight') record.events.set(p.t,p);
     record.excluded=new Set([...analysis.excluded,...points.filter(p=>p.excluded)]);
-    record.fits=[];record.bounces=[];record.reason='';
+    record.fits=[];record.bounces=[];record.optical=[];record.reason='';
+    if(cal?.camera) for(const point of included) {
+      if(point.duplicateExposure || record.excluded.has(point) || !point.diameterPx) continue;
+      const sample=geometry.sizePosition(cal,point);
+      if(sample.ok) record.optical.push({t:point.t,p:sample.p});
+    }
     if(cal?.plane) for(const o of record.events.values()) {
       if(o.event!=='bounce') continue;
       const p=cal.camera?geometry.atHeight(cal,[o.u,o.v],.020):geometry.tablePoint(cal,[o.u,o.v]);
@@ -120,7 +125,7 @@
     $('focal').value=record.focal;
     if(changed) { $('from').value=number(shotStart,3);$('to').value=number(Math.min(sourceDuration||0,shotEnd),3); }
     showCalibration();
-    replay.setData({segments:fits.map(f=>f.samples),bounces});
+    replay.setData({segments:fits.map(f=>f.samples),bounces,optical:record.optical});
     const reason=!fits.length && record.reason ? ' · '+(reasons[record.reason]||'无法拟合该段。') : '';
     $('fit').textContent=fits.length+' 段三维轨迹'+reason;
     $('count').textContent=points.length+' 个观测点';
@@ -174,20 +179,23 @@
     return {frame:ctx.getImageData(0,0,dw,dh),sx:w/dw,sy:h/dh};
   }
   const detail=document.createElement('canvas'), detailCtx=detail.getContext('2d',{willReadFrequently:true});
-  function nativeDiameter(source,w,h,u,v,radius) {
-    const margin=Math.ceil(2.2*radius+5);
+  function nativeDiameter(source,w,h,u,v,radius,allowPartialEdge=false) {
+    const margin=Math.ceil(2.2*radius+(allowPartialEdge?10:5));
     const x=Math.max(0,Math.floor(u-margin)), y=Math.max(0,Math.floor(v-margin));
     const width=Math.min(w-x,margin*2+1), height=Math.min(h-y,margin*2+1);
     if(detail.width!==width || detail.height!==height) {detail.width=width;detail.height=height;}
     detailCtx.drawImage(source,x,y,width,height,0,0,width,height);
-    return detector.measureDiameter(detailCtx.getImageData(0,0,width,height),u-x,v-y,radius);
+    const image=detailCtx.getImageData(0,0,width,height);
+    const strict=detector.measureDiameter(image,u-x,v-y,radius);
+    if(strict.diameterPx || !allowPartialEdge) return strict;
+    return window.RubberVideoBallPath.discSize(image,u-x,v-y,radius) || strict;
   }
   async function detectCorners() {
     markMode('');
     if(!ready || scan) return;
     if($('detector').value==='ai') player.pause();
     const {frame,sx,sy}=capture(player);
-    let result=null,failed=false;
+    let result=null,mask=null,failed=false;
     if($('detector').value==='ai') {
       const task=new AbortController(), record=active, time=player.currentTime;
       cornerProbe=task;
@@ -195,12 +203,15 @@
       let tracker;
       try {
         tracker=await window.RubberVideoAI.create({signal:task.signal});
-        if(!task.signal.aborted) result=detector.tableFromMask(frame,await tracker.tableMask(frame));
+        if(!task.signal.aborted) {
+          mask=await tracker.tableMask(frame);
+          result=detector.tableFromMask(frame,mask);
+        }
       } catch {failed=true;}
       finally {tracker?.close();if(cornerProbe===task) cornerProbe=null;}
       if(task.signal.aborted || scan || active!==record || player.currentTime!==time) return;
     }
-    if(!result) result=detector.detectTable(frame);
+    if(!result) result=detector.detectTable(frame,mask);
     corners=result?result.corners.map(([u,v])=>[u*sx,v*sy]):[];
     netTop=null; invalidate();
     if(failed) message(result?'AI 球台识别不可用，已使用常规方法识别四角。':'AI 球台识别不可用，请手动标四角。');
@@ -566,6 +577,21 @@
     job.finishing=true;clearTimeout(job.watchdog);job.decoder.pause();job.abort.abort();
     $('stop').disabled=true;message('正在分段拟合三维轨迹…');
     const w=player.videoWidth,h=player.videoHeight;
+    if(job.ballFrames.length) {
+      const accepted=new Map(job.accepted.map(p=>[p.t,p]));
+      const chunks=[];
+      for(const row of job.ballFrames) {
+        if(!chunks.length || row.start) chunks.push([]);
+        chunks.at(-1).push(row);
+        if(!accepted.get(row.t)?.manual) accepted.delete(row.t);
+      }
+      for(const chunk of chunks) for(const p of window.RubberVideoBallPath.resolve(chunk,w)) {
+        if(!accepted.get(p.t)?.manual) accepted.set(p.t,{t:p.t,u:p.x,v:p.y,event:'flight',manual:false,
+          confidence:p.confidence??null,duplicateExposure:!!p.duplicateExposure,
+          diameterPx:p.diameterPx??null,diameterSigmaPx:p.diameterSigmaPx??null,diameterKind:'area'});
+      }
+      job.accepted=[...accepted.values()].sort((a,b)=>a.t-b.t);
+    }
     if(job.auto) {
       const end=result==='complete'?sourceDuration:Math.max(0,job.lastTime+.00001);
       const probes=job.probes.filter(p=>p.t<=end);
@@ -615,7 +641,7 @@
       message(!record.cal?.camera ? (record.points.length?
         '已跟踪球心。球台标定不足，展开手动校正补标台角或网点。':
         '未识别到可重建的球路，请核对台面和球是否清晰。') :
-        record.points.length?'已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'没有找到球，请检查画面或手动标记。');
+        record.optical.length?'紫点显示由球径估计的三维位置。连续飞行轨迹的拟合证据不足。':record.points.length?'已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'没有找到球，请检查画面或手动标记。');
     } else {
       state(result);message(notice || '分析已停止，已保留处理完成的观测。');
     }
@@ -633,7 +659,7 @@
     const decoder=document.createElement('video');
     decoder.muted=true;decoder.playsInline=true;decoder.preload='auto';decoder.playbackRate=.25;
     const seeds=records.flatMap(r=>r.points.filter(p=>p.manual && !p.excluded)).sort((a,b)=>a.t-b.t);
-    const job={decoder,auto,start,stop,accepted:[],lastTime:-1,history:[],previous:null,
+    const job={decoder,auto,start,stop,accepted:[],ballFrames:[],lastTime:-1,history:[],previous:null,
       abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null,tracker:null,tableFailed:false,classicBall:false};
     scan=job;enableControls();refreshEditor();paint();state('scanning');
     $('assist').hidden=true;$('auto').hidden=true;$('job').hidden=false;$('stop').disabled=false;
@@ -643,7 +669,7 @@
       job.watchdog=setTimeout(()=>finish(job,'error','视频解码停滞，可缩短选段或使用手动标记。'),20000);
     };
     const preview=$('preview'), previewCtx=preview.getContext('2d');
-    let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,seedIndex=0;
+    let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,railReference=null,seedIndex=0;
     const current=()=>scan===job && !job.finishing;
     function useClassic(text='AI 未能运行，本次分析已改用常规识别。') {
       job.tracker?.close();job.tracker=null;
@@ -657,19 +683,18 @@
       const shots=window.RubberVideoShots, change=shots.change(job.signature,signature);
       function startShot() {
         if(!job.cuts.length || t-job.cuts.at(-1)>.08) job.cuts.push(t);
-        job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;
-        job.tracker?.reset();
+        job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;railReference=null;
+        job.tracker?.reset();job.newBallShot=true;
       }
       if(change===2) startShot();
       job.signature=signature;
       if(change || t>=nextCheck) {
-        const observe=proposal=>window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
-        let next=null;
+        let proposal=null,mask=null;
         if(job.tracker && !job.tableFailed) {
           try {
-            const mask=await job.tracker.tableMask(img);
+            mask=await job.tracker.tableMask(img);
             if(!current()) return;
-            next=observe(detector.tableFromMask(img,mask));
+            proposal=detector.tableFromMask(img,mask);
           } catch {
             if(!current()) return;
             job.tableFailed=true;
@@ -677,7 +702,15 @@
             else aiStatus('ai','fallback','AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。');
           }
         }
-        if(!next) next=observe(detector.detectTable(img));
+        if(!proposal) proposal=detector.detectTable(img,mask);
+        const rails=window.RubberVideoTableLines;
+        // A partially covered end line can give way to an attractive but shorter
+        // quadrilateral at the net. Check the last complete perimeter in this image.
+        if(railReference && (!proposal || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012))) &&
+          rails.stillVisible(img,railReference)) proposal=railReference.proposal;
+        const next=window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
+        if(proposal?.perimeter && proposal!==railReference?.proposal && next && Math.max(...next.netEvidence)>.32)
+          railReference=rails.reference(img,proposal);
         if(next) {
           const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
           if(change===1 && moved && t-lastProbe.t<.8) startShot();
@@ -693,7 +726,32 @@
       if(job.tracker && !job.classicBall) {
         try {
           // Feed every frame, including hand-marked ones, into the temporal model.
-          ball=await job.tracker.detect(img,t);
+          const evidence=await job.tracker.detect(img,t,true);
+          if(!current()) return;
+          if(evidence && ('candidates' in evidence || evidence.duplicate)) {
+            const native=p=>({...p,x:p.x*sx,y:p.y*sy,radius:p.radius*Math.sqrt(sx*sy)});
+            const candidates=(evidence.candidates || []).map(p=>{
+              const c=native(p);
+              if(p.radius>2.5 && p.appearance>=40) {
+                const size=source!==decoder && sx>1 ? nativeDiameter(source,player.videoWidth,player.videoHeight,c.x,c.y,c.radius,true) :
+                  window.RubberVideoBallPath.discSize(img,p.x,p.y,p.radius) || detector.measureDiameter(img,p.x,p.y,p.radius);
+                if(size.diameterPx) {
+                  const scale=source!==decoder && sx>1 ? 1 : Math.sqrt(sx*sy);
+                  c.diameterPx=size.diameterPx*scale;c.diameterSigmaPx=size.diameterSigmaPx*scale;
+                }
+              }
+              return c;
+            });
+            if(evidence.preceding?.length && !job.newBallShot) {
+              let k=job.ballFrames.length-1;
+              while(k>=0 && job.ballFrames[k].duplicate) k--;
+              if(k>=0) job.ballFrames[k].candidates.push(...evidence.preceding.map(native));
+            }
+            const row={t,primary:evidence.primary?native(evidence.primary):null,
+              candidates,duplicate:!!evidence.duplicate,start:job.newBallShot};
+            job.newBallShot=false;job.ballFrames.push(row);
+            ball=evidence.primary || null;
+          } else ball=evidence;
         } catch {
           if(!current()) return;
           useClassic();
@@ -719,6 +777,8 @@
           nativeDiameter(source,player.videoWidth,player.videoHeight,u,v,ball.radius*Math.sqrt(sx*sy)):
           {diameterPx:ball.diameterPx?ball.diameterPx*Math.sqrt(sx*sy):null,
            diameterSigmaPx:ball.diameterPx?ball.diameterSigmaPx*Math.sqrt(sx*sy):null};
+        const row=job.ballFrames.at(-1);
+        if(!anchored && row?.t===t && row.primary && size.diameterPx) Object.assign(row.primary,size);
         job.accepted.push(anchored?seed:{t,u,v,event:'flight',manual:false,confidence:ball.confidence,...size,diameterKind:'area'});
         job.history.push({t,x:ball.x,y:ball.y});if(job.history.length>5) job.history.shift();
       } else if(job.history.length && t-job.history.at(-1).t>.14) job.history=[];

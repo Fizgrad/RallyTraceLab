@@ -22,6 +22,7 @@ window.RubberI18n.add({
   '选段重建完成。':'Interval reconstructed.',
   '已跟踪球心。球台标定不足，展开手动校正补标台角或网点。':'Ball centres are available. Mark table corners or the net to resolve the camera.',
   '未识别到可重建的球路，请核对台面和球是否清晰。':'No reliable flight found. Check that the tabletop and ball are visible.',
+  '紫点显示由球径估计的三维位置。连续飞行轨迹的拟合证据不足。':'Purple dots show 3D positions estimated from the ball diameter. The observations do not support a continuous flight fit.',
   '已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'Ball centres are available. Measure a sharp diameter or mark a bounce to resolve depth.',
   '分析已停止，已保留处理完成的观测。':'Analysis stopped. Completed observations have been kept.',
   '请选择结束晚于开始的选段。':'Choose an end time after the start.',

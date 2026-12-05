@@ -22,19 +22,29 @@
 
   // A continuous image path may bend sharply at impact. A point far from both
   // independent extrapolations, whose neighbours agree, is a tracking outlier.
-  function clean(run,noise,excluded) {
+  // A screen recording can hold an exposure across multiple presentation times.
+  // For detecting path changes only, compare the sample to a short interval on
+  // the local tangent. Orthogonal errors and the original timestamps are preserved.
+  function residualWithTime(dx,dy,vx,vy,slack) {
+    const shift=Math.max(-slack,Math.min(slack,(dx*vx+dy*vy)/(vx*vx+vy*vy || 1)));
+    return Math.hypot(dx-shift*vx,dy-shift*vy);
+  }
+
+  function clean(run,noise,excluded,slack=0) {
     return run.filter((p,i)=>{
       if(protectedPoint(p) || i<2 || i+2>=run.length) return true;
       const l=line(run.slice(i-2,i)),r=line(run.slice(i+1,i+3));
       const a=l.at(p.t),b=r.at(p.t);
       const gap=Math.max(p.t-run[i-1].t,run[i+1].t-p.t);
       if(gap>.065 || distance(a,b)>12*noise) return true;
-      if(Math.min(distance(a,pixel(p)),distance(b,pixel(p)))<Math.max(10*noise,2*distance(a,b))) return true;
+      const leftError=residualWithTime(p.u-a[0],p.v-a[1],l.du,l.dv,slack);
+      const rightError=residualWithTime(p.u-b[0],p.v-b[1],r.du,r.dv,slack);
+      if(Math.min(leftError,rightError)<Math.max(10*noise,2*distance(a,b))) return true;
       excluded.push(p);return false;
     });
   }
 
-  function discontinuity(points,i,noise) {
+  function discontinuity(points,i,noise,slack=0) {
     const a=points[i-1], b=points[i], dt=b.t-a.t;
     if(i<3 || i+2>=points.length) return false;
     const left=line(points.slice(i-3,i)),right=line(points.slice(i,i+3));
@@ -43,14 +53,14 @@
     // Any impact between the samples permits a convex combination of flank
     // velocities. Split only when even that bridge misses by many pixels.
     const f=Math.max(0,Math.min(1,(dx*vx+dy*vy)/(vx*vx+vy*vy || 1)));
-    const gapError=Math.hypot(dx-f*vx,dy-f*vy);
+    const gapError=residualWithTime(dx-f*vx,dy-f*vy,(1-f)*left.du+f*right.du,(1-f)*left.dv+f*right.dv,slack);
     const localSpan=Math.min(a.t-points[i-3].t,points[i+2].t-b.t);
     return gapError>noise*(9+3*dt/localSpan)+.12*dt*Math.min(Math.hypot(left.du,left.dv),Math.hypot(right.du,right.dv));
   }
 
   // RMS after adding one orthogonalised regressor to the affine pixel model.
   // Compare a velocity impulse (hinge) with ordinary smooth flight curvature.
-  function modelResidual(points,baseline,shape) {
+  function modelResidual(points,baseline,shape,slack=0) {
     const mean=values=>values.reduce((a,b)=>a+b,0)/values.length;
     const t0=mean(points.map(p=>p.t)), m=mean(shape);
     const dt=points.map(p=>p.t-t0);
@@ -60,10 +70,14 @@
     let du=0,dv=0;
     for(let i=0;i<q.length;i++){du+=q[i]*offsets[i][0];dv+=q[i]*offsets[i][1];}
     du/=q2;dv/=q2;
-    return Math.sqrt(mean(offsets.map(([u,v],i)=>(u-du*q[i])**2+(v-dv*q[i])**2)));
+    return Math.sqrt(mean(offsets.map(([u,v],i)=>{
+      const lo=Math.max(0,i-1),hi=Math.min(i+1,points.length-1);
+      const dq=(q[hi]-q[lo])/(points[hi].t-points[lo].t);
+      return residualWithTime(u-du*q[i],v-dv*q[i],baseline.du+du*dq,baseline.dv+dv*dq,slack)**2;
+    })));
   }
 
-  function turns(run, cadence, noise) {
+  function turns(run, cadence, noise,slack=0) {
     const candidates=[];
     const span=Math.max(.052,Math.min(.135,4.2*cadence));
     for(let i=2;i+2<run.length;i++) {
@@ -79,7 +93,7 @@
       const before=c.t-run[a].t,after=run[b].t-c.t;
       if(Math.min(before,after)<.36*span || c.t-run[i-1].t>2.8*cadence || run[i+1].t-c.t>2.8*cadence) continue;
       const baseline=line(window);
-      const smooth=modelResidual(window,baseline,window.map(p=>(p.t-c.t)**2));
+      const smooth=modelResidual(window,baseline,window.map(p=>(p.t-c.t)**2),slack);
       if(smooth<.55*noise) continue;
       let best=Infinity,phase=c.t;
       // The impact often falls between two recorded frames. Search within
@@ -87,7 +101,7 @@
       for(const fraction of [0,-.25,.25,-.49,.49]) {
         const interval=fraction<0?c.t-run[i-1].t:run[i+1].t-c.t;
         const t=c.t+fraction*interval;
-        const rms=modelResidual(window,baseline,window.map(p=>Math.abs(p.t-t)));
+        const rms=modelResidual(window,baseline,window.map(p=>Math.abs(p.t-t)),slack);
         if(rms<best) {best=rms;phase=t;}
       }
       const left=window.filter(p=>p.t<=phase), right=window.filter(p=>p.t>=phase);
@@ -102,6 +116,42 @@
     for(const c of candidates.sort((a,b)=>b.score-a.score))
       if(chosen.every(d=>Math.abs(run[c.i].t-run[d.i].t)>span+.5*cadence)) chosen.push(c);
     return chosen.sort((a,b)=>a.i-b.i);
+  }
+
+  // A sharp upward image impulse can reverse an end-on track in the image
+  // even while the world-horizontal motion continues toward the camera.
+  // Independently measured ball diameters can corroborate a near-table low
+  // point if a separate neighbouring exposure sees the ball appreciably higher.
+  function opticalRebound(run,c,cal,upward) {
+    if(upward<.85 || c.score<.65) return false;
+    const p=run[c.i], nearby=run.filter(o=>Math.abs(o.t-p.t)<=c.span+.000001);
+    const height=o=>{
+      const size=geometry.sizePosition(cal,o);
+      if(!size.ok) return null;
+      const vertical=Math.abs(size.p[2]-cal.camera.center[2])/size.range;
+      const sigma=Math.hypot(.012,vertical*size.sigmaRange);
+      return {height:size.p[2],sigma};
+    };
+    const measured=nearby.map(o=>({o,h:height(o)})).filter(item=>item.h);
+    let bottom=measured.find(item=>item.o===p)?.h;
+    if(!bottom) {
+      // A blurred or net-obscured ball can lack a size at the candidate.
+      // Use only bracketing diameters over the same short window. Inverse
+      // apparent diameter approximately follows optical depth. This inferred
+      // size is used only for classifying the turn, never as an observation.
+      const left=measured.filter(item=>item.o.t<p.t).at(-1)?.o;
+      const right=measured.find(item=>item.o.t>p.t)?.o;
+      if(!left || !right || left.diameterKind!=='area' || right.diameterKind!=='area') return false;
+      const f=(p.t-left.t)/(right.t-left.t);
+      const diameter=1/((1-f)/left.diameterPx+f/right.diameterPx);
+      const sigma=Math.hypot(Math.max(left.diameterSigmaPx,right.diameterSigmaPx),
+        .25*Math.abs(right.diameterPx-left.diameterPx));
+      bottom=height({...p,diameterPx:diameter,diameterSigmaPx:sigma,diameterKind:'area'});
+    }
+    if(!bottom || bottom.sigma>.10 || Math.abs(bottom.height-physics.R)>.025+1.8*bottom.sigma)
+      return false;
+    return measured.some(({o,h})=>Math.abs(o.t-p.t)>=.035 &&
+      h.height-bottom.height>Math.max(.04,1.5*Math.hypot(bottom.sigma,h.sigma)));
   }
 
   function classify(run,c,cal,noise) {
@@ -122,6 +172,7 @@
         const rayVertical=Math.abs(size.p[2]-cal.camera.center[2])/size.range;
         if(Math.abs(size.p[2]-physics.R)>.055+2*rayVertical*size.sigmaRange) return null;
       }
+      if(opticalRebound(run,c,cal,upward)) return 'bounce';
       const agreement=(l.du*r.du+l.dv*r.dv)/(Math.hypot(l.du,l.dv)*Math.hypot(r.du,r.dv));
       if((agreement<-.10 && !size.ok) || c.score<.45) return null;
       // Anchor each flank on the table and require a physically plausible
@@ -148,6 +199,14 @@
       }
       return 'bounce';
     }
+    // A high ball above the playing area can project outside the table outline.
+    // In that case a reversal in image space alone cannot place a racket there.
+    const inside=run.filter(o=>Math.abs(o.t-p.t)<=c.span).filter(o=>{
+      const size=geometry.sizePosition(cal,o);
+      return size.ok && Math.abs(size.p[0])+2*size.sigmaRange<physics.TABLE.halfLength &&
+        Math.abs(size.p[1])+2*size.sigmaRange<physics.TABLE.halfWidth;
+    });
+    if(inside.some(o=>o.t<=p.t) && inside.some(o=>o.t>=p.t)) return null;
     const speedL=Math.hypot(l.du,l.dv),speedR=Math.hypot(r.du,r.dv);
     const cosine=(l.du*r.du+l.dv*r.dv)/(speedL*speedR);
     return cosine<-.40 && Math.min(speedL,speedR)*c.span>12*noise ? 'hit' : null;
@@ -155,14 +214,21 @@
 
   function analyze(points,cal,options={}) {
     const source=(points||[]).filter(p=>[p?.t,p?.u,p?.v].every(Number.isFinite)).slice().sort((a,b)=>a.t-b.t);
-    const unique=[];
-    for(const p of source) {
+    const unique=[], repeatedSteps=[];
+    for(const [i,p] of source.entries()) {
+      if(i && p.duplicateExposure && !protectedPoint(p)) {
+        const dt=p.t-source[i-1].t;
+        if(dt>0 && dt<=.05) repeatedSteps.push(dt);
+        continue;
+      }
       if(unique.length && p.t===unique.at(-1).t) {
         if(protectedPoint(p)) unique[unique.length-1]=p;
       } else unique.push(p);
     }
     const steps=unique.slice(1).map((p,i)=>p.t-unique[i].t).filter(dt=>dt<=.14);
     const cadence=median(steps)||1/30;
+    // A single duplicate gives no evidence of a repeating capture cadence.
+    const slack=repeatedSteps.length>=3 ? Math.min(cadence/2,median(repeatedSteps)) : 0;
     const noise=Math.max(.70,(options.width||cal?.plane?.size||1280)*.00085);
     const maxGap=Math.min(.14,Math.max(.068,3.6*cadence));
     const groups=[],events=[],excluded=[];
@@ -171,7 +237,7 @@
         if(run.length && (run[0].event==='bounce' || run[0].event==='hit')) events.push(run[0]);
         return;
       }
-      const candidates=turns(run,cadence,noise), boundaries=new Set();
+      const candidates=turns(run,cadence,noise,slack), boundaries=new Set();
       for(const c of candidates) {
         const event=classify(run,c,cal,noise);
         // An unresolved impulse still separates the two free-flight fits.
@@ -191,9 +257,9 @@
       if(run.length-start>=2) groups.push(run.slice(start));
     }
     function process(run) {
-      const path=clean(run,noise,excluded);
+      const path=clean(run,noise,excluded,slack);
       let start=0;
-      for(let i=1;i<path.length;i++) if(discontinuity(path,i,noise) || path[i].t-path[i-1].t>maxGap) {
+      for(let i=1;i<path.length;i++) if(discontinuity(path,i,noise,slack) || path[i].t-path[i-1].t>maxGap) {
         addRun(path.slice(start,i));start=i;
       }
       addRun(path.slice(start));

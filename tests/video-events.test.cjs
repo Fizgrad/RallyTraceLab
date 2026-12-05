@@ -90,3 +90,64 @@ test('manual event, explicit flight correction, duplicate timestamps and isolate
   const veto={...obs[i],event:'flight',manual:true,eventOverride:true};
   assert.deepEqual(E.analyze([...obs,veto],cal).events,[]);
 });
+
+test('repeated video exposures supply one geometric observation per pose and preserve edited repeats',()=>{
+  const independent=trajectory(30,{sized:true});
+  const screen=independent.flatMap((p,i)=>{
+    const time=i/30;
+    return [{...p,t:time},{...p,t:time+1/60,duplicateExposure:true}];
+  });
+  const result=E.analyze(screen,cal,{width,height});
+  assert.deepEqual(result.events.map(p=>p.event),['bounce']);
+  assert.ok(result.groups.flat().every(p=>!p.duplicateExposure));
+  assert.equal(new Set(result.groups.flat().map(p=>p.t)).size,independent.length);
+  const manual={...screen[5],manual:true,event:'hit'};
+  const corrected=E.analyze(screen.map((p,i)=>i===5?manual:p),cal,{width,height});
+  assert.ok(corrected.events.includes(manual));
+});
+
+test('a captured track can advance unevenly along its tangent while a transverse tracking jump still splits runs',()=>{
+  const source=Array.from({length:26},(_,i)=>{
+    const capture=i/30+[0,1/120,-1/120][i%3];
+    return {t:i/30,u:320+720*capture,v:200+70*capture,event:'flight'};
+  });
+  const screen=points=>points.flatMap(p=>[p,{...p,t:p.t+1/60,duplicateExposure:true}]);
+  const low=E.analyze(screen(source),null,{width:1280});
+  assert.equal(low.groups.length,1);assert.equal(low.excluded.length,0);
+  const jump=source.map((p,i)=>i<14?p:{...p,v:p.v+100});
+  const changed=E.analyze(screen(jump),null,{width:1280});
+  assert.equal(changed.groups.length,2);assert.equal(changed.events.length,0);
+});
+
+test('an end-on image turn needs metric corroboration when the capture clock is uneven',()=>{
+  const endOn=G.calibrate([[272,842],[1637,861],[1241,515],[678,507]],width,height);
+  function recording(contactHeight,sizes) {
+    const points=[];
+    for(let i=0;i<26;i++) {
+      const t=i/30, dt=t+[0,.012,-.012][i%3]-.33;
+      const velocity=dt<0 ? [-2.2,.25,-2.15] : [-1.97,.23,1.45];
+      const pos=[.06,.16,contactHeight].map((origin,k)=>
+        origin+dt*velocity[k]-(k===2?.5*P.G*dt*dt:0));
+      const [u,v]=G.project(endOn,pos);
+      const o={t,u,v,event:'flight'};
+      // The contact frame is blurred. Only its two flanks provide size measurements.
+      if(sizes && Math.abs(dt)>.039) {
+        const camera=endOn.camera;
+        const depth=camera.translation[2]+camera.axes.reduce((sum,axis,k)=>sum+axis[2]*pos[k],0);
+        const range=Math.hypot(...pos.map((x,k)=>x-camera.center[k]));
+        Object.assign(o,{diameterPx:2*P.R*camera.focalPx/depth*Math.sqrt(range/depth),
+          diameterSigmaPx:.9,diameterKind:'area'});
+      }
+      points.push(o,{...o,t:t+1/60,duplicateExposure:true});
+    }
+    return E.analyze(points,endOn,{width,height});
+  }
+  const measured=recording(P.R,true);
+  assert.deepEqual(measured.events.map(e=>e.event),['bounce']);
+  assert.equal(measured.events[0].diameterPx,undefined);
+  assert.equal(measured.groups.length,2);
+  const unsized=recording(P.R,false);
+  assert.deepEqual(unsized.events,[]);assert.equal(unsized.groups.length,2);
+  const airborne=recording(.35,true);
+  assert.deepEqual(airborne.events,[]);assert.equal(airborne.groups.length,2);
+});

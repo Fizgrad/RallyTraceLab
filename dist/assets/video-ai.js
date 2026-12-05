@@ -90,9 +90,9 @@
       throw error;
     }
     return {
-      async detect(frame, t) {
+      async detect(frame, t, detailed=false) {
         const current = generation;
-        const result = await request({action:'ball', frame, t});
+        const result = await request({action:'ball', frame, t, detailed});
         return generation === current ? result : null;
       },
       async tableMask(frame) {

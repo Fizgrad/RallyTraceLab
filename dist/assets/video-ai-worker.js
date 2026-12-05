@@ -46,12 +46,12 @@
     return result;
   }
 
-  function peak(values, srcW, srcH) {
+  function peak(values, srcW, srcH, index = null) {
     const w = width/2, h = height/2;
-    let best = 0;
-    for (let i = 1; i < values.length; i++) if (values[i] > values[best]) best = i;
+    let best = index ?? 0;
+    if(index===null) for (let i = 1; i < values.length; i++) if (values[i] > values[best]) best = i;
     const logit = values[best], confidence = 1/(1+Math.exp(-logit));
-    if (!Number.isFinite(logit) || confidence < threshold) return null;
+    if (!Number.isFinite(logit) || (index===null && confidence < threshold)) return null;
     const x = best % w, y = Math.floor(best / w);
     let sx = 0, sy = 0, sum = 0;
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
@@ -63,7 +63,103 @@
     return {x:Math.max(0,Math.min(srcW-1,u)), y:Math.max(0,Math.min(srcH-1,v)), confidence};
   }
 
-  async function detect(frame, t) {
+  // Detect bright moving discs at several image scales. A reflection can yield a
+  // strong temporal heatmap peak but usually has weaker local contrast than the ball.
+  function motionDiscs(current, previous, srcW, srcH) {
+    const stride=width+1, length=stride*(height+1);
+    const lum=new Int32Array(length), abs=new Int32Array(length), rise=new Int32Array(length);
+    for(let y=0;y<height;y++) {
+      let sum=0,delta=0,positive=0;
+      for(let x=0;x<width;x++) {
+        const i=y*width+x, j=(y+1)*stride+x+1, change=current[i]-previous[i];
+        sum+=current[i];delta+=Math.abs(change);positive+=change;
+        lum[j]=lum[j-stride]+sum;abs[j]=abs[j-stride]+delta;rise[j]=rise[j-stride]+positive;
+      }
+    }
+    const score=new Float32Array(plane), radius=new Uint8Array(plane);
+    const box=(a,top,bottom,left,right)=>a[bottom+right]-a[top+right]-a[bottom+left]+a[top+left];
+    for(const r of [1,2,3,4,6,9,12]) {
+      const outer=2*r+1, area=(2*r+1)**2, ring=(2*outer+1)**2-area;
+      for(let y=outer;y<height-outer;y++) {
+        const top=(y-r)*stride,bottom=(y+r+1)*stride,farTop=(y-outer)*stride,farBottom=(y+outer+1)*stride;
+        for(let x=outer;x<width-outer;x++) {
+          const i=y*width+x, left=x-r,right=x+r+1;
+          if(current[i]<70) continue;
+          const total=box(lum,top,bottom,left,right), inside=total/area;
+          if(inside<80) continue;
+          const outside=(box(lum,farTop,farBottom,x-outer,x+outer+1)-total)/ring, contrast=inside-outside;
+          if(contrast<14) continue;
+          const change=box(abs,top,bottom,left,right)/area, gain=box(rise,top,bottom,left,right)/area;
+          const strength=contrast*Math.min(1,Math.max(.18,(inside-86)/120))*
+            Math.min(1,(Math.min(75,change)+Math.max(0,Math.min(55,gain)))/85);
+          if(strength>score[i]) {score[i]=strength;radius[i]=r;}
+        }
+      }
+    }
+    const maxima=[];
+    for(let y=2;y<height-2;y++) for(let x=2;x<width-2;x++) {
+      const i=y*width+x, s=score[i];
+      if(s<17) continue;
+      if(score[i-1]>s || score[i+1]>=s || score[i-width]>s || score[i+width]>=s) continue;
+      maxima.push(i);
+    }
+    maxima.sort((a,b)=>score[b]-score[a]);
+    const selected=[];
+    for(const i of maxima) {
+      const x=i%width, y=Math.floor(i/width), r=radius[i];
+      if(selected.some(c=>Math.hypot(x-c.cx,y-c.cy)<Math.max(3,1.6*r,1.6*c.r))) continue;
+      // Recenter at the light-weighted centroid inside the local contrast boundary.
+      const cover=Math.ceil(r*1.7+1);
+      let background=0,count=0;
+      for(let dy=-cover;dy<=cover;dy++) for(let dx=-cover;dx<=cover;dx++) {
+        if(Math.hypot(dx,dy)>=cover-.5 && x+dx>=0 && x+dx<width && y+dy>=0 && y+dy<height) {
+          background+=current[(y+dy)*width+x+dx];count++;
+        }
+      }
+      const floor=background/Math.max(1,count), centre=current[i];
+      let sum=0,mx=0,my=0;
+      for(let dy=-cover;dy<=cover;dy++) for(let dx=-cover;dx<=cover;dx++) {
+        if(dx*dx+dy*dy>cover*cover || x+dx<0 || x+dx>=width || y+dy<0 || y+dy>=height) continue;
+        const weight=Math.max(0,current[(y+dy)*width+x+dx]-floor-.26*Math.max(0,centre-floor));
+        sum+=weight;mx+=dx*weight;my+=dy*weight;
+      }
+      const shift=sum ? Math.hypot(mx,my)/sum : 0;
+      const cx=x+(sum && shift<=r ? mx/sum : 0), cy=y+(sum && shift<=r ? my/sum : 0);
+      selected.push({cx,cy,r,score:score[i]});
+      if(selected.length===12) break;
+    }
+    return selected.map(c=>({x:(c.cx+.5)*srcW/width-.5,y:(c.cy+.5)*srcH/height-.5,
+      appearance:c.score, radius:(c.r+.5)*Math.sqrt(srcW/width*srcH/height)*1.3}));
+  }
+
+  function sameExposure(a,b) {
+    let changed=0,total=0;
+    for(let i=0;i<plane;i++) {
+      const d=Math.abs(a[i]-b[i]);
+      if(d>8 && ++changed>4) return false;
+      total+=d;
+    }
+    return total<plane*.6;
+  }
+
+  function alternatives(values,srcW,srcH) {
+    const w=width/2, h=height/2, peaks=[];
+    for(let y=1;y<h-1;y++) for(let x=1;x<w-1;x++) {
+      const i=y*w+x,s=values[i];
+      if(s<-.85 || values[i-1]>=s || values[i+1]>s || values[i-w]>=s || values[i+w]>s) continue;
+      peaks.push(i);
+    }
+    peaks.sort((a,b)=>values[b]-values[a]);
+    const result=[];
+    for(const i of peaks) {
+      const p=peak(values,srcW,srcH,i);
+      if(result.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<srcW/100)) continue;
+      result.push(p);if(result.length===6) break;
+    }
+    return result;
+  }
+
+  async function detect(frame, t, detailed=false) {
     if (!Number.isFinite(t)) throw Error('Expected a frame timestamp in seconds');
     const delta = lastTime === null ? null : t-lastTime;
     if (lastWidth !== frame.width || lastHeight !== frame.height ||
@@ -75,16 +171,26 @@
     }
     lastDelta = lastTime === null ? null : delta;
     lastTime = t; lastWidth = frame.width; lastHeight = frame.height;
+    const grayscale=resize(frame,width,height,false), last=stack.subarray(2*plane);
+    let candidates=[];
+    let preceding=null;
+    if(detailed && count) {
+      if(sameExposure(grayscale,last)) return {duplicate:true};
+      candidates=motionDiscs(grayscale,last,frame.width,frame.height);
+      if(count===1) preceding=motionDiscs(last,grayscale,frame.width,frame.height);
+    }
     stack.copyWithin(0, plane);
-    stack.set(resize(frame,width,height,false),2*plane);
+    stack.set(grayscale,2*plane);
     count = Math.min(3,count+1);
-    if (count < 3) return null;
+    if (count < 3) return detailed ? {candidates,preceding,primary:null} : null;
     const input = new ort.Tensor('uint8', stack, [1,3,height,width]);
     let output;
     try {
       ({heatmap:output} = await ball.run({frames:input}));
       if (output.dims.join() !== '1,135,240') throw Error('Unexpected ball heatmap shape');
-      return peak(output.data, frame.width, frame.height);
+      const primary=peak(output.data, frame.width, frame.height);
+      if(!detailed) return primary;
+      return {primary,candidates:[...candidates,...alternatives(output.data,frame.width,frame.height)],preceding};
     } finally { input.dispose(); output?.dispose(); }
   }
 
@@ -116,7 +222,7 @@
         try { ball = await ort.InferenceSession.create(data.ball, {executionProviders:['wasm']}); }
         finally { if (inline) URL.revokeObjectURL(wasm); }
       } else if (data.action === 'ball') {
-        value = await detect(data.frame,data.t);
+        value = await detect(data.frame,data.t,data.detailed);
       } else if (data.action === 'table') {
         value = await tableMask(data.frame,data.model);
       } else throw Error('Unknown model operation');

@@ -146,3 +146,31 @@ test('native crop measurement recovers a resolvable diameter after an approximat
   assert.equal(measureDiameter(frame,1,2,5).diameterPx,null);
   assert.equal(measureDiameter(balls([{x:80,y:60,rx:8,ry:3}]),80,60,5).diameterPx,null);
 });
+
+test('finds all four painted outer edges on a warm green end-on table with a net and a misleading backdrop',()=>{
+  const painted=require('../dist/assets/video-table-lines.js');
+  const quad=[[57,245],[385,249],[280,154],[166,152]];
+  const frame=court(quad,[102,123,82]);
+  for(let y=0;y<frame.height;y++) for(let x=0;x<frame.width;x++){
+    const i=4*(y*frame.width+x);
+    if(y<144) frame.data.set([89,118,128,255],i);
+    if(y>=169 && y<=171 && x>=128 && x<=327) frame.data.set([241,244,229,255],i);
+    if(y<25 || y>272 || x<20 || x>416) frame.data.set([23,31,35,255],i);
+  }
+  const found=painted.detect(frame);
+  assert.ok(found);
+  for(const point of quad) assert.ok(found.corners.some(p=>dist(p,point)<4),JSON.stringify(found.corners));
+  // A picture clipped above the far edge has no four-corner calibration.
+  const clipped={width:frame.width,height:95,data:frame.data.slice(164*frame.width*4,259*frame.width*4)};
+  assert.equal(painted.detect(clipped),null);
+});
+
+test('confirms a stationary painted perimeter and discards it when its edges disappear',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const frame=court(nearView,[32,91,142]),quad=lines.detect(frame);
+  const ref=lines.reference(frame,quad);
+  assert.ok(ref && lines.stillVisible(frame,ref));
+  const moved=court(nearView.map(([x,y])=>[x+26,y-9]),[32,91,142]);
+  assert.equal(lines.stillVisible(moved,ref),false);
+  assert.equal(lines.stillVisible(image(440,287,()=>[88,123,120]),ref),false);
+});
