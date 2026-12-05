@@ -634,7 +634,7 @@
     decoder.muted=true;decoder.playsInline=true;decoder.preload='auto';decoder.playbackRate=.25;
     const seeds=records.flatMap(r=>r.points.filter(p=>p.manual && !p.excluded)).sort((a,b)=>a.t-b.t);
     const job={decoder,auto,start,stop,accepted:[],lastTime:-1,history:[],previous:null,
-      abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null,tracker:null,tableFailed:false};
+      abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null,tracker:null,tableFailed:false,classicBall:false};
     scan=job;enableControls();refreshEditor();paint();state('scanning');
     $('assist').hidden=true;$('auto').hidden=true;$('job').hidden=false;$('stop').disabled=false;
     $('progress').value=0;$('percent').textContent='0%';message('正在自动识别球台并跟踪乒乓球…');
@@ -673,7 +673,8 @@
           } catch {
             if(!current()) return;
             job.tableFailed=true;
-            aiStatus('ai','fallback','AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。');
+            if(job.classicBall) useClassic();
+            else aiStatus('ai','fallback','AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。');
           }
         }
         if(!next) next=observe(detector.detectTable(img));
@@ -689,7 +690,7 @@
       const seed=seeds[seedIndex], anchored=seed && Math.abs(seed.t-t)<=.002;
       let ball=null;
       const classic=()=>detector.detectBall(img,job.previous,{history:job.history,t});
-      if(job.tracker) {
+      if(job.tracker && !job.classicBall) {
         try {
           // Feed every frame, including hand-marked ones, into the temporal model.
           ball=await job.tracker.detect(img,t);
@@ -700,7 +701,7 @@
         if(!current()) return;
       }
       if(anchored) ball={x:seed.u/sx,y:seed.v/sy,radius:0};
-      else if(!job.tracker) ball=classic();
+      else if(!job.tracker || job.classicBall) ball=classic();
       else if(ball) {
         const nearby=classic();
         // The model supplies a centre only. Seed the independent disc measurement
@@ -740,20 +741,32 @@
         $('count').textContent=job.accepted.length+' 个观测点';
       }
     }
+    let inspectingPlayback=false;
     async function frame(now,meta) {
       if(scan!==job || job.finishing) return;
       timeout();
       const copy=snapshot(decoder);
-      try { await inspect(copy || decoder,copy ? copy.timestamp/1e6 : meta.mediaTime); }
+      const t=copy ? copy.timestamp/1e6 : meta.mediaTime;
+      inspectingPlayback=true;
+      try { await inspect(copy || decoder,t); }
       catch { finish(job,'error','无法读取视频帧，请尝试其他视频编码。'); }
-      finally { copy?.close(); }
-      if(current()) decoder.requestVideoFrameCallback(frame);
+      finally { inspectingPlayback=false;copy?.close(); }
+      if(!current()) return;
+      if(decoder.ended || t>=stop) finish(job);
+      else decoder.requestVideoFrameCallback(frame);
     }
     function play() {
       if(!current()) return;
-      if(job.tracker) useClassic('当前浏览器无法逐帧读取这段视频，本次分析已改用常规识别。');
       if(!decoder.requestVideoFrameCallback) {
+        aiStatus();
         finish(job,'error','当前浏览器仅支持手动标记；请使用支持逐帧时间戳的浏览器自动跟踪。');return;
+      }
+      // Presentation callbacks can skip frames. Only the temporal ball model
+      // requires a consecutive sequence; a table mask uses one captured frame.
+      if(job.tracker) {
+        job.classicBall=true;
+        if(job.tableFailed) useClassic('当前浏览器无法逐帧读取这段视频，本次分析已改用常规识别。');
+        else aiStatus('fallback','ai','当前浏览器无法逐帧读取这段视频，球心改用常规识别，球台继续使用 AI 辅助识别。');
       }
       decoder.requestVideoFrameCallback(frame);
       decoder.play().catch(()=>{if(scan===job) finish(job,'error','无法播放视频。');});
@@ -791,7 +804,7 @@
       if(resume>.0001) {decoder.addEventListener('seeked',inspectPaused,{once:true});decoder.currentTime=resume;}
       else inspectPaused();
     },{once:true});
-    decoder.addEventListener('ended',()=>finish(job),{once:true});
+    decoder.addEventListener('ended',()=>{if(!inspectingPlayback) finish(job);},{once:true});
     decoder.addEventListener('error',()=>finish(job,'error','视频解码失败，请使用浏览器支持的视频编码。'),{once:true});
     async function analyze() {
       if($('detector').value==='ai') {

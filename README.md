@@ -20,6 +20,8 @@ Choose **Detection method → AI-assisted detection** before importing a recordi
 
 On 24 sampled frames of the 1920 × 1080 recording `test_2`, the four corners from the combined multi-frame fit differed from our manual reference by 0.7, 1.0, 3.4 and 7.2 source pixels. On `test_3`, 14 of 24 AI proposals passed image-edge checks, rising to 19 usable proposals with the standard fallback. These are fixed-camera image-plane checks. [Manual corner reference](tests/validate-video-flight.cjs)
 
+将 30 秒的 `test_2` 整段导入桌面 Chrome，在 773 个有球标注帧上，AI 与常规识别分别有 745 帧和 426 帧的球心误差在 10 个原图像素以内。6 个无球标注帧中，两者分别有 4 帧和 1 帧误报。AI 模式得到 3.62 秒通过检查的三维球路。这段录像提供的是二维球心与事件标注。浏览器只能读取间隔画面时，仍可用 AI 识别台面，球心改用常规识别。
+
 The local sequential reader uses WebCodecs with Mediabunny 1.66.5. Other browser-supported codecs fall back to the native media element. The bundled reader includes the Input, BlobSource, CanvasSink, MP4, QTFF, WEBM and MATROSKA exports. [Corresponding Mediabunny source](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz) · [MPL 2.0 licence](dist/assets/Mediabunny-LICENSE.txt)
 
 Run the end-to-end synthetic check with Chrome installed. To reproduce the real-video holdout, download the test_2 annotation archive and provide its ball markup file. The holdout compares six image positions against a fit using seven other frames. [OpenTTGames data and annotations](https://lab.osai.ai/)

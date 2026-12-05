@@ -144,7 +144,40 @@ async function exercisePage() {
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }
 }
 
-async function main() {
+// Run the actual single-frame model and HTML media-element path in a fresh
+// browser; removing these APIs before Studio starts forces presentation callbacks.
+async function exercisePlaybackFallback() {
+  const get=id=>document.getElementById('vid-'+id);
+  const studio=document.getElementById('video-workspace');
+  try {
+    if(window.VideoDecoder || window.VideoFrame || !HTMLVideoElement.prototype.requestVideoFrameCallback)
+      throw Error('The browser did not enter the playback compatibility test');
+    let balls=0,tables=0;
+    const create=window.RubberVideoAI.create;
+    window.RubberVideoAI.create=async options=>{
+      const tracker=await create(options);
+      return {...tracker,
+        detect(...args){balls++;return tracker.detect(...args);},
+        async tableMask(...args){const mask=await tracker.tableMask(...args);tables++;return mask;}
+      };
+    };
+    document.getElementById('video-mode').click();
+    get('detector').value='ai';
+    get('detector').dispatchEvent(new Event('change',{bubbles:true}));
+    get('demo').click();
+    const deadline=performance.now()+45000;
+    while(!['complete','partial','error'].includes(studio.dataset.analysis)) {
+      if(performance.now()>deadline) throw Error('Playback analysis timed out');
+      await new Promise(resolve=>setTimeout(resolve,50));
+    }
+    const status=get('ai-status');
+    const report={analysis:studio.dataset.analysis,points:parseInt(get('count').textContent,10),
+      balls,tables,mode:status.dataset.mode,table:status.dataset.table,status:status.textContent};
+    await fetch('/result',{method:'POST',body:JSON.stringify(report)});
+  } catch(e) {await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})});}
+}
+
+async function main(playbackOnly=false) {
   const dist=path.resolve(__dirname,'../dist'),profile=await mkdtemp(path.join(os.tmpdir(),'rtl-video-'));
   let finish,fail;
   const result=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
@@ -178,7 +211,11 @@ async function main() {
       const file=path.resolve(dist,'.'+(uri==='/'?'/index.html':uri));
       if(!file.startsWith(dist+path.sep)) {res.writeHead(404).end();return;}
       let data=await readFile(file);
-      if(uri==='/') data=data.toString().replace('</body>','<script>window.addEventListener("load",'+exercisePage.toString()+')</script></body>');
+      if(uri==='/') {
+        const exercise=playbackOnly?exercisePlaybackFallback:exercisePage;
+        data=data.toString().replace('</body>','<script>window.addEventListener("load",'+exercise.toString()+')</script></body>');
+        if(playbackOnly) data=data.replace('<head>','<head><script>delete window.VideoDecoder;delete window.VideoFrame;</script>');
+      }
       const types={'.html':'text/html; charset=utf-8','.js':'application/javascript','.mjs':'application/javascript','.wasm':'application/wasm','.css':'text/css','.mp4':'video/mp4','.svg':'image/svg+xml'};
       res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'}).end(data);
     } catch {res.writeHead(404).end();}
@@ -194,6 +231,14 @@ async function main() {
   try {
     const r=await result;
     assert.ok(!r.error,r.error);
+    if(playbackOnly) {
+      assert.ok(['complete','partial'].includes(r.analysis),JSON.stringify(r));
+      assert.equal(r.mode,'fallback');assert.equal(r.table,'ai');
+      assert.match(r.status,/球心改用常规识别，球台继续使用 AI/);
+      assert.equal(r.balls,0);assert.ok(r.tables>0 && r.points>0,JSON.stringify(r));
+      console.log('Single-frame AI table detection during HTML video playback',r);
+      return;
+    }
     assert.equal(r.file.name,'training-clip.mp4');
     assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 fitted flight');
     assert.match(r.englishAI,/AI/i);
@@ -212,4 +257,4 @@ async function main() {
     await rm(profile,{recursive:true,force:true,maxRetries:4});
   }
 }
-main().catch(err=>{console.error(err);process.exitCode=1;});
+main().then(()=>main(true)).catch(err=>{console.error(err);process.exitCode=1;});

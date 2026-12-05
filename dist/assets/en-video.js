@@ -5,6 +5,7 @@ window.RubberI18n.add({
   'AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。':'The table model could not run. Standard detection is locating the table and AI is tracking the ball.',
   'AI 未能运行，本次分析已改用常规识别。':'AI could not run. This analysis is using standard detection.',
   '当前浏览器无法逐帧读取这段视频，本次分析已改用常规识别。':'This browser could not decode this video frame by frame. This analysis is using standard detection.',
+  '当前浏览器无法逐帧读取这段视频，球心改用常规识别，球台继续使用 AI 辅助识别。':'This browser cannot read every frame of this video. Standard detection tracks the ball and AI assists with the table.',
   '正在识别当前帧的球台…':'Detecting the table in this frame…',
   'AI 球台识别不可用，已使用常规方法识别四角。':'AI table detection was unavailable. Standard detection found the four corners.',
   'AI 球台识别不可用，请手动标四角。':'AI table detection was unavailable. Mark the four corners manually.',
