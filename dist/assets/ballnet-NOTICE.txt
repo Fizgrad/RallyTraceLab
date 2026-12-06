@@ -1,13 +1,31 @@
-RallyTrace Lab — BallNet
-This frozen three-frame ball-centre heatmap model was trained for RallyTrace Lab.
-Its training and validation recordings are game_1 and game_3 from the OSAI
-OpenTTGames dataset, by Roman Voeikov, Nikolay Falaleev and Ruslan Baikulov.
-The source dataset is distributed under CC BY-NC-SA 4.0. The included model
-weights are provided for non-commercial use under CC BY-NC-SA 4.0.
+RallyTrace Lab — three-frame ball-centre heatmap network
 
-Dataset and attribution: https://lab.osai.ai/
-License: https://creativecommons.org/licenses/by-nc-sa/4.0/
-Paper: https://arxiv.org/abs/2004.09927
-Input: three 480 by 270 grayscale uint8 frames in presentation order.
-Output: current-frame ball-centre heatmap logits, evaluated at the frozen
-score threshold 0.46. Scores are not calibrated visibility probabilities.
+The deployed model is a lightweight convolutional network with a two-layer
+motion/image stem and four depthwise-separable residual blocks. The inputs are
+three 480 by 270 grayscale uint8 exposures in presentation order. The output
+contains 240 by 135 current-frame localization logits. An additive constant
+in the ONNX graph maps the validation-selected score cutoff of 0.85 to the
+browser cutoff of 0.46. These scores have no calibrated probability meaning.
+ONNX SHA-256: b4985d2466df46fb6612cce088ac879d7200db128f6d4620dd715c0fbf01b674
+
+OpenTTGames, by Roman Voeikov, Nikolay Falaleev and Ruslan Baikulov.
+Training videos: game_1, game_2. Validation: game_3. Partial coordinate
+annotations were excluded. The dataset is distributed under CC BY-NC-SA 4.0.
+https://lab.osai.ai/
+https://arxiv.org/abs/2004.09927
+https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+Ping-Pong Ball Detection Dual-Camera Dataset, by bryce301best, CC BY 4.0.
+Training included 279 labelled triplets from the Gemini2 training split of
+revision 6a3c1063ba8c4a1f53d7b5effbdc57a0f2cc031c. JPEGs were converted
+to grayscale and resized, and bounding boxes were converted to ball centres.
+https://huggingface.co/datasets/bryce301best/pingpong-ball-dual-camera
+https://creativecommons.org/licenses/by/4.0/
+
+Training added defocus/motion-blurred synthetic balls, brightness variation and
+horizontal flips to the source training material. The distributed model weights
+are provided for non-commercial use under CC BY-NC-SA 4.0.
+
+Optional original network (ballnet-original.onnx): the previous 18,593-parameter
+dilated convolutional model, trained on OpenTTGames game_1 and validated on
+game_3. The distributed weights use the same CC BY-NC-SA 4.0 terms.

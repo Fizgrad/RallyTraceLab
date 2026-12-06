@@ -37,15 +37,19 @@
       if(!track || !await track.canDecode() || signal.aborted) return false;
       if(await track.getDisplayWidth()!==video.videoWidth || await track.getDisplayHeight()!==video.videoHeight) return false;
       const first=await track.getFirstTimestamp();
-      const offset=origin-first;
+      // Stream-copy edits can retain an earlier keyframe with negative PTS.
+      // The video element starts at the edit, while the decoder needs that
+      // earlier keyframe only as a dependency for the first visible picture.
+      const visibleFirst=Math.max(0,first), offset=origin-visibleFirst;
       const sink=new CanvasSink(track,{poolSize:1});
       let yielded=false, lastYield=performance.now();
-      for await(const frame of sink.canvases(Math.max(first,start-offset-.00001), stop-offset+.00001)) {
+      for await(const frame of sink.canvases(Math.max(visibleFirst,start-offset-.00001), stop-offset+.00001)) {
         if(signal.aborted) return false;
+        if(frame.timestamp+frame.duration<=visibleFirst) continue;
         // CanvasSink recycles this canvas for the next frame. Hold it until
         // the consumer has finished inference and any native-size measurement.
         inspecting=true;
-        await inspect(frame.canvas,frame.timestamp+offset);
+        await inspect(frame.canvas,Math.max(visibleFirst,frame.timestamp)+offset);
         inspecting=false;
         if(signal.aborted) return false;
         yielded=true;

@@ -97,6 +97,20 @@ test('independently sampled small-ball recordings preserve the original neural c
   assert.ok(result.every(p=>p.x===primary.x && p.y===primary.y));
 });
 
+test('a low-rate clip suppresses isolated flashes and jitter on a stationary marking',()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  const rows=Array.from({length:30},(_,i)=>{
+    const flash=i===2 || (i>=7 && i<15);
+    const moving=i>=19 && i<=26;
+    if(!flash && !moving) return {t:i/25,primary:null,candidates:[]};
+    const x=moving ? 45+8*(i-19) : (i===2 ? 180 : 120+i%2);
+    const primary={x,y:80,confidence:.94};
+    return {t:i/25,primary,candidates:[primary,{x,y:80,appearance:96,radius:4}]};
+  });
+  const observed=resolve(rows,320);
+  assert.deepEqual(observed.map(p=>Math.round(p.t*25)),[19,20,21,22,23,24,25,26]);
+});
+
 test('native diameter uses opposed image edges and rejects elongated or low-contrast candidates',()=>{
   const {discSize}=require('../dist/assets/video-ball-path.js');
   function image(rx,ry,contrast) {

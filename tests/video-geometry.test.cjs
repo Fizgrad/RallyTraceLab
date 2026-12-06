@@ -193,3 +193,117 @@ test('noisy side-view calibration refits pose in pixel space',()=>{
   assert.ok(cal.camera.rmsPx<3 && cal.camera.focalRelativeSigma<.12);
   assert.ok(dist(G.project(cal,[.7,.17,.23]),cam.pixel([.7,.17,.23]))<5);
 });
+
+test('ray-depth preview interpolates compatible ball outlines in a short, strictly unresolved flight',()=>{
+  const cam=realCamera();
+  const truth=track(cam,[-.8,-.1,.45],[3.4,.5,1.1],.015,8);
+  const obs=truth.map((o,i)=>i===1 || i===6 ? o : {t:o.t,u:o.u,v:o.v});
+  const approximate=G.estimateFlight(cam.cal,obs);
+  assert.equal(approximate.model,'ray-depth-estimate');
+  assert.equal(approximate.depthSource,'optical');
+  assert.equal(approximate.opticalAnchors,2);
+  assert.equal(approximate.heldDepthSamples,2);
+  assert.equal(approximate.samples.length,obs.length);
+  assert.ok(dist(approximate.samples[4].p,truth[4].p)<.035);
+  approximate.samples.forEach(({t,p,v},i)=>{
+    near(t,obs[i].t,1e-10);
+    assert.ok(dist(G.project(cam.cal,p),[obs[i].u,obs[i].v])<1e-6);
+    assert.equal(v,undefined);
+  });
+});
+
+test('a centre-only preview exposes its table-centre depth assumption without claiming a strict fit',()=>{
+  const cam=realCamera(), obs=track(cam,[-.8,-.1,.4],[4,.3,1],.015,4)
+    .map(({t,u,v})=>({t,u,v}));
+  assert.equal(G.fitFlight(cam.cal,obs).ok,false);
+  const a=G.estimateFlight(cam.cal,obs);
+  assert.equal(a.depthSource,'table-reference');
+  assert.equal(a.assumedDepth,true);
+  for(const [i,{p}] of a.samples.entries()) assert.ok(dist(G.project(cam.cal,p),[obs[i].u,obs[i].v])<1e-7);
+  assert.equal(a.spin,null);
+  assert.equal(G.estimateFlight({plane:cam.cal.plane},obs).ok,false);
+});
+
+test('a probable bounce uses the finite table face and retains its inferred flag',()=>{
+  const cam=realCamera(),arr=track(cam,[-.7,-.1,.02],[4,.4,2],.015,6);
+  const obs=arr.map(({u,v,t})=>({u,v,t}));
+  Object.assign(obs[0],{event:'bounce',inferred:true});
+  const run=G.estimateFlight(cam.cal,obs);
+  assert.equal(run.depthSource,'contact');
+  assert.equal(run.inferredContacts,1);
+  near(run.samples[0].p[2],.02,1e-7);
+  const outside=cam.pixel([-3,.4,.02]);
+  const bad=G.estimateFlight(cam.cal,[{...obs[0],u:outside[0],v:outside[1]},...obs.slice(1)]);
+  assert.equal(bad.contactAnchors,0);
+  assert.equal(bad.rejectedContacts,1);
+  assert.equal(bad.depthSource,'table-reference');
+  const measured=arr.map((o,i)=>i===0?{...o,event:'bounce'}:obs[i]);
+  const shared=G.estimateFlight(cam.cal,measured);
+  assert.equal(shared.availableOpticalAnchors,1);
+  assert.equal(shared.opticalAnchors,0);
+  assert.equal(shared.depthSource,'contact');
+});
+
+test('estimation preserves event boundaries, measured timestamps and duplicate exposure handling',()=>{
+  const cam=realCamera(), obs=track(cam,[-.8,-.1,.4],[3,.4,1],.015,7);
+  for(const change of [{event:'hit'},{event:'bounce'},{excluded:true}]) {
+    const dirty=obs.map((o,i)=>i===3?{...o,...change}:o);
+    assert.equal(G.estimateFlight(cam.cal,dirty).reason,'split-flight');
+  }
+  const gap=obs.map((o,i)=>({...o,t:o.t+(i>2?.7:0)}));
+  assert.equal(G.estimateFlight(cam.cal,gap).reason,'split-flight');
+  const times=obs.map(o=>o.t);
+  const duplicated=[...obs.slice(0,2),{...obs[1],t:obs[1].t+.005,duplicateExposure:true},...obs.slice(2)];
+  assert.deepEqual(G.estimateFlight(cam.cal,duplicated).samples.map(s=>s.t),times);
+  assert.equal(G.estimateFlight(cam.cal,[]).reason,'short-track');
+});
+
+test('one spurious ball diameter does not dominate six mutually compatible depth anchors',()=>{
+  const cam=realCamera(), obs=track(cam,[-.8,-.1,.45],[3,.4,1],.015,7);
+  const corrupt=obs.map((o,i)=>i===3?{...o,diameterPx:o.diameterPx*1.8}:o);
+  const est=G.estimateFlight(cam.cal,corrupt);
+  assert.equal(est.opticalAnchors,7);
+  assert.ok(dist(est.samples[3].p,obs[3].p)<.10);
+});
+
+test('a common observed turn has one depth bracketed by actual silhouettes on its two arms',()=>{
+  const cam=realCamera(), source=track(cam,[-.88,-.1,.6],[5.6,.4,1.1],.02,9);
+  const obs=source.map((o,i)=>i===1 || i===7 ? o : {t:o.t,u:o.u,v:o.v});
+  const groups=[obs.slice(0,5),obs.slice(4)];
+  const raw=groups.map(g=>G.estimateFlight(cam.cal,g));
+  assert.ok(dist(raw[0].samples.at(-1).p,raw[1].samples[0].p)>.1);
+  const aligned=G.alignFlightEstimates(cam.cal,groups,[],raw);
+  assert.deepEqual(aligned[0].samples.at(-1).p,aligned[1].samples[0].p);
+  assert.equal(aligned[0].sharedDepthAnchors[0].source,'bracketed');
+  assert.deepEqual(aligned[0].samples[1].p,raw[0].samples[1].p);
+  assert.deepEqual(aligned[1].samples[3].p,raw[1].samples[3].p);
+  for(const [i,a] of aligned.entries()) {
+    for(const [j,s] of a.samples.entries()) {
+      const o=groups[i][j];
+      assert.ok(dist(G.project(cam.cal,s.p),[o.u,o.v])<1e-6);
+    }
+  }
+  assert.ok(dist(aligned[0].samples.at(-1).p,source[4].p)<.04);
+});
+
+test('shared-depth alignment preserves real time gaps and distinct observations',()=>{
+  const cam=realCamera(),obs=track(cam,[-.7,-.1,.5],[4,.4,.8],.02,9);
+  for(const groups of [[obs.slice(0,4),obs.slice(5)],
+    [obs.slice(0,5),[{...obs[4],u:obs[4].u+12},...obs.slice(5)]]]) {
+    const a=groups.map(g=>G.estimateFlight(cam.cal,g));
+    assert.deepEqual(G.alignFlightEstimates(cam.cal,groups,[],a),a);
+  }
+});
+
+test('an estimate joins a compatible strict endpoint without modifying the physical flight',()=>{
+  const cam=realCamera(),source=track(cam,[-.8,-.1,.5],[4,.7,.8],.02,9);
+  const obs=source.map(({t,u,v})=>({t,u,v})),groups=[obs.slice(0,5),obs.slice(4)];
+  const fit={model:'gravity-drag-no-spin',samples:source.slice(0,5).map(({t,p})=>({t,p}))};
+  const original=JSON.stringify(fit),approx=G.estimateFlight(cam.cal,groups[1]);
+  const [joined]=G.alignFlightEstimates(cam.cal,groups,[fit],[approx]);
+  assert.equal(joined.sharedDepthAnchors[0].source,'strict');
+  assert.deepEqual(joined.samples[0].p,fit.samples.at(-1).p);
+  assert.equal(JSON.stringify(fit),original);
+  const bad={...fit,samples:fit.samples.map(s=>({...s,p:add(s.p,[0,1,0])}))};
+  assert.deepEqual(G.alignFlightEstimates(cam.cal,groups,[bad],[approx]),[approx]);
+});

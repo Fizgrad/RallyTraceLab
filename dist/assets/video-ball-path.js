@@ -31,6 +31,45 @@
     return list;
   }
 
+  // At tutorial frame rates a single flash, stationary logo or moving highlight
+  // can resemble a ball. Look for a locally consistent run of measured centres.
+  function hasMotionSupport(frames, points, index, width) {
+    const point=points[index], t=frames[index].t;
+    const run=[{point,t}];
+    const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+    for(const direction of [-1,1]) {
+      let last=point, lastTime=t, gaps=0;
+      for(let j=index+direction;frames[j] && Math.abs(j-index)<=5;j+=direction) {
+        const next=points[j], nextTime=frames[j].t, dt=Math.abs(nextTime-lastTime);
+        if(dt>.15 || Math.abs(nextTime-t)>.25) break;
+        if(!next) {
+          if(++gaps>=2) break;
+          continue;
+        }
+        if(distance(last,next)>width*(.010+2.65*dt)) break;
+        run.push({point:next,t:nextTime});
+        last=next; lastTime=nextTime; gaps=0;
+      }
+    }
+    if(run.length<3) return false;
+    run.sort((a,b)=>a.t-b.t);
+    const radius=point.radius || width*.003;
+    const travelFromPoint=Math.max(...run.map(sample=>distance(sample.point,point)));
+    if(travelFromPoint<Math.max(width*.009,1.4*radius)) return false;
+    // Motion blobs alone also follow knuckles and lettering. Without a network
+    // detection on this track, require a longer independently visible passage.
+    const corroborated=run.some(sample=>sample.point.confidence>=.46);
+    if(!corroborated && (run.at(-1).t-run[0].t<.08 || travelFromPoint<Math.max(width*.04,5*radius))) return false;
+    for(let j=1;j<run.length-1;j++) {
+      const a=run[j-1],b=run[j],c=run[j+1], ratio=(c.t-b.t)/(b.t-a.t);
+      const err=Math.hypot(c.point.x-b.point.x-ratio*(b.point.x-a.point.x),
+                           c.point.y-b.point.y-ratio*(b.point.y-a.point.y));
+      const travel=distance(b.point,c.point)+ratio*distance(a.point,b.point);
+      if(err<Math.max(width*.005,radius)+.4*travel) return true;
+    }
+    return false;
+  }
+
   // Trace the best sequence, including an explicit gap. A gap emits no point.
   // A second-order motion penalty can be exceeded at a bounce or racket contact.
   function resolve(rows,width) {
@@ -106,6 +145,7 @@
       const enhanced=lowRate || repeats>=Math.ceil((last-first)*.27) || largeDiscs>=Math.ceil((last-first)*.55);
       const p=enhanced?chosen[i]:frame.original;
       if(!p || (!p.primary && !(p.appearance>=22) && !(p.confidence>=.46))) continue;
+      if(lowRate && !hasMotionSupport(frames,chosen,i,width)) continue;
       path.push({...p,t:frame.t});
       for(const t of frame.copies) path.push({...p,t,duplicateExposure:true});
     }

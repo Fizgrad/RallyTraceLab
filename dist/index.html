@@ -238,7 +238,7 @@
   </section>
   <section id="video-workspace" data-analysis="idle" hidden aria-labelledby="vid-heading">
     <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动识别球台、跟踪乒乓球并重建飞行轨迹。</p></div>
-      <div class="vid-tools"><label for="vid-detector">识别方式</label><select id="vid-detector"><option value="ai" selected>AI 辅助识别</option><option value="classic">常规识别</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
+      <div class="vid-tools"><label for="vid-detector">识别方式</label><select id="vid-detector"><option value="ai" selected>AI 辅助识别</option><option value="ai-original">AI 辅助识别（原版球心网络）</option><option value="classic">常规识别</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
     </div>
     <p class="vid-message" id="vid-message" role="status">选择本地视频即可开始，视频只在本机处理。</p>
     <output id="vid-ai-status" aria-live="polite" hidden></output>
@@ -252,7 +252,7 @@
         <div class="vid-under"><label>跳至（s） <input id="vid-time" type="number" min="0" step="0.001" value="0.000"></label><button id="vid-zoom" aria-pressed="false">局部放大 4×</button></div>
       </section>
       <section class="panel vid-virtual"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-cube"/></svg></span>三维回放</h2><select id="vid-view" aria-label="球台视角"><option value="perspective">透视</option><option value="top">俯视</option><option value="side">侧视</option></select></div>
-        <canvas id="vid-scene" width="800" height="450" tabindex="0" aria-label="重建轨迹，可拖动旋转视角"></canvas><div class="vid-under"><span>青线为拟合轨迹，紫点为单帧球径定位，橙色编号为落台位置。</span><span>拖动旋转 · 滚轮缩放</span><button id="vid-reset-view">重置视角</button></div>
+        <canvas id="vid-scene" width="800" height="450" tabindex="0" aria-label="重建轨迹，可拖动旋转视角"></canvas><div class="vid-under"><span>青色实线为物理拟合，玫红虚线为估计球路，紫点为球径定位，橙色编号为落台。</span><span>拖动旋转 · 滚轮缩放</span><button id="vid-reset-view">重置视角</button></div>
       </section>
     </div>
     <section class="panel vid-card vid-results"><div class="vid-results-head"><h2>当前帧测量</h2><output id="vid-fit"></output></div>

@@ -28,7 +28,7 @@
   let cornerProbe=null;
   function state(value) {workspace.dataset.analysis=value;}
   function emptyShot(start,end) {
-    return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],bounces:[],optical:[],
+    return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],estimates:[],bounces:[],optical:[],
       events:new Map(),paths:[],excluded:new Set(),reason:'',manualCamera:false};
   }
   function lowerBound(list,t) {
@@ -90,7 +90,7 @@
     record.events=new Map(analysis.events.map(p=>[p.t,p]));
     for(const p of included) if(p.manual && p.event!=='flight') record.events.set(p.t,p);
     record.excluded=new Set([...analysis.excluded,...points.filter(p=>p.excluded)]);
-    record.fits=[];record.bounces=[];record.optical=[];record.reason='';
+    record.fits=[];record.estimates=[];record.bounces=[];record.optical=[];record.reason='';
     if(cal?.camera) for(const point of included) {
       if(point.duplicateExposure || record.excluded.has(point) || !point.diameterPx) continue;
       const sample=geometry.sizePosition(cal,point);
@@ -108,8 +108,13 @@
         .map(o=>({...o,bounce:o.event==='bounce'}));
       const result=geometry.fitFlight(cal,obs);
       if(result.ok) record.fits.push(result);
-      else record.reason=result.reason;
+      else {
+        record.reason=result.reason;
+        const estimate=geometry.estimateFlight(cal,group);
+        if(estimate.ok) record.estimates.push(estimate);
+      }
     }
+    if(record.estimates.length) record.estimates=geometry.alignFlightEstimates(cal,analysis.groups,record.fits,record.estimates);
   }
   function showCalibration() {
     if(cal?.camera) {
@@ -125,9 +130,9 @@
     $('focal').value=record.focal;
     if(changed) { $('from').value=number(shotStart,3);$('to').value=number(Math.min(sourceDuration||0,shotEnd),3); }
     showCalibration();
-    replay.setData({segments:fits.map(f=>f.samples),bounces,optical:record.optical});
+    replay.setData({segments:fits.map(f=>f.samples),estimatedSegments:record.estimates.map(f=>f.samples),bounces,optical:record.optical});
     const reason=!fits.length && record.reason ? ' · '+(reasons[record.reason]||'无法拟合该段。') : '';
-    $('fit').textContent=fits.length+' 段三维轨迹'+reason;
+    $('fit').textContent=fits.length+' 段物理拟合'+(record.estimates.length?' · '+record.estimates.length+' 段估计球路':reason);
     $('count').textContent=points.length+' 个观测点';
     $('landing').textContent=bounces.map(b=>(b.inferred?'推断落台':'标注落台')+' '+number(b.t,3)+' s · X / Y = '+
       b.p.slice(0,2).map(v=>number(v)).join(' / ')+' m').join('  |  ');
@@ -146,13 +151,23 @@
   }
   function listFlights() {
     const options=[];
-    for(const r of records) for(const f of r.fits) {
+    for(const r of records) for(const f of [...r.fits,...r.estimates].sort((a,b)=>a.samples[0].t-b.samples[0].t)) {
       const start=f.samples[0].t,end=f.samples.at(-1).t;
-      options.push(new Option(number(start,3)+' – '+number(end,3)+' s',start+' '+end));
+      const label=f.depthSource ? estimateLabel(f) : '物理拟合';
+      options.push(new Option(number(start,3)+' – '+number(end,3)+' s · '+label,start+' '+end));
     }
     $('flights').replaceChildren(...options);$('picks').hidden=!options.length;
     const coverage=records.reduce((n,r)=>n+r.fits.reduce((s,f)=>s+f.duration,0),0);
-    $('coverage').textContent=analyzed>0?'已分析 '+number(analyzed,2)+' s · 三维球路覆盖 '+number(coverage,2)+' s':'';
+    const estimated=records.reduce((n,r)=>n+r.estimates.reduce((s,f)=>s+f.duration,0),0);
+    $('coverage').textContent=analyzed>0?'已分析 '+number(analyzed,2)+' s · 物理拟合覆盖 '+number(coverage,2)+' s'+
+      (estimated?' · 估计球路覆盖 '+number(estimated,2)+' s':''):'';
+  }
+  function estimateLabel(estimate) {
+    if(estimate.assumedDepth && estimate.sharedDepthAnchors?.length) return '估计球路（相邻段与台心参考）';
+    if(estimate.inferredContacts) return estimate.depthSource==='optical-and-contact'?
+      '估计球路（球径与推断落台）':'估计球路（推断落台）';
+    return {'optical-and-contact':'估计球路（球径与落台）',optical:'估计球路（球径）',
+      contact:'估计球路（落台）','table-reference':'估计球路（假设台心深度）'}[estimate.depthSource] || '估计球路';
   }
   function fit() {
     if(!active) return;
@@ -193,16 +208,16 @@
   async function detectCorners() {
     markMode('');
     if(!ready || scan) return;
-    if($('detector').value==='ai') player.pause();
+    if($('detector').value!=='classic') player.pause();
     const {frame,sx,sy}=capture(player);
     let result=null,mask=null,failed=false;
-    if($('detector').value==='ai') {
+    if($('detector').value!=='classic') {
       const task=new AbortController(), record=active, time=player.currentTime;
       cornerProbe=task;
       message('正在识别当前帧的球台…');
       let tracker;
       try {
-        tracker=await window.RubberVideoAI.create({signal:task.signal});
+        tracker=await window.RubberVideoAI.create({signal:task.signal,originalBallModel:$('detector').value==='ai-original'});
         if(!task.signal.aborted) {
           mask=await tracker.tableMask(frame);
           result=detector.tableFromMask(frame,mask);
@@ -284,7 +299,9 @@
     const range=o && !excluded && geometry.sizePosition(cal,o);
     write('range',range?.ok?number(range.range)+' m ('+number(range.rangeMin)+'–'+number(range.rangeMax)+')':'—');
     const f=fits.find(f=>t>=f.samples[0].t-.00001 && t<=f.samples.at(-1).t+.00001);
-    if(f && $('flights').options.length && document.activeElement!==$('flights')) $('flights').value=f.samples[0].t+' '+f.samples.at(-1).t;
+    const visibleFlight=f || active?.estimates.find(e=>t>=e.samples[0].t && t<=e.samples.at(-1).t);
+    if(visibleFlight && $('flights').options.length && document.activeElement!==$('flights'))
+      $('flights').value=visibleFlight.samples[0].t+' '+visibleFlight.samples.at(-1).t;
     const samples=f?.samples;
     let s=null;
     if(samples) {
@@ -624,11 +641,11 @@
       active.points=applyOverrides(keep.sort((a,b)=>a.t-b.t),active.start,active.end);
       reconstruct(active);
     }
-    const first=job.auto?records.find(r=>r.fits.length):active;
+    const first=job.auto?(records.find(r=>r.fits.length) || records.find(r=>r.estimates.length)):active;
     const record=first || records.reduce((best,r)=>r.points.length>best.points.length?r:best,records[0]);
     if(result==='complete') {$('progress').value=1;$('percent').textContent='100%';}
     clearScan();showShot(record);listFlights();
-    const flight=record.fits[0];
+    const flight=record.fits[0] || record.estimates[0];
     const t=flight ? (flight.samples[0].t+flight.samples.at(-1).t)/2 :
       record.points[0]?.t ?? record.cameraTime ?? record.start;
     if(ready) seek(Math.max(0,Math.min(t+.0001,sourceDuration)));
@@ -641,6 +658,7 @@
       message(!record.cal?.camera ? (record.points.length?
         '已跟踪球心。球台标定不足，展开手动校正补标台角或网点。':
         '未识别到可重建的球路，请核对台面和球是否清晰。') :
+        record.estimates.length?'右侧玫红虚线为估计球路。选择一段可回放并查看深度依据。':
         record.optical.length?'紫点显示由球径估计的三维位置。连续飞行轨迹的拟合证据不足。':record.points.length?'已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'没有找到球，请检查画面或手动标记。');
     } else {
       state(result);message(notice || '分析已停止，已保留处理完成的观测。');
@@ -867,10 +885,10 @@
     decoder.addEventListener('ended',()=>{if(!inspectingPlayback) finish(job);},{once:true});
     decoder.addEventListener('error',()=>finish(job,'error','视频解码失败，请使用浏览器支持的视频编码。'),{once:true});
     async function analyze() {
-      if($('detector').value==='ai') {
+      if($('detector').value!=='classic') {
         aiStatus('loading','','正在加载本机 AI 识别模型…');
         try {
-          const tracker=await window.RubberVideoAI.create({signal:job.abort.signal});
+          const tracker=await window.RubberVideoAI.create({signal:job.abort.signal,originalBallModel:$('detector').value==='ai-original'});
           if(!current()) {tracker.close();return;}
           job.tracker=tracker;
           aiStatus('ai','ai','AI 正在识别球台和球心，台面轮廓不清时会尝试常规识别。');

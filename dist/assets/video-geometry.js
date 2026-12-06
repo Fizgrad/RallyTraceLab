@@ -434,7 +434,195 @@
       model:'gravity-drag-no-spin',spin:null};
   }
 
-  const api={calibrate,tablePoint,project,atHeight,sizePosition,fitFlight};
+  // The playing surface and floor are one-sided geometric limits; touching this
+  // limit during depth estimation does not establish a bounce.
+  function limitToSurface(cal,o,p) {
+    const aboveTable=Math.abs(p[0])<=L && Math.abs(p[1])<=W;
+    const lowerBound=aboveTable ? P.R : P.R-P.TABLE.height;
+    return p[2]<lowerBound-1e-6 ? atHeight(cal,[o.u,o.v],lowerBound) : p;
+  }
+
+  // This reconstruction has one unknown per centre: depth along the calibrated
+  // projection ray. It makes no claim about velocity, flight time, spin or drag.
+  function estimateFlight(cal, observations) {
+    if(!cal?.camera) return failure('camera');
+    if(!Array.isArray(observations) || observations.some((o,i)=>
+      !o || ![o.t,o.u,o.v].every(finite) || (i>0 && o.t<=observations[i-1].t)))
+      return failure('observations');
+    const points=observations.filter(o=>!o.duplicateExposure || o.manual || o.eventOverride ||
+      o.event==='bounce' || o.event==='hit');
+    if(points.length<2) return failure('short-track');
+    // analyze() supplies single-camera groups already split at impulses, gaps and
+    // outliers. Check contact and gap invariants for callers outside that pipeline.
+    if(points.some((o,i)=>o.excluded || (i && o.t-points[i-1].t>.15)) ||
+       points.slice(1,-1).some(o=>o.bounce || o.event==='bounce' || o.event==='hit'))
+      return failure('split-flight');
+    const camera=cal.camera, center=camera.center, forward=camera.axes.map(axis=>axis[2]);
+    const knots=[], contacts=new Map(), rays=[];
+    let opticalAnchors=0, availableOpticalAnchors=0, contactAnchors=0, inferredContacts=0, rejectedContacts=0;
+    for(const o of points) {
+      const uv=[o.u,o.v], direction=ray(camera,uv), cosine=dot(direction,forward);
+      if(!(cosine>0)) return failure('camera');
+      rays.push(scale(direction,1/cosine));
+      const optical=sizePosition(cal,o);
+      if(optical.ok) availableOpticalAnchors++;
+      if(o.bounce || o.event==='bounce') {
+        const p=atHeight(cal,uv,P.R);
+        if(p && Math.abs(p[0])<=L+P.R && Math.abs(p[1])<=W+P.R) {
+          const z=dot(minus(p,center),forward);
+          contacts.set(o.t,z);
+          knots.push({t:o.t,z,sigma:.015});
+          contactAnchors++;
+          if(o.inferred) inferredContacts++;
+          continue;
+        }
+        rejectedContacts++;
+      }
+      if(optical.ok) {
+        knots.push({t:o.t,z:dot(minus(optical.p,center),forward),sigma:Math.max(.015,optical.sigmaRange*cosine)});
+        opticalAnchors++;
+      }
+    }
+
+    // An affine change in optical-axis depth is a mild local smoothness prior.
+    // A median slope initializes robust reweighting so one poor ball silhouette
+    // need not bend an otherwise straight approach. The observed pixel always
+    // sets the ray; smoothing the depth cannot shift the path in the image.
+    let cursor=0;
+    function localDepth(time) {
+      if(!knots.length) return camera.translation[2]; // plane through the table centre
+      if(knots.length===1) return knots[0].z;
+      const t=Math.max(knots[0].t,Math.min(knots.at(-1).t,time));
+      while(cursor<knots.length-1 && knots[cursor].t<t) cursor++;
+      const start=Math.max(0,Math.min(knots.length-7,cursor-3));
+      const local=knots.slice(start,start+7);
+      const slopes=[];
+      for(let i=0;i<local.length;i++) for(let j=0;j<i;j++)
+        slopes.push((local[i].z-local[j].z)/(local[i].t-local[j].t));
+      let slope=median(slopes), z=median(local.map(k=>k.z-(k.t-t)*slope));
+      const span=Math.max(.02,...local.map(k=>Math.abs(k.t-t)));
+      for(let iter=0;iter<2;iter++) {
+        let w=0, wt=0, wz=0, wtt=0, wtz=0;
+        for(const k of local) {
+          const dt=k.t-t;
+          const residual=(k.z-z-dt*slope)/k.sigma;
+          // A finite distance kernel allows the end intervals to use both anchors.
+          const weight=1/((1+4*(dt/span)**2)*(k.sigma*k.sigma)*(1+(residual/2.5)**2));
+          w+=weight;wt+=weight*dt;wz+=weight*k.z;wtt+=weight*dt*dt;wtz+=weight*dt*k.z;
+        }
+        const den=w*wtt-wt*wt;
+        if(!(den>1e-15*w*w)) break;
+        slope=(w*wtz-wt*wz)/den;
+        z=(wz-slope*wt)/w;
+      }
+      // Holding the nearest supported depth at the ends avoids extrapolating a
+      // noisy diameter trend. A local line has no evidence to overshoot its anchors.
+      return Math.max(Math.min(...local.map(k=>k.z)),Math.min(Math.max(...local.map(k=>k.z)),z));
+    }
+
+    const samples=[];
+    let heldDepthSamples=0, surfaceLimitedSamples=0;
+    for(const [i,o] of points.entries()) {
+      const axis=rays[i], z=contacts.get(o.t) ?? localDepth(o.t);
+      if(!(finite(z)&&z>0)) return failure('weak-depth');
+      const projected=plus(center,scale(axis,z)),p=limitToSurface(cal,o,projected);
+      if(!p?.every(finite)) return failure('weak-depth');
+      const surfaceLimited=p!==projected;
+      if(surfaceLimited) surfaceLimitedSamples++;
+      if(knots.length && (o.t<knots[0].t || o.t>knots.at(-1).t)) heldDepthSamples++;
+      samples.push({t:o.t,p,surfaceLimited});
+    }
+    const depthSource=opticalAnchors ? (contactAnchors?'optical-and-contact':'optical') :
+      (contactAnchors?'contact':'table-reference');
+    return {ok:true,model:'ray-depth-estimate',depthSource,opticalAnchors,availableOpticalAnchors,contactAnchors,
+      inferredContacts,rejectedContacts,assumedDepth:!knots.length,heldDepthSamples,surfaceLimitedSamples,samples,
+      duration:points.at(-1).t-points[0].t,spin:null};
+  }
+
+  // Only reconcile endpoints that are the same image observation in one camera
+  // record. The measured table contact or ball size constrains its depth; if
+  // neither exists, the nearest actual depth anchors can bracket the boundary.
+  function alignFlightEstimates(cal,groups,fits,estimates) {
+    if(!cal?.camera || !estimates?.length || groups.length<2) return estimates || [];
+    const c=cal.camera,forward=c.axes.map(axis=>axis[2]);
+    const depth=p=>dot(minus(p,c.center),forward);
+    const onRay=(o,z)=>{
+      const d=ray(c,[o.u,o.v]);
+      return plus(c.center,scale(d,z/dot(d,forward)));
+    };
+    const reading=o=>{
+      if(o.bounce || o.event==='bounce') {
+        const p=atHeight(cal,[o.u,o.v],P.R);
+        if(p && Math.abs(p[0])<=L+P.R && Math.abs(p[1])<=W+P.R) return {p,t:o.t,source:'contact'};
+      }
+      const s=sizePosition(cal,o);
+      return s.ok ? {p:onRay(o,depth(s.p)),t:o.t,source:'optical'} : null;
+    };
+    const key=(a,b)=>a.toFixed(8)+'/'+b.toFixed(8);
+    const byRange=new Map([...fits,...estimates].map(f=>[key(f.samples[0].t,f.samples.at(-1).t),f]));
+    const arms=groups.filter(g=>g.length>=2).map(g=>({g,
+      result:byRange.get(key(g[0].t,g.at(-1).t)),readings:g.map(reading),joins:[]}));
+    for(let i=1;i<arms.length;i++) {
+      const a=arms[i-1],b=arms[i],o=a.g.at(-1),next=b.g[0];
+      if(!a.result || !b.result || o.t!==next.t || o.u!==next.u || o.v!==next.v) continue;
+      const aEst=a.result.model==='ray-depth-estimate', bEst=b.result.model==='ray-depth-estimate';
+      if(!aEst && !bEst) continue;
+      let join;
+      if(!aEst || !bEst) {
+        const p=aEst?b.result.samples[0].p:a.result.samples.at(-1).p;
+        const uv=project(cal,p);
+        // A strict fit can reject an endpoint as an outlier. Do not snap an
+        // image-based estimate to an incompatible point or alter that strict fit.
+        if(!uv || distance(uv,[o.u,o.v])>Math.max(3,c.rmsPx*3,cal.plane.size*.0025)) continue;
+        join={p,t:o.t,source:'strict'};
+      } else {
+        join=a.readings.at(-1) || b.readings[0];
+        if(!join) {
+          const l=a.readings.filter(Boolean).at(-1),r=b.readings.find(Boolean);
+          if(!l && !r) continue; // Both already use the same reference plane.
+          const z=l && r ? depth(l.p)+(depth(r.p)-depth(l.p))*(o.t-l.t)/(r.t-l.t) : depth((l||r).p);
+          join={p:onRay(o,z),t:o.t,source:l&&r?'bracketed':'single-anchor'};
+        }
+        const p=limitToSurface(cal,o,join.p);
+        if(!p) continue;
+        if(p!==join.p) join={...join,p,surfaceLimited:true};
+      }
+      if(aEst) a.joins.push({atStart:false,join});
+      if(bEst) b.joins.push({atStart:true,join});
+    }
+    const replacements=new Map();
+    for(const {g,result,readings,joins} of arms) {
+      if(!joins.length) continue;
+      const measured=readings.filter(Boolean), first=g[0].t,last=g.at(-1).t;
+      const corrections=joins.map(({atStart,join})=>{
+        const end=atStart ? measured.find(m=>m.t>first)?.t ?? last :
+          measured.filter(m=>m.t<last).at(-1)?.t ?? first;
+        const old=result.samples[atStart?0:result.samples.length-1];
+        return {join,end,dz:depth(join.p)-depth(old.p)};
+      });
+      const byTime=new Map(g.map(o=>[o.t,o]));
+      const samples=result.samples.map(s=>{
+        const endpoint=corrections.find(k=>k.join.t===s.t);
+        if(endpoint) return {...s,p:endpoint.join.p,surfaceLimited:!!endpoint.join.surfaceLimited};
+        let dz=0;
+        for(const k of corrections) {
+          const f=(s.t-k.join.t)/(k.end-k.join.t);
+          if(f>0 && f<1) dz+=k.dz*(1-f*f*(3-2*f));
+        }
+        if(Math.abs(dz)<1e-12) return s;
+        const o=byTime.get(s.t);
+        const projected=onRay(o,depth(s.p)+dz), p=limitToSurface(cal,o,projected);
+        return p ? {...s,p,surfaceLimited:p!==projected} : s;
+      });
+      const times=[...measured.map(k=>k.t),...joins.map(k=>k.join.t)].sort((a,b)=>a-b);
+      replacements.set(result,{...result,samples,surfaceLimitedSamples:samples.filter(s=>s.surfaceLimited).length,
+        sharedDepthAnchors:joins.map(({join})=>({t:join.t,source:join.source})),
+        heldDepthSamples:samples.filter(s=>s.t<times[0] || s.t>times.at(-1)).length});
+    }
+    return estimates.map(e=>replacements.get(e)||e);
+  }
+
+  const api={calibrate,tablePoint,project,atHeight,sizePosition,fitFlight,estimateFlight,alignFlightEstimates};
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberVideoGeometry=api;
 })();

@@ -3,22 +3,24 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 
-function decoder() {
+function decoder(firstTimestamp=.25) {
   let advances=0,disposals=0;
   const track={
     canDecode:async()=>true,getDisplayWidth:async()=>640,getDisplayHeight:async()=>360,
-    getFirstTimestamp:async()=>.25
+    getFirstTimestamp:async()=>firstTimestamp
   };
   class Input {
     getPrimaryVideoTrack() {return track;}
     dispose() {disposals++;}
   }
   class CanvasSink {
-    async *canvases() {
+    async *canvases(start) {
       const canvas={};
       for(let i=0;i<3;i++) {
+        const timestamp=firstTimestamp+i/120;
+        if(timestamp+1/120<=start) continue;
         canvas.index=i;advances++;
-        yield {canvas,timestamp:.25+i/120};
+        yield {canvas,timestamp,duration:1/120};
       }
     }
   }
@@ -41,6 +43,12 @@ test('the pooled canvas holds its frame until asynchronous inference has finishe
   assert.equal(done,true);
   assert.deepEqual(seen,[0,1,2]);
   assert.equal(source.disposals,1);
+});
+
+test('a trimmed MP4 keeps its first displayed frame at zero and skips decoding preroll observations',async()=>{
+  const source=decoder(-1/120), seen=[];
+  await source.read(new AbortController().signal,async(canvas,t)=>seen.push([canvas.index,t]));
+  assert.deepEqual(seen,[[1,0],[2,1/120]]);
 });
 
 test('aborting an in-flight frame releases the source without advancing or retrying it',async()=>{

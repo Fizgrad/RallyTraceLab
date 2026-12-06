@@ -127,6 +127,16 @@ async function exercisePage() {
     get('demo').click();
     await wait(()=>get('name').textContent!=='default-upload.mp4' && get('name').textContent.length>0,'Demo load');
     const demo=await readFit();
+    // Exercise replay when the physical fit rejects otherwise observed ball positions.
+    const fitFlight=window.RubberVideoGeometry.fitFlight;
+    try {
+      window.RubberVideoGeometry.fitFlight=()=>({ok:false,reason:'weak-depth'});
+      get('auto').click();
+      await wait(()=>studio.dataset.analysis==='partial' && get('flights').options.length>0,'Estimated path replay');
+      if(!get('flights').selectedOptions[0].textContent.includes('估计球路') || get('picks').hidden ||
+         get('speed').textContent.includes('m/s') || get('error').textContent.includes('px'))
+        throw Error('Estimated replay must expose a segment without reporting a physics fit');
+    } finally {window.RubberVideoGeometry.fitFlight=fitFlight;}
     upload(clip,'superseded.mp4');
     await wait(()=>get('name').textContent==='superseded.mp4' && studio.dataset.analysis==='scanning','File scan start');
     get('stop').click();
@@ -250,7 +260,7 @@ async function main(playbackOnly=false) {
       return;
     }
     assert.equal(r.file.name,'training-clip.mp4');
-    assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 fitted flight');
+    assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 physics fit');
     assert.match(r.englishAI,/AI/i);
     for(const fit of [r.demo,r.file]) {
       assert.match(fit.focal,/f = 11[0-9]{2} px/);

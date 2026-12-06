@@ -63,6 +63,28 @@
     return {x:Math.max(0,Math.min(srcW-1,u)), y:Math.max(0,Math.min(srcH-1,v)), confidence};
   }
 
+  const directions = Array.from({length:12}, (_, i) => [Math.cos(i*Math.PI/6), Math.sin(i*Math.PI/6)]);
+
+  function radialContrast(frame, cx, cy, rx, ry) {
+    function sample(x, y) {
+      x=Math.max(0,Math.min(width-2,x)); y=Math.max(0,Math.min(height-2,y));
+      const ix=Math.floor(x), iy=Math.floor(y), k=iy*width+ix, fx=x-ix, fy=y-iy;
+      return (frame[k]*(1-fx)+frame[k+1]*fx)*(1-fy)+(frame[k+width]*(1-fx)+frame[k+width+1]*fx)*fy;
+    }
+    const centre=sample(cx,cy), surround=[];
+    let inner=0;
+    for(const [ux,uy] of directions) {
+      const dx=rx*ux,dy=ry*uy;
+      inner+=(centre+sample(cx+.45*dx,cy+.45*dy))/2;
+      surround.push((sample(cx+1.55*dx,cy+1.55*dy)+sample(cx+2.12*dx,cy+2.12*dy))/2);
+    }
+    inner/=directions.length;
+    surround.sort((a,b)=>a-b);
+    // A stripe or sleeve can have a strong median contrast along only one side.
+    // A disc stays brighter than its surroundings in most directions.
+    return Math.max(.1,Math.min(1,(inner-surround[8]+10)/(Math.max(10,inner-surround[5])+10)));
+  }
+
   // Detect bright moving discs at several image scales. A reflection can yield a
   // strong temporal heatmap peak but usually has weaker local contrast than the ball.
   function motionDiscs(current, previous, srcW, srcH) {
@@ -128,8 +150,13 @@
       selected.push({cx,cy,r,score:score[i]});
       if(selected.length===12) break;
     }
-    return selected.map(c=>({x:(c.cx+.5)*srcW/width-.5,y:(c.cy+.5)*srcH/height-.5,
-      appearance:c.score, radius:(c.r+.5)*Math.sqrt(srcW/width*srcH/height)*1.3}));
+    const aspect=Math.sqrt((srcW/width)/(srcH/height));
+    return selected.map(c=>{
+      const r=(c.r+.5)*1.3;
+      return {x:(c.cx+.5)*srcW/width-.5,y:(c.cy+.5)*srcH/height-.5,
+        appearance:c.score*radialContrast(current,c.cx,c.cy,r/aspect,r*aspect),
+        radius:r*Math.sqrt(srcW/width*srcH/height)};
+    });
   }
 
   function sameExposure(a,b) {

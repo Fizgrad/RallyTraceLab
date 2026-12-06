@@ -2,13 +2,13 @@
 (() => {
   'use strict';
   const axes={perspective:[28,20],side:[0,0],top:[0,90]};
-  const flightColor='#7ce7e6',contactColor='#ffc78d';
+  const flightColor='#7ce7e6',estimateColor='#ff94b5',opticalColor='#cd9dff',contactColor='#ffc78d';
   const clamp=(x,lo,hi)=>Math.min(hi,Math.max(lo,x));
   const validPosition=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
   const validPoint=s=>Number.isFinite(s?.t)&&validPosition(s.p);
 
-  // Each segment represents a separately accepted fit between impacts.
-  // Never extrapolate through a gap, a missed ball, or an unmodelled impact.
+  // A row spans a single uninterrupted flight. Times are absolute video PTS.
+  // Interpolate only within its endpoints, even when another row follows closely.
   function positionAt(segments,t) {
     const points=segments.find(s=>s.length>=2&&t>=s[0].t&&t<=s.at(-1).t);
     if(!points)return null;
@@ -27,7 +27,8 @@
     const end=physics.TABLE.halfLength+.4;
     const singlePointBounds=[[-end,0,.4],[end,0,.4],[0,0,1.3]];
     let view='perspective',yaw=axes.perspective[0],pitch=axes.perspective[1],zoom=1;
-    let segments=[],bounces=[],optical=[],positions=singlePointBounds,time=0,sizePoint=null,base=null,dirty=true;
+    let segments=[],estimates=[],bounces=[],optical=[],positions=singlePointBounds;
+    let time=0,sizePoint=null,base=null,dirty=true;
     const layer=document.createElement('canvas');
 
     function drawContacts(c,ctx,uiScale) {
@@ -54,6 +55,7 @@
         base=table.prepare(canvas,positions,view,{yaw,pitch,zoom},layer);
         const ctx=layer.getContext('2d');
         ctx.save();ctx.lineCap='round';
+        for(const segment of estimates)table.trace(base.c,ctx,segment.map(s=>s.p),estimateColor,2.5,[8,6]);
         for(const segment of segments)table.trace(base.c,ctx,segment.map(s=>s.p),flightColor,2.8);
         // Diameter observations have independent depths. Leave the space between
         // them empty, even where there are several consecutive observations.
@@ -68,12 +70,16 @@
         dirty=false;
       }
       const c=base.c,ctx=table.startFrame(canvas,base);
-      const fitted=positionAt(segments,time),ball=fitted||sizePoint;
+      const fitted=positionAt(segments,time);
+      const observed=fitted||sizePoint;
+      const ball=observed||positionAt(estimates,time);
       if(ball&&!c.hiddenBelowTop(ball)) {
         const [x,y,depth]=c.project(ball);
         if(c.ortho||c.distance+depth>c.distance*.12) {
           const radius=Math.max((fitted?2.6:3.4)*dpr/base.k,physics.R*c.s*(c.ortho?1:c.distance/(c.distance+depth)));
-          ctx.fillStyle=fitted?'#ffffef':'#cd9dff';ctx.strokeStyle=fitted?'#367577':'#543277';ctx.lineWidth=1.2;
+          ctx.fillStyle=fitted?'#ffffef':sizePoint?opticalColor:'#572d42';
+          ctx.strokeStyle=fitted?'#367577':sizePoint?'#543277':estimateColor;
+          ctx.lineWidth=observed?1.2:2;
           ctx.beginPath();ctx.arc(x,y,radius,0,2*Math.PI);ctx.fill();ctx.stroke();
         }
       }
@@ -81,11 +87,16 @@
       if(mark)table.ring(c,ctx,mark,.065,contactColor);
       ctx.restore();
     }
-    function setData(data={}) {
-      segments=(data.segments||[]).filter(row=>Array.isArray(row)&&row.length>=2&&
+    function validSegments(rows) {
+      return (Array.isArray(rows)?rows:[]).filter(row=>Array.isArray(row)&&row.length>=2&&
         row.every((s,i)=>validPoint(s)&&(i===0||s.t>row[i-1].t)));
+    }
+    function setData(data={}) {
+      segments=validSegments(data.segments);
+      estimates=validSegments(data.estimatedSegments);
       bounces=(data.bounces||[]).filter(validPoint).slice().sort((a,b)=>a.t-b.t);
-      positions=(segments.length?segments.flatMap(row=>row.map(s=>s.p)):singlePointBounds).concat(bounces.map(s=>s.p));
+      const paths=segments.concat(estimates);
+      positions=(paths.length?paths.flatMap(row=>row.map(s=>s.p)):singlePointBounds).concat(bounces.map(s=>s.p));
       optical=(data.optical||[]).filter(validPoint);
       sizePoint=null;
       dirty=true;draw();

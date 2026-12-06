@@ -26,7 +26,7 @@ window.RubberI18n.add({
   '已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'Ball centres are available. Measure a sharp diameter or mark a bounce to resolve depth.',
   '分析已停止，已保留处理完成的观测。':'Analysis stopped. Completed observations have been kept.',
   '请选择结束晚于开始的选段。':'Choose an end time after the start.',
-  '已分析':'Analysed','三维球路覆盖':'3D flight coverage','补标网点并重建':'Mark the net and refit',
+  '已分析':'Analysed','物理拟合覆盖':'Physics fit coverage','补标网点并重建':'Mark the net and refit',
   '补标台角并重建':'Mark corners and refit','补标一次落台':'Mark a bounce',
   '拖到真实落台的那一帧，点击球心即可重新拟合。':'Scrub to the bounce frame and click the ball centre to refit.',
   '校正完成，已更新三维球路。':'Correction applied. The 3D flight has been updated.',
@@ -36,7 +36,16 @@ window.RubberI18n.add({
   '正在读取视频时长…':'Reading video duration…','已排除':'Excluded',
 
   '示例视频未能打开，请重试或导入本地视频。':'The example could not be opened. Try again or import a local video.',
-  '青线为拟合轨迹，紫点为单帧球径定位，橙色编号为落台位置。':'Cyan shows fitted flight, purple shows a single diameter estimate, and orange numbers show bounces.',
+  '青色实线为物理拟合，玫红虚线为估计球路，紫点为球径定位，橙色编号为落台。':'Solid cyan shows a physics fit. Dashed pink shows an estimated path. Purple dots mark diameter observations and orange numbers mark bounces.',
+  'AI 辅助识别（原版球心网络）':'AI-assisted detection (original ball network)',
+  '右侧玫红虚线为估计球路。选择一段可回放并查看深度依据。':'Dashed pink paths in the replay are estimates. Select a segment to replay it and see its depth source.',
+  '段估计球路':'estimated paths','估计球路覆盖':'Estimated path coverage','物理拟合':'Physics fit',
+  '估计球路（球径与落台）':'Estimated path (diameter and bounce)',
+  '估计球路（球径与推断落台）':'Estimated path (diameter and inferred bounce)',
+  '估计球路（推断落台）':'Estimated path (inferred bounce)',
+  '估计球路（相邻段与台心参考）':'Estimated path (adjacent segment and table-centre reference)',
+  '估计球路（球径）':'Estimated path (diameter)','估计球路（落台）':'Estimated path (bounce)',
+  '估计球路（假设台心深度）':'Estimated path (assumed table-centre depth)','估计球路':'Estimated path',
   '绿线为球台边界，青线连接画面观测点。':'Green: table edges. Cyan: image observations.',
   '模型假设像素为正方形，主点位于画面中心。':'The model assumes square pixels and a principal point at the image centre.',
   '单帧球径估计':'From this frame’s diameter','飞行拟合':'Flight fit',
@@ -77,7 +86,7 @@ window.RubberI18n.add({
   '轨迹与飞行模型不符，请检查错检、落台和击球帧。':'Flight model mismatch. Check detections, bounces and racket contacts.',
   '落台点超出台面，请核对标记。':'The marked bounce falls outside the table. Check its position.',
   '请按击球和落台拆分选段。':'Split the flight at racket contacts and bounces.',
-  '段三维轨迹':'fitted flights','无法拟合该段。':'Could not fit this flight.','个观测点':'observations',
+  '段物理拟合':'physics fits','无法拟合该段。':'Could not fit this flight.','个观测点':'observations',
   '请核对四角并确认。':'Check the four corners and confirm.','等待四角':'Awaiting four corners',
   '已识别四角，请核对编号；1–2 应位于同一条端线。':'Corners detected. Check the numbering. Corners 1 and 2 should share an end line.',
   '未找到完整台面，请手动标四角。':'Could not identify the full table. Mark the four corners manually.',
@@ -100,6 +109,6 @@ window.RubberI18n.add({
   '跟踪已停止，已保留本次观测。':'Tracking stopped. Observations have been kept.',
   '没有找到球，请检查画面或手动标记。':'No ball was found. Check the footage or mark observations manually.'
 });
-window.RubberI18n.rule(/^1 段三维轨迹(?: · (.+))?$/, (_, issue) =>
-  '1 fitted flight' + (issue ? ' · ' + window.RubberI18n.t(issue) : ''));
+window.RubberI18n.rule(/^1 段物理拟合(?: · (.+))?$/, (_, issue) =>
+  '1 physics fit' + (issue ? ' · ' + window.RubberI18n.t(issue) : ''));
 window.RubberI18n.rule(/(^| · )1 个观测点$/, (_, prefix) => prefix + '1 observation');

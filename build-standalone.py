@@ -29,7 +29,7 @@ html = html.replace(media_tag + "{}</script>", media_tag + json.dumps(videos, se
 
 # The AI worker turns these into local Blob URLs only when AI detection starts.
 ai_names = ("video-ai-worker.js", "ort.wasm.min.js", "ort-wasm-simd-threaded.mjs",
-            "ort-wasm-simd-threaded.wasm", "ballnet.onnx", "tablenet.onnx")
+            "ort-wasm-simd-threaded.wasm", "ballnet.onnx", "ballnet-original.onnx", "tablenet.onnx")
 ai_files = {name: base64.b64encode((STATIC / "assets" / name).read_bytes()).decode("ascii")
             for name in ai_names}
 ai_tag = '<script type="application/json" id="video-ai-files">'

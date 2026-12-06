@@ -1,0 +1,506 @@
+{
+  "protocol": {
+    "source_reference_pixels": [
+      1920,
+      1080
+    ],
+    "OpenTTGames_radius_reference_px": 10,
+    "tutorial_radius_fraction_of_native_diagonal": 0.01,
+    "operating_point": "Maximize F0.5 on game_3. Released network keeps its previously selected threshold.",
+    "selection": "Equal-weight mean of source-specific F0.5 on game_3 and the pooled sparse labels from 6 source videos / 7 clips; the collection contains one additional unscored source.",
+    "seed": 3729,
+    "steps": 1200,
+    "training_counts": [
+      {
+        "source": "game_1",
+        "frames": 838,
+        "visible": 832
+      },
+      {
+        "source": "game_2",
+        "frames": 3691,
+        "visible": 3668
+      },
+      {
+        "source": "dual-train",
+        "frames": 279,
+        "visible": 225
+      }
+    ],
+    "held_test_separation": "OpenTTGames test_2/3/5, external test sources and the user video did not train, set thresholds or rank architectures."
+  },
+  "validation": {
+    "released": {
+      "parameters": 18593,
+      "onnx_bytes": 78853,
+      "onnx_sha256": "f0ceeedf9681f409391a4463a06cd7bbee55a4316688943a27e65bc25f7bdbc1",
+      "threshold_raw": 0.4600000000000001,
+      "game_3": {
+        "visible": 919,
+        "absent": 13,
+        "hits": 849,
+        "emitted": 875,
+        "false_on_absent": 9,
+        "wrong_on_visible": 17,
+        "median_hit_error": 1.378884507134814,
+        "f05": 0.9606245756958588
+      },
+      "tutorials": {
+        "total": {
+          "visible": 45,
+          "absent": 25,
+          "hits": 11,
+          "emitted": 53,
+          "false_on_absent": 14,
+          "wrong_on_visible": 28,
+          "median_hit_error": 1.8037154660273915,
+          "f05": 0.2140077821011673
+        },
+        "by_clip": {
+          "BV194411K7F9-wide": {
+            "visible": 8,
+            "absent": 2,
+            "hits": 5,
+            "emitted": 10,
+            "false_on_absent": 2,
+            "wrong_on_visible": 3,
+            "median_hit_error": 0.6408604548637712,
+            "f05": 0.5208333333333334
+          },
+          "BV1D6yaBnE1K-cones": {
+            "visible": 8,
+            "absent": 4,
+            "hits": 2,
+            "emitted": 7,
+            "false_on_absent": 1,
+            "wrong_on_visible": 4,
+            "median_hit_error": 2.3482801822187884,
+            "f05": 0.2777777777777778
+          },
+          "BV1Lb421e7ZX-serve": {
+            "visible": 8,
+            "absent": 7,
+            "hits": 3,
+            "emitted": 11,
+            "false_on_absent": 5,
+            "wrong_on_visible": 3,
+            "median_hit_error": 2.436973469871031,
+            "f05": 0.28846153846153844
+          },
+          "BV1Lb421e7ZX-serve2": {
+            "visible": 5,
+            "absent": 4,
+            "hits": 0,
+            "emitted": 6,
+            "false_on_absent": 3,
+            "wrong_on_visible": 3,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1LgwkzeE3J-lesson": {
+            "visible": 0,
+            "absent": 8,
+            "hits": 0,
+            "emitted": 3,
+            "false_on_absent": 3,
+            "wrong_on_visible": 0,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1bT421k7YQ-drive": {
+            "visible": 7,
+            "absent": 0,
+            "hits": 0,
+            "emitted": 7,
+            "false_on_absent": 0,
+            "wrong_on_visible": 7,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1z84y1F77h-serve": {
+            "visible": 9,
+            "absent": 0,
+            "hits": 1,
+            "emitted": 9,
+            "false_on_absent": 0,
+            "wrong_on_visible": 8,
+            "median_hit_error": 1.0048271314145474,
+            "f05": 0.1111111111111111
+          }
+        }
+      },
+      "selection_score": 0.5873161788985131
+    },
+    "dilated": {
+      "parameters": 18593,
+      "onnx_bytes": 79604,
+      "onnx_sha256": "88b3cdb942141291ae8f30711e34c6c58239625a4e4b436ff32c65242ee509e3",
+      "threshold_raw": 0.8549999999999996,
+      "game_3": {
+        "visible": 919,
+        "absent": 13,
+        "hits": 898,
+        "emitted": 907,
+        "false_on_absent": 7,
+        "wrong_on_visible": 2,
+        "median_hit_error": 1.643561773174306,
+        "f05": 0.9874642621508687
+      },
+      "tutorials": {
+        "total": {
+          "visible": 45,
+          "absent": 25,
+          "hits": 28,
+          "emitted": 40,
+          "false_on_absent": 6,
+          "wrong_on_visible": 6,
+          "median_hit_error": 1.1214693988764526,
+          "f05": 0.6829268292682927
+        },
+        "by_clip": {
+          "BV194411K7F9-wide": {
+            "visible": 8,
+            "absent": 2,
+            "hits": 8,
+            "emitted": 10,
+            "false_on_absent": 2,
+            "wrong_on_visible": 0,
+            "median_hit_error": 0.91427800844556,
+            "f05": 0.8333333333333334
+          },
+          "BV1D6yaBnE1K-cones": {
+            "visible": 8,
+            "absent": 4,
+            "hits": 7,
+            "emitted": 12,
+            "false_on_absent": 4,
+            "wrong_on_visible": 1,
+            "median_hit_error": 0.7932969194405063,
+            "f05": 0.625
+          },
+          "BV1Lb421e7ZX-serve": {
+            "visible": 8,
+            "absent": 7,
+            "hits": 7,
+            "emitted": 7,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": 1.740672924366601,
+            "f05": 0.9722222222222222
+          },
+          "BV1Lb421e7ZX-serve2": {
+            "visible": 5,
+            "absent": 4,
+            "hits": 0,
+            "emitted": 1,
+            "false_on_absent": 0,
+            "wrong_on_visible": 1,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1LgwkzeE3J-lesson": {
+            "visible": 0,
+            "absent": 8,
+            "hits": 0,
+            "emitted": 0,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1bT421k7YQ-drive": {
+            "visible": 7,
+            "absent": 0,
+            "hits": 0,
+            "emitted": 1,
+            "false_on_absent": 0,
+            "wrong_on_visible": 1,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1z84y1F77h-serve": {
+            "visible": 9,
+            "absent": 0,
+            "hits": 6,
+            "emitted": 9,
+            "false_on_absent": 0,
+            "wrong_on_visible": 3,
+            "median_hit_error": 1.7304776639352863,
+            "f05": 0.6666666666666666
+          }
+        }
+      },
+      "selection_score": 0.8351955457095808
+    },
+    "pyramid": {
+      "parameters": 19469,
+      "onnx_bytes": 86015,
+      "onnx_sha256": "dd952b2bed1c90746d0af687a39bfb7a8c1704727911c8eadd52b04bcd90c823",
+      "threshold_raw": 0.9199999999999996,
+      "game_3": {
+        "visible": 919,
+        "absent": 13,
+        "hits": 886,
+        "emitted": 894,
+        "false_on_absent": 7,
+        "wrong_on_visible": 1,
+        "median_hit_error": 1.6705575200219414,
+        "f05": 0.985539488320356
+      },
+      "tutorials": {
+        "total": {
+          "visible": 45,
+          "absent": 25,
+          "hits": 22,
+          "emitted": 35,
+          "false_on_absent": 3,
+          "wrong_on_visible": 10,
+          "median_hit_error": 1.3390900569667117,
+          "f05": 0.5945945945945946
+        },
+        "by_clip": {
+          "BV194411K7F9-wide": {
+            "visible": 8,
+            "absent": 2,
+            "hits": 4,
+            "emitted": 8,
+            "false_on_absent": 1,
+            "wrong_on_visible": 3,
+            "median_hit_error": 1.0257218740488567,
+            "f05": 0.5
+          },
+          "BV1D6yaBnE1K-cones": {
+            "visible": 8,
+            "absent": 4,
+            "hits": 7,
+            "emitted": 7,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": 0.9009202494089904,
+            "f05": 0.9722222222222222
+          },
+          "BV1Lb421e7ZX-serve": {
+            "visible": 8,
+            "absent": 7,
+            "hits": 6,
+            "emitted": 8,
+            "false_on_absent": 2,
+            "wrong_on_visible": 0,
+            "median_hit_error": 2.001616639366635,
+            "f05": 0.75
+          },
+          "BV1Lb421e7ZX-serve2": {
+            "visible": 5,
+            "absent": 4,
+            "hits": 0,
+            "emitted": 3,
+            "false_on_absent": 0,
+            "wrong_on_visible": 3,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1LgwkzeE3J-lesson": {
+            "visible": 0,
+            "absent": 8,
+            "hits": 0,
+            "emitted": 0,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1bT421k7YQ-drive": {
+            "visible": 7,
+            "absent": 0,
+            "hits": 0,
+            "emitted": 0,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1z84y1F77h-serve": {
+            "visible": 9,
+            "absent": 0,
+            "hits": 5,
+            "emitted": 9,
+            "false_on_absent": 0,
+            "wrong_on_visible": 4,
+            "median_hit_error": 1.6927588323555287,
+            "f05": 0.5555555555555556
+          }
+        }
+      },
+      "selection_score": 0.7900670414574753
+    },
+    "mobile": {
+      "parameters": 6349,
+      "onnx_bytes": 33965,
+      "onnx_sha256": "b4985d2466df46fb6612cce088ac879d7200db128f6d4620dd715c0fbf01b674",
+      "threshold_raw": 0.8499999999999996,
+      "game_3": {
+        "visible": 919,
+        "absent": 13,
+        "hits": 897,
+        "emitted": 905,
+        "false_on_absent": 8,
+        "wrong_on_visible": 0,
+        "median_hit_error": 1.595486653094591,
+        "f05": 0.9881031064111038
+      },
+      "tutorials": {
+        "total": {
+          "visible": 45,
+          "absent": 25,
+          "hits": 31,
+          "emitted": 36,
+          "false_on_absent": 1,
+          "wrong_on_visible": 4,
+          "median_hit_error": 1.0919362360532552,
+          "f05": 0.8201058201058201
+        },
+        "by_clip": {
+          "BV194411K7F9-wide": {
+            "visible": 8,
+            "absent": 2,
+            "hits": 7,
+            "emitted": 8,
+            "false_on_absent": 0,
+            "wrong_on_visible": 1,
+            "median_hit_error": 0.8599224541366636,
+            "f05": 0.875
+          },
+          "BV1D6yaBnE1K-cones": {
+            "visible": 8,
+            "absent": 4,
+            "hits": 8,
+            "emitted": 8,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": 0.816438708253488,
+            "f05": 1.0
+          },
+          "BV1Lb421e7ZX-serve": {
+            "visible": 8,
+            "absent": 7,
+            "hits": 7,
+            "emitted": 8,
+            "false_on_absent": 1,
+            "wrong_on_visible": 0,
+            "median_hit_error": 1.4108125010443235,
+            "f05": 0.875
+          },
+          "BV1Lb421e7ZX-serve2": {
+            "visible": 5,
+            "absent": 4,
+            "hits": 1,
+            "emitted": 3,
+            "false_on_absent": 0,
+            "wrong_on_visible": 2,
+            "median_hit_error": 1.3111442154715651,
+            "f05": 0.29411764705882354
+          },
+          "BV1LgwkzeE3J-lesson": {
+            "visible": 0,
+            "absent": 8,
+            "hits": 0,
+            "emitted": 0,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1bT421k7YQ-drive": {
+            "visible": 7,
+            "absent": 0,
+            "hits": 0,
+            "emitted": 0,
+            "false_on_absent": 0,
+            "wrong_on_visible": 0,
+            "median_hit_error": null,
+            "f05": 0.0
+          },
+          "BV1z84y1F77h-serve": {
+            "visible": 9,
+            "absent": 0,
+            "hits": 8,
+            "emitted": 9,
+            "false_on_absent": 0,
+            "wrong_on_visible": 1,
+            "median_hit_error": 1.722267116240749,
+            "f05": 0.8888888888888888
+          }
+        }
+      },
+      "selection_score": 0.9041044632584619
+    }
+  },
+  "frozen_evaluation": {
+    "released": {
+      "test_2": {
+        "visible": 773,
+        "absent": 6,
+        "hits": 747,
+        "emitted": 757,
+        "false_on_absent": 4,
+        "wrong_on_visible": 6,
+        "median_hit_error": 1.640611780204191,
+        "f05": 0.9826361483820047
+      },
+      "test_3": {
+        "visible": 120,
+        "absent": 0,
+        "hits": 115,
+        "emitted": 119,
+        "false_on_absent": 0,
+        "wrong_on_visible": 4,
+        "median_hit_error": 1.891179355222506,
+        "f05": 0.964765100671141
+      }
+    },
+    "mobile": {
+      "test_2": {
+        "visible": 773,
+        "absent": 6,
+        "hits": 745,
+        "emitted": 749,
+        "false_on_absent": 0,
+        "wrong_on_visible": 4,
+        "median_hit_error": 2.01630917108154,
+        "f05": 0.9883258158662775
+      },
+      "test_3": {
+        "visible": 120,
+        "absent": 0,
+        "hits": 120,
+        "emitted": 120,
+        "false_on_absent": 0,
+        "wrong_on_visible": 0,
+        "median_hit_error": 2.0873747854305424,
+        "f05": 1.0
+      }
+    },
+    "mobile-original-training-source": {
+      "game_3": {
+        "visible": 919,
+        "absent": 13,
+        "hits": 907,
+        "emitted": 917,
+        "false_on_absent": 8,
+        "wrong_on_visible": 2,
+        "median_hit_error": 1.7550762029620746,
+        "f05": 0.9886636145628951
+      },
+      "old_bili_dev": {
+        "visible": 45,
+        "absent": 25,
+        "hits": 36,
+        "emitted": 50,
+        "false_on_absent": 9,
+        "wrong_on_visible": 5,
+        "median_hit_error": 1.349749149936693,
+        "f05": 0.7346938775510204
+      }
+    }
+  }
+}
