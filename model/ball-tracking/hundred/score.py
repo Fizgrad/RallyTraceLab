@@ -26,9 +26,17 @@ def projected(samples, t):
 def score(case, labels, capture):
     qa = capture["qa"]
     page = capture["page"]
+    display_width = case.get("display_width", case["width"])
+    display_height = case.get("display_height", case["height"])
+    def coded_pixels(uv):
+        # Native annotations index the coded raster. HTMLVideoElement and its
+        # overlay use the independently checked presentation aspect ratio.
+        return [(uv[0] + .5) * case["width"] / display_width - .5,
+                (uv[1] + .5) * case["height"] / display_height - .5]
+
     if (capture["sha256"] != case["sha256"] or capture["errors"] or capture["writes"]
             or page["progress"] != "100%" or page["backend"] != "ai" or page["tableBackend"] != "ai"
-            or page["width"] != case["width"] or page["height"] != case["height"]
+            or page["width"] != display_width or page["height"] != display_height
             or len(qa["ranges"]) != len(qa["cameras"])):
         raise ValueError(f"Invalid browser capture for {case['bvid']}")
     dx, dy = case.get("crop_x", 0), case.get("crop_y", 0)
@@ -65,10 +73,10 @@ def score(case, labels, capture):
             result["outside_crop"] += 1
         else:
             result["positive"] += 1
-            result["center_hit"] += any(math.dist((p["u"], p["v"]), xy) <= radius for p in observed)
+            result["center_hit"] += any(math.dist(coded_pixels((p["u"], p["v"])), xy) <= radius for p in observed)
             projections = [(p, f) for f in qa["fits"] if (p := projected(f["samples"], t)) is not None]
             result["projection_covered"] += bool(projections)
-            matches = [f for p, f in projections if math.dist(p, xy) <= radius]
+            matches = [f for p, f in projections if math.dist(coded_pixels(p), xy) <= radius]
             result["projection_hit"] += bool(matches)
             result["accepted_projection_hit"] += any(f.get("accepted") for f in matches)
     result["table_labels"] = len(corners)
@@ -81,6 +89,7 @@ def score(case, labels, capture):
         result["no_metric_quad"] = int(not is_metric)
         candidate = camera.get("corners") if camera else None
         if candidate and len(candidate) == 4:
+            candidate = [coded_pixels(p) for p in candidate]
             truth = [corners[c] for c in CORNERS]
             def errors(points):
                 return [math.dist(a, b) for a, b in zip(points, truth)]
@@ -116,6 +125,9 @@ def cases(path, crop):
                 case.update(sha256=entry["crop_sha256"], crop_x=int(entry["crop_x_px"]),
                             crop_y=int(entry["crop_y_px"]), width=int(entry["crop_width_px"]),
                             height=int(entry["crop_height_px"]))
+            prefix = "crop" if crop else "source"
+            case["display_width"] = int(entry.get(f"{prefix}_display_width_px") or case["width"])
+            case["display_height"] = int(entry.get(f"{prefix}_display_height_px") or case["height"])
             rows.append(case)
     return rows
 
@@ -128,10 +140,14 @@ def main():
     parser.add_argument("--crop", action="store_true", help="Use crop geometry from the public CSV")
     parser.add_argument("--labels", type=Path, default=HERE / "labels.csv")
     parser.add_argument("--split", choices=["development", "sealed"])
+    parser.add_argument("--ball-sample-prefix", help="Restrict ball scoring to a sample_method prefix, e.g. fixed")
     args = parser.parse_args()
     by_clip = defaultdict(list)
     with args.labels.open(encoding="utf-8-sig") as source:
         for r in csv.DictReader(source):
+            if (args.ball_sample_prefix and r["landmark"] == "ball_center"
+                    and not r.get("sample_method", "").startswith(args.ball_sample_prefix)):
+                continue
             by_clip[r["bvid"]].append(r)
     results = []
     for case in cases(args.manifest, args.crop):

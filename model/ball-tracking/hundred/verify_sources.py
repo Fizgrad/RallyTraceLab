@@ -62,6 +62,17 @@ def check_row(row):
         crop_size = int(row[f"crop_{size}_px"])
         require(offset > 0 and crop_size > 0 and
                 2 * offset + crop_size == int(row[f"source_{size}_px"]), f"{bv} crop {axis}")
+    for prefix in ("source", "crop"):
+        if f"{prefix}_sar" not in row:
+            continue
+        sar = Fraction(row[f"{prefix}_sar"])
+        require(sar > 0, f"{bv} {prefix} sample aspect ratio")
+        width = int(row[f"{prefix}_width_px"])
+        height = int(row[f"{prefix}_height_px"])
+        natural = (int(width * max(1, sar) + Fraction(1, 2)),
+                   int(height * max(1, 1 / sar) + Fraction(1, 2)))
+        require(natural == (int(row[f"{prefix}_display_width_px"]), int(row[f"{prefix}_display_height_px"])),
+                f"{bv} {prefix} display dimensions")
     require(row["event_group"] and row["uploader_id"].isdigit(), f"{bv} group")
     if row["selection"] == "prior_diagnostic":
         require(row["split"] == "development", f"{bv} diagnostic leak")
@@ -89,7 +100,7 @@ def check_media(row, root, binary, decode_sources):
         path = root / directory / f"{bv}.mp4"
         prefix = "crop" if crop else "source"
         require(file_hash(path) == row["crop_sha256" if crop else "clip_sha256"], f"{bv} {directory} SHA")
-        meta = ffprobe(path, binary, "stream=width,height,time_base,pix_fmt,codec_name,duration_ts:frame=best_effort_timestamp")
+        meta = ffprobe(path, binary, "stream=width,height,sample_aspect_ratio,time_base,pix_fmt,codec_name,duration_ts:frame=best_effort_timestamp")
         video = meta["streams"][0]
         ticks = [int(f["best_effort_timestamp"]) for f in meta["frames"]]
         require(len(ticks) == frames and ticks[0] == 0 and
@@ -99,6 +110,9 @@ def check_media(row, root, binary, decode_sources):
         require(video["codec_name"] == "h264" and video["pix_fmt"] == "yuv420p", f"{bv} encoding")
         require(video["width"] == int(row[f"{prefix}_width_px"]) and
                 video["height"] == int(row[f"{prefix}_height_px"]), f"{bv} dimensions")
+        if f"{prefix}_sar" in row:
+            sar = Fraction(video.get("sample_aspect_ratio", "1:1").replace(":", "/"))
+            require(sar == Fraction(row[f"{prefix}_sar"]), f"{bv} {directory} sample aspect ratio")
         expected_end = int(row["crop_container_duration_ticks"]) if crop else end - start
         require(int(video["duration_ts"]) == expected_end, f"{bv} {directory} container duration")
     full = root / row["full_source_file"]
@@ -127,7 +141,7 @@ def check_media(row, root, binary, decode_sources):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, default=Path(__file__).with_name("sources.csv"))
-    parser.add_argument("--media-root", type=Path, help="Check the local source bytes and decode all 200 MP4s")
+    parser.add_argument("--media-root", type=Path, help="Check the local source bytes and decode every original and cropped clip")
     parser.add_argument("--decode-sources", action="store_true", help="Also decode every frame in each full source")
     parser.add_argument("--ffprobe", default=os.environ.get("FFPROBE", "ffprobe"))
     parser.add_argument("--workers", type=int, default=3)
@@ -136,24 +150,39 @@ def main():
         parser.error("--decode-sources requires --media-root")
     with args.csv.open(encoding="utf-8", newline="") as source:
         rows = list(csv.DictReader(source))
-    require(len(rows) == 100, "Expected 100 sources")
+    # Each published collection has a frozen source count and an exact split.
+    # Identity checks below catch copies of the same video at a different path.
+    if len(rows) == 200:
+        expected_split = {"development": 140, "sealed": 60}
+        previous = Path(__file__).with_name("sources.csv")
+        with previous.open(encoding="utf-8", newline="") as stream:
+            earlier = list(csv.DictReader(stream))
+        for key in ("bvid", "uploader_id", "clip_sha256"):
+            require({r[key] for r in earlier}.isdisjoint(r[key] for r in rows), f"Previous collection shares {key}")
+        expected_diagnostic, expected_frames = 0, 21941
+        expected_seconds = Fraction(91215481, 120000)
+    else:
+        expected_split = {"development": 69, "sealed": 31}
+        expected_diagnostic, expected_frames = 8, 10889
+        expected_seconds = Fraction("380.070875")
+    require(len(rows) == sum(expected_split.values()), "Unexpected source count")
     for row in rows:
         check_row(row)
     for key in ("bvid", "uploader_id", "full_source_sha256", "retained_source_sha256", "clip_sha256", "crop_sha256"):
         require(len({r[key] for r in rows}) == len(rows), f"Repeated {key}")
-    require(Counter(r["split"] for r in rows) == {"development": 69, "sealed": 31}, "Split counts")
-    require(Counter(r["selection"] for r in rows)["prior_diagnostic"] == 8, "Known clip count")
+    require(Counter(r["split"] for r in rows) == expected_split, "Split counts")
+    require(Counter(r["selection"] for r in rows)["prior_diagnostic"] == expected_diagnostic, "Known clip count")
     dev_events = {r["event_group"] for r in rows if r["split"] == "development"}
     require(not any(r["event_group"] in dev_events for r in rows if r["split"] == "sealed"), "Shared event group")
     frame_count = sum(int(r["decoded_frames"]) for r in rows)
     seconds = sum(Fraction(r["retained_s"]) for r in rows)
-    require(frame_count == 10889 and seconds == Fraction("380.070875"), "Total source frames or duration")
+    require(frame_count == expected_frames and seconds == expected_seconds, "Total source frames or duration")
     if args.media_root:
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
             list(pool.map(lambda row: check_media(row, args.media_root, args.ffprobe, args.decode_sources), rows))
     print(f"Verified {len(rows)} sources, {frame_count} frames, {float(seconds):.6f} seconds")
     if args.media_root:
-        print("Verified 100 full and 100 retained inputs, decoded 200 clips, and checked presentation timestamps")
+        print(f"Verified {len(rows)} full and retained inputs, decoded {2*len(rows)} clips, and checked presentation timestamps")
 
 
 if __name__ == "__main__":

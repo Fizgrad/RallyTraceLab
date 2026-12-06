@@ -21,7 +21,7 @@
       return sides.every(d=>d>=-tolerance) || sides.every(d=>d<=tolerance);
     });
   }
-  function partition(proposals,cuts,start,end,width,height) {
+  function partition(proposals,cuts,start,end,width,height,edgeChecks=[]) {
     const threshold=Math.max(6,Math.hypot(width,height)*.017);
     const ranges=[];
     let probe=0;
@@ -58,7 +58,27 @@
       }
       add(cursor,hi);
     }
-    return ranges;
+    if(!edgeChecks.length) return ranges;
+    // A later frame can verify the preceding camera with its own rail patches
+    // and net direction. Use it only to bound a previously empty time range.
+    // These frames must not vote on the camera parameters or create a camera.
+    let index=0;
+    const tolerance=Math.max(2.5,Math.min(5,Math.hypot(width,height)*.006));
+    for(let j=1;j<ranges.length;j++) {
+      const gap=ranges[j],left=ranges[j-1];
+      if(gap.proposals.length || left.proposals.length<2 || cuts.includes(gap.start)) continue;
+      const anchors=left.proposals.filter(p=>p.perimeter && p.netEvidence?.some(v=>v>.32));
+      if(anchors.length<2) continue;
+      while(index<edgeChecks.length && edgeChecks[index].t<gap.start) index++;
+      for(let k=index;k<edgeChecks.length && edgeChecks[k].t<gap.end;k++) {
+        const check=edgeChecks[k];
+        if(check.t-left.end>.18) break;
+        const source=anchors.find(p=>p.t===check.sourceT);
+        if(!source || !sameTable(source,check,tolerance) || !sameTable(anchors.at(-1),check,tolerance)) continue;
+        left.end=gap.start=Math.min(gap.end,check.t+.001);
+      }
+    }
+    return ranges.filter(r=>r.end>r.start);
   }
 
   // A hard picture change is corroborated across many independent image regions.

@@ -37,3 +37,18 @@ test('does not calibrate a temporary net-to-baseline rectangle between two match
   const cut=partition(samples,[.4,.9],0,1.35,640,360);
   assert.ok(cut.some(p=>p.proposals.length===3 && p.proposals.every(s=>!s.perimeter)));
 });
+
+test('new image checks only extend an existing perimeter into the immediately following empty time range',()=>{
+  const measured=t=>({...cue(t),perimeter:true,netEvidence:[.8,.1]});
+  const accepted=[measured(.32),measured(.8)];
+  const changed=[cue(1.28,45),cue(1.36,45)];
+  const original=partition([...accepted,...changed],[],0,1.6,640,360);
+  const check=(t,sourceT,dx=0)=>({...cue(t,dx),sourceT});
+  const verified=partition([...accepted,...changed],[],0,1.6,640,360,[check(.84,.8)]);
+  assert.equal(verified[0].end,.841);assert.equal(verified[1].start,.841);
+  assert.deepEqual(verified.map(r=>r.proposals),original.map(r=>r.proposals));
+  for(const checks of [[check(.84,.1)],[check(.84,.8,18)],[check(1.15,.8)]])
+    assert.deepEqual(partition([...accepted,...changed],[],0,1.6,640,360,checks),original);
+  const cut=partition([...accepted,...changed],[.82],0,1.6,640,360,[check(.84,.8)]);
+  assert.equal(cut[0].end,.82);
+});

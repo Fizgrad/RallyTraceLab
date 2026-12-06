@@ -1,6 +1,8 @@
 # Ball-centre network comparison
 
-The released model predicts a heatmap of the ball in the most recent of three 480 × 270 grayscale exposures. Its convolutional stem receives current intensity and two signed frame differences. Four depthwise-separable residual blocks apply dilations of 1, 2, 3 and 2 at half resolution. A convolutional head outputs a 240 × 135 heatmap. All weights and the single threshold adjustment are included in the browser ONNX file.
+The single-output model from the previous release predicts a heatmap of the ball in the most recent of three 480 × 270 grayscale exposures. Its convolutional stem receives current intensity and two signed frame differences. Four depthwise-separable residual blocks apply dilations of 1, 2, 3 and 2 at half resolution. A convolutional head outputs a 240 × 135 heatmap. All weights and the single threshold adjustment are included in the browser ONNX file.
+
+The current graph also localises the middle exposure. [Dual-output training, architecture comparison and browser timings](temporal/README.md)
 
 ## Network-only comparison
 

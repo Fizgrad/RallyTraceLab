@@ -14,7 +14,9 @@ test('worker keeps chronological ball inputs across table probes and restarts th
     captures.push([0,1,2].map(i => frames.data[i*480*270]));
     const values = new Float32Array(135*240).fill(-30);
     values[20*240+30] = 8;
-    return {heatmap:new Tensor('float32',values,[1,135,240])};
+    const middle = new Float32Array(135*240).fill(-30);
+    middle[27*240+40] = 8;
+    return {heatmap:new Tensor('float32',values,[1,135,240]),middle:new Tensor('float32',middle,[1,135,240])};
   }};
   const table = {run: async ({image}) => {
     const size = 256*144;
@@ -69,6 +71,33 @@ test('worker keeps chronological ball inputs across table probes and restarts th
   assert.ok(next.candidates.some(p=>Math.hypot(p.x-111,p.y-117)<2));
   assert.ok(next.preceding.some(p=>Math.hypot(p.x-104,p.y-117)<2));
   assert.equal((await evidence(second,.24)).duplicate,true);
+  await send({action:'reset'});
+  await evidence(disc(113),.40);
+  await evidence(disc(124),.44);
+  const delayed=await evidence(disc(135),.48);
+  const central=delayed.preceding.filter(p=>p.temporalCenter);
+  assert.equal(central.length,1);
+  assert.ok(Math.abs(central[0].x-80)<1e-4 && Math.abs(central[0].y-54)<1e-4);
+  assert.equal(delayed.candidates.some(p=>p.temporalCenter),false);
+});
+
+test('a middle-exposure track needs movement and separate image evidence to fill a gap',()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  function rows(dx,visiblePulse) {
+    return Array.from({length:7},(_,i)=>{
+      const x=120+i*dx, y=70, candidates=[];
+      if(i>=2 && i<=4) {
+        candidates.push({x,y,confidence:.82,temporalCenter:true});
+        if(visiblePulse) candidates.push({x,y,radius:1,pulse:{x,y,radius:1,ratio:1.1,angle:0,clean:true,score:12}});
+      }
+      return {t:i/30,primary:null,centered:true,candidates};
+    });
+  }
+  const path=resolve(rows(4,true),480);
+  assert.deepEqual(path.map(p=>p.t),[2/30,3/30,4/30]);
+  assert.ok(path.every(p=>p.temporalCenter && !p.diameterPx));
+  assert.equal(resolve(rows(4,false),480).length,0);
+  assert.equal(resolve(rows(0,true),480).length,0);
 });
 
 test('duplicate-aware association retains measured alternatives through a reflection and avoids inferred points on gaps',()=>{

@@ -1,12 +1,14 @@
 RallyTrace Lab — three-frame ball-centre heatmap network
 
-The deployed model is a lightweight convolutional network with a two-layer
-motion/image stem and four depthwise-separable residual blocks. The inputs are
-three 480 by 270 grayscale uint8 exposures in presentation order. The output
-contains 240 by 135 current-frame localization logits. An additive constant
-in the ONNX graph maps the validation-selected score cutoff of 0.85 to the
-browser cutoff of 0.46. These scores have no calibrated probability meaning.
-ONNX SHA-256: b4985d2466df46fb6612cce088ac879d7200db128f6d4620dd715c0fbf01b674
+The model reads three 480 by 270 grayscale uint8 exposures in presentation
+order. Two convolutional heads produce 240 by 135 localization maps. The
+6,349-parameter head uses four depthwise-separable residual blocks and locates
+the ball in the last exposure. The 2,013-parameter head compares the middle
+exposure with both neighbours. The browser attributes its detection to the
+middle exposure and checks it against motion and image measurements.
+The graph maps each head's selected raw score threshold (0.85 and 0.89)
+to the browser threshold of 0.46. The scores are uncalibrated.
+ONNX SHA-256: 516df4def1d095d2aaa750769cc3b236702914aa963c1c6dc0d221182e95ab5f
 
 OpenTTGames, by Roman Voeikov, Nikolay Falaleev and Ruslan Baikulov.
 Training videos: game_1, game_2. Validation: game_3. Partial coordinate
@@ -25,6 +27,12 @@ https://creativecommons.org/licenses/by/4.0/
 Training added defocus/motion-blurred synthetic balls, brightness variation and
 horizontal flips to the source training material. The distributed model weights
 are provided for non-commercial use under CC BY-NC-SA 4.0.
+
+Middle-exposure head: additional training used manually reviewed moving-ball
+and no-in-play-ball annotations from 87 development source videos from
+Bilibili, plus labelled OpenTTGames sequences. Uploaders were grouped for
+training and validation. Source footage remains with its respective creators.
+The two study manifests record the source identifiers and timestamps.
 
 Optional original network (ballnet-original.onnx): the previous 18,593-parameter
 dilated convolutional model, trained on OpenTTGames game_1 and validated on

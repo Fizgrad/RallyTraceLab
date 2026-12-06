@@ -90,6 +90,45 @@
     })));
   }
 
+  // Fit the transverse image displacement against along-track distance. This
+  // preserves a directional impulse when a screen recording advances the ball
+  // by uneven distances between exposure times. The time-domain test handles
+  // reversals where a single spatial coordinate is unsuitable.
+  function spatialImpulse(points,i,noise) {
+    const first=points[0],last=points.at(-1),center=points[i];
+    const dx=last.u-first.u,dy=last.v-first.v,travel=Math.hypot(dx,dy);
+    if(travel<24*noise) return null;
+    const x=points.map(p=>((p.u-center.u)*dx+(p.v-center.v)*dy)/(travel*travel));
+    if(x.some((v,j)=>j && v<=x[j-1]) || Math.min(-x[0],x.at(-1))<.20) return null;
+    const residual=points.map(p=>((p.v-center.v)*dx-(p.u-center.u)*dy)/travel);
+    const basis=[],leverage=points.map(()=>0);
+    // PRESS predicts each omitted exposure from the others. A single bad
+    // centre or a high-leverage endpoint cannot justify a new flight boundary.
+    function addColumn(values) {
+      for(const q of basis) {
+        const proj=values.reduce((sum,v,j)=>sum+v*q[j],0);
+        values=values.map((v,j)=>v-proj*q[j]);
+      }
+      const norm=Math.hypot(...values);
+      if(norm<1e-8) return null;
+      const q=values.map(v=>v/norm),coef=q.reduce((sum,v,j)=>sum+v*residual[j],0);
+      for(let j=0;j<q.length;j++) {residual[j]-=coef*q[j];leverage[j]+=q[j]*q[j];}
+      basis.push(q);
+      return coef/norm;
+    }
+    const predictionError=()=>Math.sqrt(residual.reduce((sum,r,j)=>
+      sum+(r/Math.max(.001,1-leverage[j]))**2,0)/points.length);
+    addColumn(x.map(()=>1));addColumn(x);addColumn(x.map(v=>v*v));
+    const smooth=predictionError();
+    if(smooth<3*noise) return null;
+    const change=addColumn(x.map(v=>Math.max(0,v)));
+    const kink=predictionError();
+    if(change===null || kink>2.5*noise || kink>.52*smooth ||
+       Math.abs(change)*Math.min(-x[0],x.at(-1))<10*noise) return null;
+    const l=line(points.slice(0,i+1)),r=line(points.slice(i));
+    return {score:(smooth-kink)/(noise+kink),kick:[r.du-l.du,r.dv-l.dv],l,r};
+  }
+
   function turns(run, cadence, noise,slack=0) {
     const candidates=[];
     const span=Math.max(.052,Math.min(.135,4.2*cadence));
@@ -128,6 +167,22 @@
     const chosen=[];
     for(const c of candidates.sort((a,b)=>b.score-a.score))
       if(chosen.every(d=>Math.abs(run[c.i].t-run[d.i].t)>span+.5*cadence)) chosen.push(c);
+    const spatialSpan=Math.min(.20,Math.max(.080,5.7*cadence)),extra=[];
+    for(let i=3;i+3<run.length;i++) {
+      const c=run[i];
+      if(chosen.some(k=>Math.abs(c.t-run[k.i].t)<=spatialSpan)) continue;
+      let a=i,b=i;
+      while(a>0 && c.t-run[a-1].t<=spatialSpan) a--;
+      while(b+1<run.length && run[b+1].t-c.t<=spatialSpan) b++;
+      const window=run.slice(a,b+1),j=i-a;
+      if(window.length<9 || j<3 || window.length-j-1<3 ||
+        window.some(p=>p.eventOverride || (p.event && p.event!=='flight')) ||
+        window.filter(p=>p.manual || (p.confidence>=.75 && p.appearance>=22)).length<6) continue;
+      const candidate=spatialImpulse(window,j,noise);
+      if(candidate) extra.push({...candidate,i,span:spatialSpan});
+    }
+    for(const c of extra.sort((a,b)=>b.score-a.score))
+      if(chosen.every(d=>Math.abs(run[c.i].t-run[d.i].t)>spatialSpan)) chosen.push(c);
     return chosen.sort((a,b)=>a.i-b.i);
   }
 

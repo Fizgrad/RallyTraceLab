@@ -4,7 +4,7 @@
 
   function candidates(frame, width) {
     const all=frame.candidates || [];
-    const neural=all.filter(p=>Number.isFinite(p.confidence));
+    const neural=all.filter(p=>Number.isFinite(p.confidence) && !p.temporalCenter);
     const list=neural.map(p=>({...p,primary:p===frame.primary ||
       (frame.primary && Math.hypot(p.x-frame.primary.x,p.y-frame.primary.y)<1)}));
     if(frame.primary) {
@@ -252,11 +252,69 @@
 
   // Trace the best sequence, including an explicit gap. A gap emits no point.
   // A second-order motion penalty can be exceeded at a bounce or racket contact.
+  // Match independent causal and centred predictions to a short measured track.
+  // The time-normalized displacement check permits depth motion and small curvature.
+  function reconcileCentres(frames,path,width) {
+    const observed=new Map(path.map(p=>[p.t,p]));
+    const original=frames.map(f=>observed.get(f.t));
+    const middle=frames.map(f=>f.midpoint);
+    const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+    const same=(a,b)=>a && b && distance(a,b)<=Math.max(width*.0035,b.radius||0);
+    for(let i=0;i<frames.length;i++) {
+      const p=middle[i];
+      if(!p || same(p,original[i]))continue;
+      const indices=[i];
+      for(const sign of [-1,1]) {
+        let last=i,older=null;
+        for(let j=i+sign;j>=0 && j<frames.length && Math.abs(frames[j].t-frames[i].t)<=.20;j+=sign) {
+          const point=middle[j],dt=frames[j].t-frames[last].t;
+          if(!point || Math.abs(dt)>.09 || distance(middle[last],point)>width*(.010+2.5*Math.abs(dt)))break;
+          if(older!==null) {
+            const q=middle[last],a=middle[older],ratio=dt/(frames[last].t-frames[older].t);
+            const err=Math.hypot(point.x-q.x-ratio*(q.x-a.x),point.y-q.y-ratio*(q.y-a.y));
+            if(err>width*(.003+1.8*dt*dt)+distance(point,q)*.28)break;
+          }
+          indices.push(j);older=last;last=j;
+        }
+      }
+      if(indices.length<3)continue;
+      indices.sort((a,b)=>a-b);
+      const span=distance(middle[indices[0]],middle[indices.at(-1)]);
+      if(span<width*.007)continue;
+      const before=indices[indices.indexOf(i)-1],after=indices[indices.indexOf(i)+1];
+      if(before!==undefined && after!==undefined) {
+        const q=middle[before],r=middle[after],ratio=(frames[after].t-frames[i].t)/(frames[i].t-frames[before].t);
+        if(Math.hypot(r.x-p.x-ratio*(p.x-q.x),r.y-p.y-ratio*(p.y-q.y))>width*.0035+.36*distance(p,r))continue;
+      }
+      const neighbours=indices.filter(j=>j!==i);
+      const anchored=neighbours.filter(j=>same(middle[j],original[j])).length;
+      const dual=indices.filter(j=>frames[j].choices.some(q=>q.confidence>=.46 && same(middle[j],q))).length;
+      const hasPulse=j=>frames[j].pulses.some(q=>q.pulse?.clean && same(middle[j],q));
+      const silhouettes=indices.filter(hasPulse).length;
+      const corroborated=indices.length>=4 && dual>=Math.ceil(indices.length*.65) && silhouettes>=2;
+      const clear=indices.filter(j=>hasPulse(j) && middle[j].confidence>=.68).length;
+      const repeatedPulse=silhouettes>=3 && silhouettes>=Math.ceil(.75*indices.length) && clear>=2;
+      if(original[i]) {
+        if(before!==undefined && after!==undefined && same(middle[before],original[before]) && same(middle[after],original[after]) && hasPulse(i)) {
+          observed.set(frames[i].t,{...p,t:frames[i].t});
+          for(const t of frames[i].copies)observed.set(t,{...p,t,duplicateExposure:true});
+          continue;
+        }
+        if(!corroborated || dual<3 || !frames[i].choices.some(q=>q.confidence>=.46 && same(p,q)))continue;
+        if(frames[i].choices.some(q=>q.confidence>=.46 && same(original[i],q)))continue;
+      } else if(!(anchored>=2 || corroborated || repeatedPulse))continue;
+      observed.set(frames[i].t,{...p,t:frames[i].t});
+      for(const t of frames[i].copies)observed.set(t,{...p,t,duplicateExposure:true});
+    }
+    return [...observed.values()].sort((a,b)=>a.t-b.t);
+  }
+
   function resolve(rows,width) {
     const frames=[];
     for(const row of rows) {
       if(row.duplicate && frames.length) {frames.at(-1).copies.push(row.t);continue;}
       frames.push({t:row.t,original:row.primary,choices:candidates(row,width),
+        midpoint:(row.candidates||[]).find(p=>p.temporalCenter),
         spots:(row.candidates||[]).filter(p=>p.spot),centered:!!row.centered,pulses:(row.candidates||[]).filter(p=>p.pulse),copies:[]});
     }
     let previous=[];
@@ -360,7 +418,7 @@
       path.push({...p,t:frame.t});
       for(const t of frame.copies) path.push({...p,t,duplicateExposure:true});
     }
-    return path.sort((a,b)=>a.t-b.t);
+    return reconcileCentres(frames,path,width);
   }
   // Recover a size only from visible sharp edges of a nearly circular disc.
   // Robust angular fitting allows a net thread or a table stripe to intersect it.

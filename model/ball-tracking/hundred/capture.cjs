@@ -99,7 +99,7 @@ async function main() {
       shownCount:id('count').textContent,duration:id('player').duration, width:id('player').videoWidth,height:id('player').videoHeight,
     }})()`);
     const assets={};
-    for(const uri of new Set(requests.map(r=>r[1]).filter(u=>/\/(?:[^/]+\.onnx|video-(?:autocal|reader|ball-path|geometry|physical-fit|detection|table-lines|studio|replay|ai-worker)\.js)(?:\?|$)/.test(u)))){
+    for(const uri of new Set(requests.map(r=>r[1]).filter(u=>/\/(?:[^/]+\.onnx|video-(?:autocal|reader|events|shots|ball-path|geometry|physical-fit|detection|table-lines|studio|replay|ai-worker)\.js)(?:\?|$)/.test(u)))){
       const response=await fetch(uri);if(response.ok)assets[new URL(uri).pathname.split('/').pop()]=hash(Buffer.from(await response.arrayBuffer()));
     }
     const report={source:path.basename(video),sha256:hash(await fs.readFile(video)),chrome:(await send('Browser.getVersion')).product,elapsedMs,

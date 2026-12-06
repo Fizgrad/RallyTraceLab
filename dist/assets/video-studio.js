@@ -786,7 +786,7 @@
     if(job.auto) {
       const end=result==='complete'?sourceDuration:Math.max(0,job.lastTime+.00001);
       const probes=job.probes.filter(p=>p.t<=end).sort((a,b)=>a.t-b.t);
-      const ranges=window.RubberVideoShots.partition(probes,job.cuts,0,end,w,h);
+      const ranges=window.RubberVideoShots.partition(probes,job.cuts,0,end,w,h,job.edgeChecks);
       const previousRecords=records, rebuilt=[];
       for(const r of ranges) {
         if(scan!==job) return;
@@ -856,7 +856,7 @@
     decoder.muted=true;decoder.playsInline=true;decoder.preload='auto';decoder.playbackRate=.25;
     const seeds=records.flatMap(r=>r.points.filter(p=>p.manual && !p.excluded)).sort((a,b)=>a.t-b.t);
     const job={decoder,auto,start,stop,accepted:[],ballFrames:[],lastTime:-1,history:[],previous:null,
-      abort:new AbortController(),watchdog:0,cuts:[],probes:[],signature:null,tracker:null,tableFailed:false,classicBall:false};
+      abort:new AbortController(),watchdog:0,cuts:[],probes:[],edgeChecks:[],signature:null,tracker:null,tableFailed:false,classicBall:false};
     scan=job;enableControls();refreshEditor();paint();state('scanning');
     $('assist').hidden=true;$('auto').hidden=true;$('job').hidden=false;$('stop').disabled=false;
     $('progress').value=0;$('percent').textContent='0%';message('正在自动识别球台并跟踪乒乓球…');
@@ -866,6 +866,7 @@
     };
     const preview=$('preview'), previewCtx=preview.getContext('2d');
     const recentTableFrames=[];
+    let reviewReference=null,nextReview=Infinity;
     let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,railReference=null,seedIndex=0;
     const current=()=>scan===job && !job.finishing;
     function useClassic(text='AI 未能运行，本次分析已改用常规识别。') {
@@ -880,11 +881,20 @@
       const shots=window.RubberVideoShots, change=shots.change(job.signature,signature);
       function startShot() {
         if(!job.cuts.length || t-job.cuts.at(-1)>.08) job.cuts.push(t);
-        job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;railReference=null;
+        job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;railReference=null;reviewReference=null;nextReview=Infinity;
         job.tracker?.reset();job.newBallShot=true;
       }
       if(change===2) {recentTableFrames.length=0;startShot();}
       job.signature=signature;
+      // Verify the current image while independent detector passes are spaced apart.
+      if(!change && t<nextCheck && reviewReference && t>=nextReview) {
+        nextReview=t+.12;
+        const tracked=window.RubberVideoTableLines.follow(img,reviewReference);
+        if(tracked) {
+          const measured=window.RubberVideoAutoCal.observe(img,tracked,t,player.videoWidth,player.videoHeight);
+          if(measured && Math.max(...measured.netEvidence)>.32) job.edgeChecks.push({t,sourceT:reviewReference.t,corners:measured.corners});
+        }
+      }
       if(change || t>=nextCheck) {
         let proposal=null,mask=null;
         if(job.tracker && !job.tableFailed) {
@@ -922,6 +932,9 @@
             sample.confirmed=true;
           }
         }
+        reviewReference=proposal?.perimeter && next && Math.max(...next.netEvidence)>.32 ? rails.reference(img,proposal) : null;
+        if(reviewReference) reviewReference.t=t;
+        nextReview=t+.025;
         recentTableFrames.push({t,frame:rails.thumbnail(img),previous:next,confirmed:!!(tracked || (proposal?.perimeter && next && Math.max(...next.netEvidence)>.32))});
         if(recentTableFrames.length>20) recentTableFrames.shift();
         if(next) {
@@ -1030,18 +1043,27 @@
       }
     }
     let inspectingPlayback=false;
+    function advancePlayback() {
+      decoder.requestVideoFrameCallback(frame);
+      decoder.play().catch(error=>{
+        if(current() && error.name!=='AbortError') finish(job,'error','无法播放视频。');
+      });
+    }
     async function frame(now,meta) {
       if(scan!==job || job.finishing) return;
       timeout();
       const copy=snapshot(decoder);
       const t=copy ? copy.timestamp/1e6 : meta.mediaTime;
       inspectingPlayback=true;
+      // Keep the presented raster stable through asynchronous table inference.
+      // Otherwise the HTML video clock can run to the end during one cold inference.
+      decoder.pause();
       try { await inspect(copy || decoder,t); }
       catch { finish(job,'error','无法读取视频帧，请尝试其他视频编码。'); }
       finally { inspectingPlayback=false;copy?.close(); }
       if(!current()) return;
       if(decoder.ended || t>=stop) finish(job);
-      else decoder.requestVideoFrameCallback(frame);
+      else advancePlayback();
     }
     function play() {
       if(!current()) return;
@@ -1056,8 +1078,7 @@
         if(job.tableFailed) useClassic('当前浏览器无法逐帧读取这段视频，本次分析已改用常规识别。');
         else aiStatus('fallback','ai','当前浏览器无法逐帧读取这段视频，球心改用常规识别，球台继续使用 AI 辅助识别。');
       }
-      decoder.requestVideoFrameCallback(frame);
-      decoder.play().catch(()=>{if(scan===job) finish(job,'error','无法播放视频。');});
+      advancePlayback();
     }
     // Paused seeks apply backpressure. Decode the next presentation interval only
     // after CV finishes this one, including clips with variable frame durations.

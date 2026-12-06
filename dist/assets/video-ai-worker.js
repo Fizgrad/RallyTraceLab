@@ -317,14 +317,18 @@
     count = Math.min(3,count+1);
     if (count < 3) return detailed ? {candidates,preceding,primary:null} : null;
     const input = new ort.Tensor('uint8', stack, [1,3,height,width]);
-    let output;
+    let output,middle;
     try {
-      ({heatmap:output} = await ball.run({frames:input}));
+      ({heatmap:output,middle} = await ball.run({frames:input}));
       if (output.dims.join() !== '1,135,240') throw Error('Unexpected ball heatmap shape');
       const primary=peak(output.data, frame.width, frame.height);
       if(!detailed) return primary;
+      if(middle && centered) {
+        const mid=peak(middle.data,frame.width,frame.height);
+        if(mid) preceding.push({...mid,temporalCenter:true});
+      }
       return {primary,candidates:[...candidates,...alternatives(output.data,frame.width,frame.height)],preceding,centered,delayed};
-    } finally { input.dispose(); output?.dispose(); }
+    } finally { input.dispose(); output?.dispose(); middle?.dispose(); }
   }
 
   async function tableMask(frame, model) {

@@ -1,7 +1,7 @@
 // Run once in the video studio console, before a single upload, then save window.qa as JSON.
 (() => {
   if (window.qa) throw Error('Reload the studio before starting a new measurement.');
-  const qa = window.qa = {points: [], ranges: [], cameras: [], fits: []};
+  const qa = window.qa = {points: [], ranges: [], cameras: [], fits: [], inputFrames: 0, independentFrames: 0};
   function observe(api, method, capture) {
     const original = api[method];
     api[method] = function (...args) {
@@ -36,9 +36,15 @@
   observe(RubberVideoAutoCal, 'select', camera => {
     qa.cameras.push({ok: camera.ok, corners: camera.corners, reason: camera.reason, plane: !!camera.cal?.plane});
   });
+  if (window.RubberVideoBallPath) {
+    observe(RubberVideoBallPath, 'resolve', (_, [frames]) => {
+      qa.inputFrames += frames.length;
+      qa.independentFrames += frames.filter(frame => !frame.duplicate).length;
+    });
+  }
   observe(RubberVideoEvents, 'analyze', (result, [observations]) => {
     for (const p of observations) {
-      qa.points.push({t: p.t, u: p.u, v: p.v, excluded: result.excluded.includes(p)});
+      qa.points.push({t: p.t, u: p.u, v: p.v, repeat: !!p.duplicateExposure, excluded: result.excluded.includes(p)});
     }
   });
 })();

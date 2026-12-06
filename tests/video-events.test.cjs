@@ -161,3 +161,23 @@ test('an end-on image turn needs metric corroboration when the capture clock is 
   const airborne=recording(.35,true);
   assert.deepEqual(airborne.events,[]);assert.equal(airborne.groups.length,2);
 });
+
+test('uneven screen motion with a supported spatial turn separates two free flights',()=>{
+  // Observations from BV1JC4y1y7UL in the previous video regression set.
+  const pixels=[
+    [1.633,864,158],[1.700,844,163],[1.767,831,174],[1.833,811,193],
+    [1.900,772,219],[1.933,748,241],[1.967,723,265],[2.000,711,280],
+    [2.033,689,287],[2.067,670,286],[2.100,658,287],[2.133,639,291],
+    [2.167,620,299],[2.200,609,304],[2.233,590,317],[2.267,573,331],
+    [2.300,563,341],[2.333,546,361],[2.367,529,383],[2.400,520,385],
+  ];
+  const points=pixels.map(([t,u,v],i)=>({t,u,v,confidence:i>=4 && i<=17?.96:.3,appearance:35}));
+  const result=E.analyze(points,null,{width:1280});
+  assert.deepEqual(result.groups.map(g=>[g[0].t,g.at(-1).t]),[[1.633,2],[2,2.4]]);
+  assert.deepEqual(result.events,[]);
+
+  const smooth=points.map(p=>({...p,v:145+.0015*(p.u-800)**2}));
+  assert.equal(E.analyze(smooth,null,{width:1280}).groups.length,1);
+  const weak=points.map(p=>({...p,confidence:.2}));
+  assert.equal(E.analyze(weak,null,{width:1280}).groups.length,1);
+});
