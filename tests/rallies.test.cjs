@@ -7,10 +7,25 @@ const rallies=Object.fromEntries(R.list.map(r=>[r.id,R.build(r.id)]));
 const distance=(a,b)=>P.vec.length(P.vec.minus(a,b));
 const same=(a,b,tol=1e-8)=>assert.ok(distance(a,b)<tol,JSON.stringify([a,b]));
 
+test('standard and long rallies resolve the first floor impact and reach a stationary ball on the mat',()=>{
+  for(const {id} of R.list) for(const variant of ['standard','long']) {
+    const r=variant==='standard'?rallies[id]:R.build(id,{},undefined,variant);
+    const floor=r.events.filter(e=>e.kind==='floor'),last=r.points.at(-1);
+    assert.ok(floor.length>1 && floor[0].t>r.strokes.at(-1).t,id);
+    assert.ok(floor[0].after && floor[0].before.v[2]<0 && floor[0].after.v[2]>0);
+    assert.ok(floor.every((e,i)=>!i || e.t>floor[i-1].t+1e-7),'no doubled floor impulses');
+    assert.ok(r.duration>floor.at(-1).t && r.duration===last.t);
+    assert.deepEqual(last.v,[0,0,0]);assert.deepEqual(last.w,[0,0,0]);
+    assert.ok(Math.abs(last.p[2]+P.TABLE.height-P.R)<1e-8);
+    assert.ok(r.runout.points.some(s=>s.surface==='floor' && s.phase==='roll'));
+    assert.ok(r.points.every(s=>s.p[2]>=P.R-P.TABLE.height-2e-7),'solid floor');
+  }
+});
+
 test('recorded rallies alternate players, clear the net, and bounce on the required side before each return',()=>{
   assert.deepEqual(Object.keys(rallies),['loop','chop','deepchop','lob','serve','block','short']);
   for(const r of Object.values(rallies)){
-    assert.ok(r.strokes.length>=6 && r.duration>4 && r.duration<9,r.id);
+    assert.ok(r.strokes.length>=6 && r.runout.points[0].t>4 && r.runout.points[0].t<9,r.id);
     assert.ok(r.events.every(e=>e.kind==='table'||e.kind==='floor'));
     assert.equal(r.events.at(-1).kind,'floor');
     for(const [i,h] of r.strokes.entries()){
@@ -28,7 +43,7 @@ test('recorded rallies alternate players, clear the net, and bounce on the requi
       const reb=P.tableRebound(e.before,e.normal,P.defaults);same(reb.w,e.after.w);same(reb.v,e.after.v);
       assert.ok(Math.abs(e.p[2]-P.R)<1e-8);
     }
-    for(let i=1;i<r.points.length;i++){
+    for(let i=1;i<r.points.length && r.points[i].t<=r.runout.points[0].t;i++){
       const a=r.points[i-1],b=r.points[i],dt=b.t-a.t;
       assert.ok(dt>=0 && dt<=P.STEP+1e-10);
       if(dt===0) {same(a.p,b.p);continue;}
@@ -96,7 +111,7 @@ test('per-stroke edits retain the earlier flight and propagate a new contact thr
   assert.ok(distance(hit.after.v,original.after.v)>.01);
   assert.ok(distance(changed.strokes[3].before.v,base.strokes[3].before.v)>.01);
   assert.equal(original.speed,2.05);
-  for(let i=1;i<changed.points.length;i++) {
+  for(let i=1;i<changed.points.length && changed.points[i].t<=changed.runout.points[0].t;i++) {
     const a=changed.points[i-1],b=changed.points[i],dt=b.t-a.t;
     if(dt===0) {same(a.p,b.p);continue;}
     const predicted=P.advance(a,dt,P.defaults.air);
@@ -128,7 +143,7 @@ test('each 20-stroke extension continues the standard opening with legal contact
   for(const {id} of R.list) {
     const base=rallies[id],r=R.build(id,{},undefined,'long');
     assert.equal(r.variant,'long');assert.equal(R.strokeCount(id,'long'),20);
-    assert.equal(r.strokes.length,20);assert.ok(r.duration>base.duration*2);
+    assert.equal(r.strokes.length,20);assert.ok(r.runout.points[0].t>base.runout.points[0].t*2);
     for(const [i,shot] of r.strokes.entries()) {
       assert.equal(shot.side,i%2===0?-1:1);
       if(i<base.strokes.length) {
@@ -139,7 +154,7 @@ test('each 20-stroke extension continues the standard opening with legal contact
       assert.deepEqual(bounces.map(e=>e.side),shot.type==='serve'?[shot.side,-shot.side]:[-shot.side]);
       assert.ok(shot.clearance>0,id+' shot '+(i+1));
     }
-    for(let i=1;i<r.points.length;i++){
+    for(let i=1;i<r.points.length && r.points[i].t<=r.runout.points[0].t;i++){
       const a=r.points[i-1],b=r.points[i],dt=b.t-a.t;
       assert.ok(dt>=0 && dt<=P.STEP+1e-9);
       if(dt===0) {same(a.p,b.p);continue;}

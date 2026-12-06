@@ -43,6 +43,7 @@
   <script defer src="assets/single-video-import.js"></script>
   <script defer src="assets/app.js"></script>
   <script defer src="assets/rally-extensions.js"></script>
+  <script defer src="assets/rally-runout.js"></script>
   <script defer src="assets/rallies.js"></script>
   <script defer src="assets/rally-video.js"></script>
   <script defer src="assets/rally-scene.js"></script>
@@ -212,6 +213,10 @@
           <button type="button" id="rally-rewind" class="transport-icon" aria-label="回到回合起点" title="回到回合起点"><svg class="ic"><use href="#i-back"/></svg></button>
           <input type="range" id="rally-timeline" step=".001" min="0" max="1" value="0" aria-label="双人回合回放进度"><output for="rally-timeline" id="rally-time" class="time"></output>
           <label class="speed-picker"><select id="rally-speed" aria-label="回合播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select><svg class="ic down"><use href="#i-chevron"/></svg></label>
+        </div>
+        <div class="rally-floor-controls"><button id="rally-predict-rest" type="button" class="library-button" aria-pressed="false" hidden>从末段预测至静止</button>
+          <div id="rally-floor-times" hidden><span id="rally-floor-material">PVC 运动地胶（模型估计）</span><button type="button" id="rally-first-floor" class="text-button"></button><button type="button" id="rally-rest" class="text-button"></button></div>
+          <span id="rally-predict-note" hidden></span>
         </div>
       </section>
       <aside class="rally-sidebar">

@@ -527,7 +527,7 @@
     const a=points[lo], b=points[hi], f=(t-a.t)/(b.t-a.t || 1);
     return {...a,p:a.p.map((v,i)=>lerp(v,b.p[i],f)),v:a.v.map((v,i)=>lerp(v,b.v[i],f)),t};
   }
-  const api={R,MASS,G,TABLE,STEP,materials,defaults,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,referenceWeights,referenceCoverage,coefficientBasis,
+  const api={R,MASS,G,KAPPA,TABLE,tableBox,netBox,STEP,acceleration,materials,defaults,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,referenceWeights,referenceCoverage,coefficientBasis,
     simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,endLineDistance,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,isPlayingSurface,beforeTableBounce,rollingAlternatives,sweepBox,nextEvent,impactState,
     vec};
   api.RACKET_HANDLE=[[-.015,-.071],[.012,-.072],[.016,-.114],[.021,-.192],[.015,-.200],[-.019,-.198],[-.021,-.189],[-.014,-.108]];

@@ -11,7 +11,7 @@ test('all 20-shot rallies preserve every contact and the opening of their origin
     assert.equal(extended.strokes.length,20);
     assert.equal(extended.plannedStrokes.length,20);
     assert.equal(extended.attempts.length,20);
-    assert.ok(extended.duration>original.duration);
+    assert.ok(extended.runout.points[0].t>original.runout.points[0].t);
     assert.deepEqual(original.toss,extended.toss);
     const last=original.strokes.at(-1).t;
     assert.deepEqual(extended.points.filter(s=>s.t<=last),original.points.filter(s=>s.t<=last));
@@ -46,7 +46,7 @@ test('every additional contact follows a physical crossing and a single legal bo
     }
     // Across every discontinuity the position is continuous. Between
     // collisions the single-stroke integrator must reproduce every sample.
-    for(let i=1;i<r.points.length;i++){
+    for(let i=1;i<r.points.length && r.points[i].t<=r.runout.points[0].t;i++){
       const a=r.points[i-1],b=r.points[i],dt=b.t-a.t;
       assert.ok(dt>=0 && dt<=P.STEP+1e-10);
       if(dt===0) {assert.deepEqual(a.p,b.p);continue;}

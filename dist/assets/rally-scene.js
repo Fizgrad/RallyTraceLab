@@ -107,7 +107,7 @@
     frame.drawNet=frame.drawTable=()=>{};
     frame.drawTableAssembly(ctx);
   }
-  function background(canvas,c,layer=document.createElement('canvas')) {
+  function background(canvas,c,layer=document.createElement('canvas'),sportsFloor=false) {
     if(layer.width!==canvas.width)layer.width=canvas.width;
     if(layer.height!==canvas.height)layer.height=canvas.height;
     const {width,height}=c;
@@ -118,7 +118,13 @@
     ctx.setTransform(k,0,0,k,ox,oy);ctx.lineJoin='round';
     const bg=ctx.createRadialGradient(width*.53,height*.32,0,width*.51,height*.49,Math.max(width,height)*.73);
     bg.addColorStop(0,'#2b4440');bg.addColorStop(.55,'#1b302e');bg.addColorStop(1,'#101f21');
-    ctx.fillStyle=bg;ctx.fillRect(0,0,width,height);c.drawGrid(ctx);
+    ctx.fillStyle=bg;ctx.fillRect(0,0,width,height);
+    if(sportsFloor && c.target[2]-c.forward[2]*c.distance>-T.height) {
+      const horizon=c.view==='top'?0:c.view==='side'?c.project([0,0,-T.height])[1]:c.cy-c.s*c.distance*Math.tan(c.pitch);
+      const top=clamp(horizon,0,height);
+      ctx.fillStyle='rgba(119,66,66,.58)';ctx.fillRect(0,top,width,height-top);
+    }
+    c.drawGrid(ctx);
     if(c.belowSurface)drawUnderside(ctx,c);else c.drawTableAssembly(ctx);
     return {c,layer,k,ox,oy};
   }
@@ -150,10 +156,13 @@
         bounds.push(plus(p.origin,scale(p.up,.091)),minus(p.origin,scale(p.up,.2)),plus(p.origin,scale(p.normal,.18)));
       }
     }
-    bounds.push(...rally.points.filter((s,i)=>i%14===0).map(s=>s.p),rally.points.at(-1).p);
+    const liveEnd=rally.runout?.points[0].t??rally.duration;
+    for(const [i,s] of rally.points.entries()) if(s.t<=liveEnd && i%14===0)bounds.push(s.p);
+    bounds.push(P.atTime(rally.points,liveEnd).p);
+    const endBounds=bounds.concat(rally.runout?.points.map(s=>s.p)??[]);
     const spinPhases=S.spinPhases({incoming:[],points:rally.points});
     // One guide per ball flight between contacts; include each exact collision.
-    const thresholds=[...new Set([0,...rally.strokes.map(s=>s.t),...rally.events.map(e=>e.t),rally.duration])].sort((a,b)=>a-b);
+    const thresholds=[...new Set([0,...rally.strokes.map(s=>s.t),...rally.events.filter(e=>e.t<liveEnd).map(e=>e.t),liveEnd])].sort((a,b)=>a-b);
     const flights=[];
     for(let i=0;i<thresholds.length-1;i++){
       const start=thresholds[i],end=thresholds[i+1];
@@ -169,7 +178,7 @@
       const waiting=!strokes.length&&planned?readyPose(planned):null;
       return {strokes,waiting};
     });
-    const world={bounds,spinPhases,flights,sides};
+    const world={bounds,endBounds,spinPhases,flights,sides};
     worlds.set(rally,world);return world;
   }
   function ring(c,ctx,event,radius,color,z=.002) {
@@ -179,7 +188,26 @@
     line(ctx,points,color,2.3);
   }
   const font='"Noto Sans CJK SC","Microsoft YaHei",sans-serif';
-  function captions(ctx,rally,time,index,shot) {
+  function runoutPhase(tail,t,state) {
+    if(state.surface==='net') {
+      if(state.phase==='rest' || t>=tail.rest.t-1e-8)return '网顶静止';
+      if(state.phase==='spin')return '网顶原地自旋';
+      return '沿网顶运动';
+    }
+    const table=state.surface==='table';
+    if(state.phase==='rest' || t>=tail.rest.t-1e-8) return table?'台面静止':'地面静止';
+    if(state.phase==='slide')return table?'台面滑动':'地面滑动';
+    if(state.phase==='roll')return table?'台面滚动':'地面滚动';
+    if(state.phase==='spin')return table?'台面原地自旋':'地面原地自旋';
+    if(tail.firstFloor && t>=tail.firstFloor.t-1e-8) return '地面反弹';
+    return '回合后飞行';
+  }
+  function groundPath(c,ctx,tail) {
+    trace(c,ctx,tail.points.map(s=>s.p),'#f0c99e',1.8,[5,5]);
+    if(tail.firstFloor)ring(c,ctx,tail.firstFloor,.06,'#f9b378',-T.height+.002);
+    ring(c,ctx,tail.rest,.085,'#bde9d0',tail.rest.p[2]-P.R+.002);
+  }
+  function captions(ctx,rally,time,index,shot,groundLabel) {
     const lastAttempt=rally.attempts?.at(-1);
     const missed=lastAttempt && lastAttempt.before===lastAttempt.after && time>=lastAttempt.t;
     const label=missed?'未击中':index<0?(rally.toss?'抛球':!rally.strokes.length?'未触球':'来球'):shot.label;
@@ -188,10 +216,12 @@
     ctx.textAlign='right';ctx.font='600 17px '+font;ctx.fillStyle='#b6c9b9';ctx.fillText(tr('拍迹实验室'),W-26,31);
     const side=missed?lastAttempt.side:index<0?(rally.toss?-1:1):shot.side;
     ctx.textAlign='left';ctx.fillStyle=colors[side];ctx.fillRect(26,H-44,4,27);
-    ctx.font='600 20px '+font;ctx.fillText(tr(side<0?'近方':'远方'),42,H-30);
-    ctx.font='650 23px '+font;ctx.fillStyle='#f5f7ed';ctx.fillText(tr(label),100,H-30);
+    if(!groundLabel) {
+      ctx.font='600 20px '+font;ctx.fillText(tr(side<0?'近方':'远方'),42,H-30);
+    }
+    ctx.font='650 23px '+font;ctx.fillStyle='#f5f7ed';ctx.fillText(tr(groundLabel||label),groundLabel?42:100,H-30);
     ctx.textAlign='right';ctx.font='18px ui-monospace,monospace';ctx.fillStyle='#c4d6c8';
-    ctx.fillText(tr((index<0?'':('第 '+(index+1)+' 拍    '))+time.toFixed(2)+' s'),W-26,H-30);
+    ctx.fillText(tr((index<0||groundLabel?'':('第 '+(index+1)+' 拍    '))+time.toFixed(2)+' s'),W-26,H-30);
   }
   function draw(canvas,rally,t,view='perspective',orbit=null) {
     if(!canvas.width || !canvas.height) return;
@@ -200,18 +230,21 @@
     const pitch=view==='perspective'&&Number.isFinite(orbit?.pitch)?clamp(orbit.pitch,-80,89):preset[1];
     const zoom=view==='perspective'&&Number.isFinite(orbit?.zoom)?clamp(orbit.zoom,.3,4):1;
     let state=cache.get(canvas);
+    const tail=rally.runout && t>=rally.runout.points[0].t?rally.runout:null;
     const language=globalThis.RubberI18n?.lang;
-    if(!state||state.language!==language||state.rally!==rally||state.view!==view||state.yaw!==yaw||state.pitch!==pitch||state.zoom!==zoom||
+    if(!state||state.language!==language||state.rally!==rally||state.tail!==tail||state.view!==view||state.yaw!==yaw||state.pitch!==pitch||state.zoom!==zoom||
        state.layer.width!==canvas.width||state.layer.height!==canvas.height) {
-      const world=rallyWorld(rally),c=makeCamera(world.bounds,view,false,yaw,pitch,zoom);
+      const world=rallyWorld(rally),c=makeCamera(tail?world.endBounds:world.bounds,view,false,yaw,pitch,zoom);
       c.spinPhases=world.spinPhases;
-      state={...background(canvas,c,state?.layer),language,rally,view,yaw,pitch,zoom,...world};cache.set(canvas,state);
+      state={...background(canvas,c,state?.layer,true),language,rally,tail,view,yaw,pitch,zoom,...world};
+      if(tail)groundPath(c,state.layer.getContext('2d'),tail);
+      cache.set(canvas,state);
     }
     const {c}=state,ctx=startFrame(canvas,state),time=clamp(t,0,rally.duration);
     const index=rally.strokes.findLastIndex(s=>s.t<=time),shot=rally.strokes[index]||rally.strokes[0];
     const side=index<0?(rally.toss?-1:1):shot.side,col=colors[side],thisShot=index<0?undefined:shot;
     const bounceEvents=rally.events.filter(e=>e.kind==='table'&&P.isPlayingSurface(e.normal)&&e.t>=(index<0?0:shot.t)&&e.t<(rally.strokes[index+1]?.t??Infinity));
-    for(const f of state.flights) if(f.shot===thisShot) {
+    for(const f of state.flights) if(!tail && f.shot===thisShot) {
       ctx.save();ctx.globalAlpha=f.start>time?.45:.76;
       trace(c,ctx,f.points,col,f.afterBounce?2.2:2.7,f.afterBounce?[5,5]:[]);ctx.restore();
     }
@@ -219,9 +252,9 @@
       ctx.save();ctx.globalAlpha=event.t>time?.44:.90;ring(c,ctx,event,.042,col);ctx.restore();
     }
     const lastEvent=rally.events.findLast(e=>e.t<=time);
-    const start=Math.max(time-.08,lastEvent?.t??0,index<0?0:shot.t),tail=[];
-    for(let i=0;i<=8;i++)tail.push(P.atTime(rally.points,lerp(start,time,i/8)).p);
-    trace(c,ctx,tail,'rgba(250,255,232,.9)',3.3);
+    const start=Math.max(time-.08,lastEvent?.t??0,index<0?0:shot.t),trail=[];
+    for(let i=0;i<=8;i++)trail.push(P.atTime(rally.points,lerp(start,time,i/8)).p);
+    trace(c,ctx,trail,'rgba(250,255,232,.9)',3.3);
     const eye=minus(c.target,scale(c.forward,c.distance)),ball=P.atTime(rally.points,time);
     const foreground=[];
     for(const {strokes,waiting} of state.sides) {
@@ -235,26 +268,28 @@
     }
     if(!c.hiddenBelowTop(ball.p)) c.drawBall(ctx,ball);
     for(const p of foreground) paintPaddle(c,ctx,p,eye);
-    captions(ctx,rally,time,index,shot);ctx.restore();
+    captions(ctx,rally,time,index,shot,tail?runoutPhase(tail,time,ball):null);ctx.restore();
   }
-  function drawVideo(canvas,video,time,flight,ball,view,orbit) {
+  function drawVideo(canvas,video,time,flight,ball,view,orbit,tail=null) {
     const [yaw,pitch]=view==='perspective' && orbit?[orbit.yaw,orbit.pitch]:axes[view];
     const zoom=view==='perspective' && orbit?orbit.zoom:1;
     let state=cache.get(canvas);
-    if(state?.video!==video || state.view!==view || state.yaw!==yaw || state.pitch!==pitch || state.zoom!==zoom ||
+    if(state?.video!==video || state.tail!==tail || state.view!==view || state.yaw!==yaw || state.pitch!==pitch || state.zoom!==zoom ||
        state.layer.width!==canvas.width || state.layer.height!==canvas.height) {
       const positions=video.flights.flatMap(f=>f.samples.map(s=>s.p));
-      const base=prepareTableLayer(canvas,positions,view,{yaw,pitch,zoom},state?.layer);
+      if(tail)for(const s of tail.points)positions.push(s.p);
+      const base=prepareTableLayer(canvas,positions,view,{yaw,pitch,zoom},state?.layer,true);
       const ctx=base.layer.getContext('2d');
       for(const f of video.flights)
         trace(base.c,ctx,f.samples.map(s=>s.p),f.accepted?'#7ce7e6':'#ff94b5',2.5,f.accepted?[]:[8,6]);
       for(const e of video.events) if(e.type==='bounce' && e.p) ring(base.c,ctx,e,.042,'#ffc78d');
-      state={...base,video,view,yaw,pitch,zoom};cache.set(canvas,state);
+      if(tail)groundPath(base.c,ctx,tail);
+      state={...base,video,tail,view,yaw,pitch,zoom};cache.set(canvas,state);
     }
     const ctx=startFrame(canvas,state),c=state.c;
     if(ball && !c.hiddenBelowTop(ball.p)) {
       if(state.flight!==flight) {
-        c.spinPhases=S.spinPhases({incoming:[],points:flight.samples});
+        c.spinPhases=S.spinPhases({incoming:[],points:tail?tail.points:flight.samples});
         state.flight=flight;
       }
       c.drawBall(ctx,ball);
@@ -335,11 +370,11 @@
     ctx.restore();
   }
   // Measured-video replays share this court without creating synthetic strokes or spin.
-  function prepareTableLayer(canvas,positions,view,orbit,layer) {
+  function prepareTableLayer(canvas,positions,view,orbit,layer,sportsFloor=false) {
     const bounds=boxCorners([-T.halfLength,-T.netHalf,-T.height],[T.halfLength,T.netHalf,T.net]);
     for(const p of positions) bounds.push(p);
     const camera=makeCamera(bounds,view,true,orbit.yaw,orbit.pitch,orbit.zoom);
-    return background(canvas,camera,layer);
+    return background(canvas,camera,layer,sportsFloor);
   }
-  window.RubberRallyScene={draw,drawVideo,drawPhone,tableLayer:{prepare:prepareTableLayer,startFrame,trace,ring}};
+  window.RubberRallyScene={draw,drawVideo,drawPhone,runoutPhase,tableLayer:{prepare:prepareTableLayer,startFrame,trace,ring}};
 })();

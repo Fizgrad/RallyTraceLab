@@ -13,6 +13,7 @@
   let rally=null, elapsed=0, animation=0, previous=null, activeStroke=-1;
   let currentView='perspective',currentTab='racket',currentLength='standard',momentumLimit=1;
   let embedded=null,movieURL=null,video=null,trial=null,trialMode=false,trialPreset='loop';
+  let videoTail=null;
   const V=window.RubberRallyVideo;
   function mediaId(id) {return currentLength==='long'?id+'-long':id;}
   function mediaPath(id,ext) {
@@ -53,6 +54,27 @@
     $('rally-ball-spin').previousElementSibling.textContent=replay?'候选转速':'转速';
   }
   function videoLabel(f) {return f.accepted?'已核验球路':'估计球路';}
+  function playbackDuration() {return rally===video && videoTail?videoTail.rest.t-video.start:rally.duration;}
+  function updateGroundControls() {
+    const replay=rally===video,tail=replay?videoTail:rally.runout;
+    const button=$('rally-predict-rest'),note=$('rally-predict-note');
+    button.hidden=!replay;note.hidden=!replay;
+    if(replay) {
+      const last=video.flights.at(-1),contact=video.events.findLast(e=>Math.abs(e.t-last.end)<1e-6);
+      button.disabled=!!contact && contact.type!=='bounce';
+      button.setAttribute('aria-pressed',String(!!tail));
+      button.textContent=tail?'关闭末段预测':'从末段预测至静止';
+      note.textContent=button.disabled?'末帧为接触或转折，缺少之后的出球状态。':
+        (last.accepted?'末段为已核验球路。':'末段为估计球路。')+'假定此后无人击球，以末帧速度和候选旋转预测。';
+    }
+    $('rally-floor-times').hidden=!tail;
+    if(!tail)return;
+    $('rally-floor-material').hidden=!tail.firstFloor && tail.restSurface!=='floor';
+    const first=$('rally-first-floor');
+    first.hidden=!tail.firstFloor;
+    if(tail.firstFloor)first.textContent='首次落地 · '+fmt(tail.firstFloor.t,2)+' s';
+    $('rally-rest').textContent='静止时刻 · '+fmt(tail.rest.t,2)+' s';
+  }
   function contactLabel(e) {
     if(e.type==='hit') return e.inferred?'推断击球':'标注击球';
     if(e.type==='bounce') return e.inferred?'推断落台':'标注落台';
@@ -201,33 +223,36 @@
     const spin=Spin.render(spinPanel,state,momentumLimit);
     speed.textContent=fmt(mag(state.v));spinRate.textContent=fmt(rate(state));
     spinRate.style.color=spin.dominantColor;
-    height.textContent=fmt(state.p[2]*100);elevation.textContent=fmt(angle(state.v));
+    height.textContent=fmt(state.p[2]*100);elevation.textContent=mag(state.v)>1e-7?fmt(angle(state.v)):'—';
     position.textContent=vector(state.p)+' m';velocity.textContent=vector(state.v)+' m/s';
   }
   function draw(t) {
-    elapsed=Math.max(0,Math.min(t,rally.duration));timeline.value=elapsed;
-    timeline.style.setProperty('--pct',100*elapsed/rally.duration+'%');
+    const duration=playbackDuration();
+    elapsed=Math.max(0,Math.min(t,duration));timeline.value=elapsed;
+    timeline.style.setProperty('--pct',100*elapsed/duration+'%');
     if(rally===video) {
-      const time=video.start+elapsed,index=V.flightAt(video,time),f=video.flights[index];
-      const state=f?V.stateAt(f,time):null;
+      const time=video.start+elapsed,tail=videoTail && time>video.end+1e-8?videoTail:null;
+      const index=tail?video.flights.length-1:V.flightAt(video,time),f=video.flights[index];
+      const state=tail?P.atTime(tail.points,time):f?V.stateAt(f,time):null;
       const contact=video.events.findLast(e=>e.t<=time+1e-7 && time-e.t<.035);
-      const phase=f?(contact?contactLabel(contact):videoLabel(f)):'球路缺口';
+      const phase=tail?'预测 · '+window.RubberRallyScene.runoutPhase(tail,time,state):f?(contact?contactLabel(contact):videoLabel(f)):'球路缺口';
       $('rally-phase').textContent=phase;
       if(activeStroke!==index || (!f && panel.childElementCount)) {activeStroke=index;videoPanel(index);}
       timeline.setAttribute('aria-valuetext',phase+' · '+fmt(time,3)+' s');
-      $('rally-time').textContent=fmt(time,3)+' / '+fmt(video.end,3)+' s';
-      window.RubberRallyScene.drawVideo(canvas,video,time,f,state,currentView,window.RubberRallyOrbit?.camera);
-      ballReadout(f?.accepted?state:null);
+      $('rally-time').textContent=fmt(time,3)+' / '+fmt(video.start+duration,3)+' s';
+      window.RubberRallyScene.drawVideo(canvas,video,time,f,state,currentView,window.RubberRallyOrbit?.camera,tail);
+      ballReadout(tail || f?.accepted?state:null);
       return;
     }
     $('rally-time').textContent=fmt(elapsed,2)+' / '+fmt(rally.duration,2)+' s';
     const index=rally.attempts.findLastIndex(s=>s.t<=elapsed+1e-8),selected=Math.max(0,index);
     if(selected!==activeStroke || (index>=0)!==shots.rows[selected].classList.contains('current-shot')) selectStroke(selected,index>=0);
-    const phase=phaseLabel(elapsed,index);
+    const state=elapsed===0 && rally.events[0]?.t===0?rally.events[0].after:P.atTime(rally.points,elapsed);
+    const tail=rally.runout;
+    const phase=tail && elapsed>=tail.points[0].t?window.RubberRallyScene.runoutPhase(tail,elapsed,state):phaseLabel(elapsed,index);
     timeline.setAttribute('aria-valuetext',phase+'，'+fmt(elapsed,3)+' 秒');
     $('rally-phase').textContent=phase;
     window.RubberRallyScene.draw(canvas,rally,elapsed,currentView,window.RubberRallyOrbit?.camera??null);
-    const state=elapsed===0 && rally.events[0]?.t===0?rally.events[0].after:P.atTime(rally.points,elapsed);
     ballReadout(state);
   }
   function buttonState(playing) {
@@ -241,12 +266,12 @@
   function tick(now) {
     const dt=previous===null?0:(now-previous)/1000;previous=now;
     draw(elapsed+dt*Number($('rally-speed').value));
-    if(elapsed>=rally.duration) stop();else animation=requestAnimationFrame(tick);
+    if(elapsed>=playbackDuration()) stop();else animation=requestAnimationFrame(tick);
   }
   function play() {
     if(!rally) return;
     if(animation){stop();return;}
-    if(elapsed>=rally.duration-.001) draw(0);
+    if(elapsed>=playbackDuration()-.001) draw(0);
     previous=null;buttonState(true);animation=requestAnimationFrame(tick);
   }
   function applyRally(id,seekIndex) {
@@ -254,8 +279,8 @@
     rally=edits?R.build(id,edits,base,trialMode?'standard':currentLength,trialMode?trial.contact:null):base;
     const endpoints=[rally.points[0],...rally.strokes.map(s=>s.after),...rally.events.map(e=>e.after).filter(Boolean)];
     momentumLimit=Math.max(50,Math.ceil(Math.max(...endpoints.map(s=>Spin.summarize(s).magnitude))/50)*50);
-    timeline.max=rally.duration;strokeTable();
-    const endText={net:'触网 · 后续未判定',floor:'落地前未能接到',table:'未能在规定落台次数内回击',miss:'球与拍面分离',timeout:'飞行时间超出计算窗口'};
+    timeline.max=rally.duration;strokeTable();updateGroundControls();
+    const endText={net:'触网结束该分',floor:'落地前未能接到',table:'未能在规定落台次数内回击',miss:'球与拍面分离',timeout:'飞行时间超出计算窗口'};
     $('rally-reset').disabled=!rally.custom;
     const notice=$('rally-edit-status');notice.hidden=!rally.custom && !trialMode;
     notice.textContent=rally.custom?'已重算 · '+rally.strokes.length+' 次触拍'+(rally.endReason?' · '+endText[rally.endReason]:''):'';
@@ -294,7 +319,7 @@
     trialMode=id==='trial' && !!trial;
     headers(replay);
     if(replay) {
-      rally=video;timeline.max=video.duration;
+      rally=video;timeline.max=playbackDuration();updateGroundControls();
       const peak=video.flights.reduce((max,f)=>Math.max(max,Spin.summarize(f.samples[0]).magnitude),0);
       momentumLimit=Math.max(50,Math.ceil(peak/50)*50);
       $('rally-title').textContent='视频重建回放';
@@ -339,7 +364,20 @@
     const t=timeline.valueAsNumber,step=Number(timeline.step);
     // The native slider stops on a step even when the final collision falls
     // between steps. Map its rightmost reachable tick to the precise event.
-    seek(t>0 && t+step>rally.duration?rally.duration:t);
+    const end=playbackDuration();seek(t>0 && t+step>end?end:t);
+  });
+  $('rally-predict-rest').addEventListener('click',()=>{
+    if(rally!==video || $('rally-predict-rest').disabled)return;
+    const end=video.flights.at(-1).samples.at(-1);
+    // An annotated bounce can be a few frames away from the physical impact.
+    // The finite tabletop and the fitted position determine when they meet.
+    videoTail=videoTail?null:window.RubberRallyRunout.simulate(end);
+    timeline.max=playbackDuration();updateGroundControls();seek(video.duration);
+    if(videoTail)play();
+  });
+  for(const [id,key] of [['rally-first-floor','firstFloor'],['rally-rest','rest']]) $(id).addEventListener('click',()=>{
+    const mark=(rally===video?videoTail:rally.runout)?.[key];
+    if(mark)seek(mark.t-(rally===video?video.start:0));
   });
   $('rally-rewind').addEventListener('click',()=>seek(0));
   shots.addEventListener('click',e=>{
@@ -402,7 +440,7 @@
   });
   function importVideo(input) {
     const next=V.create(input);if(!next)return false;
-    stop();video=next;trial=null;changes.delete('videoTrial');
+    stop();video=next;videoTail=null;trial=null;changes.delete('videoTrial');
     if(location.hash==='#rally-video')route('video');
     return true;
   }

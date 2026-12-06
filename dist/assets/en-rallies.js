@@ -167,5 +167,15 @@ window.RubberI18n.add({
   '沿用该点的球速与候选旋转，球拍动作使用所选预设。':'The trial uses this point’s velocity and candidate spin with the selected preset strokes.',
   '原片试打起点':'Source time of simulated return','触拍与后续球路由预设模拟。':'The preset simulates this contact and subsequent play.',
   '回放保留原片时间。虚线表示估计球路，空白区间缺少观测。':'Times refer to the original video. Dashed paths are provisional. Gaps have no reconstructed flight.',
-  '视频接球试打':'Return trial from video'
+  '视频接球试打':'Return trial from video',
+  'PVC 运动地胶（模型估计）':'PVC sports flooring (estimated model)',
+  '首次落地':'First floor impact','静止时刻':'At rest','从末段预测至静止':'Predict from the last flight until rest',
+  '关闭末段预测':'Close prediction','预测 · ':'Prediction · ','触网结束该分':'Point ended at the net',
+  '末帧为接触或转折，缺少之后的出球状态。':'The last frame shows a contact or change of direction. The outgoing state is unknown.',
+  '末段为已核验球路。':'The final flight passed the fit checks. ','末段为估计球路。':'The final flight is provisional. ',
+  '假定此后无人击球，以末帧速度和候选旋转预测。':'The prediction uses the final velocity and candidate spin, assuming no further racket contact.',
+  '回合后飞行':'In flight after the point','地面反弹':'Bouncing off the floor','台面静止':'At rest on the table',
+  '地面静止':'At rest on the floor','台面滑动':'Sliding on the table','地面滑动':'Sliding on the floor',
+  '台面滚动':'Rolling on the table','地面滚动':'Rolling on the floor','台面原地自旋':'Spinning in place on the table','地面原地自旋':'Spinning in place on the floor',
+  '网顶静止':'At rest on the net','网顶原地自旋':'Spinning in place on the net','沿网顶运动':'Moving along the top of the net'
 });

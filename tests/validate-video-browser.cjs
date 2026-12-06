@@ -136,6 +136,18 @@ async function exercisePage() {
     await wait(()=>location.hash==='#rally-video' && parseFloat(id('rally-ball-speed').textContent)>0,
       'An accepted flight exposes its reconstructed speed in rallies');
     if(!id('rally-description').textContent.includes(file.name)) throw Error('Rally import lost the video name');
+    const timeline=id('rally-timeline'), originalEnd=Number(timeline.max), predict=id('rally-predict-rest');
+    if(predict.hidden || predict.disabled || predict.getAttribute('aria-pressed')!=='false')
+      throw Error('A fresh video import should offer a forecast from the last flight');
+    predict.click();
+    await wait(()=>Number(timeline.max)>originalEnd && !id('rally-rest').hidden,'Extend final video flight');
+    id('rally-rest').click();
+    await wait(()=>id('rally-phase').textContent.includes('预测') && id('rally-phase').textContent.includes('静止') &&
+      parseFloat(id('rally-ball-speed').textContent)===0 && parseFloat(id('rally-ball-spin').textContent)===0,
+      'Predicted ball stops translating and rotating');
+    predict.click();
+    if(Number(timeline.max)!==originalEnd || !id('rally-floor-times').hidden)
+      throw Error('Closing the forecast must restore the video timeline');
     const contact=id('rally-video-trial');
     if(!contact) throw Error('The reference video should offer a simulated receive');
     contact.click();

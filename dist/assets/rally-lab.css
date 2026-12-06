@@ -8,6 +8,10 @@
 .rally-ball{grid-area:ball}
 .rally-film .panel-head{flex-wrap:wrap}
 .rally-film .transport{border:0}
+.rally-floor-controls,#rally-floor-times{display:flex;align-items:center;flex-wrap:wrap;gap:7px 15px}
+.rally-floor-controls{border-top:1px solid var(--line);padding:9px 17px;color:#62715b;font-size:12px}
+.rally-floor-controls button{font-size:12px}
+#rally-predict-note{flex-basis:100%;line-height:1.5}
 #rally-workspace .intro{align-items:center}
 #rally-workspace .intro .download-film{white-space:nowrap;text-decoration:none}
 .rally-options{display:flex;gap:8px;flex-wrap:wrap;align-items:center}

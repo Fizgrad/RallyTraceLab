@@ -4,6 +4,7 @@
 (() => {
   'use strict';
   const P=typeof window!=='undefined'?window.RubberPhysics:require('./physics.js');
+  const runoutSolver=typeof window!=='undefined'?window.RubberRallyRunout:require('./rally-runout.js');
   const {minus,plus,scale,dot,direction,clamp}=P.vec;
   const list=[
     {id:'loop',name:'正手弧圈对拉',description:'双方以连续的前上挥拍拉出上旋。'},
@@ -212,7 +213,17 @@
       }
       side=-side;
     }
-    return {...list.find(r=>r.id===id),variant,duration:s.t,points,strokes,events,toss,attempts,
+    // fly() returns an outgoing state for a tabletop bounce, and an incoming
+    // one for the first floor, net or side impact. Resolve that contact once.
+    const lastEvent=events.at(-1);
+    const pending=lastEvent?.before===s && !lastEvent.after?lastEvent:null;
+    const runout=runoutSolver.simulate(s,pending);
+    if(pending) {
+      events.pop();
+      points[points.length-1]=runout.points[0];
+    }
+    return {...list.find(r=>r.id===id),variant,duration:runout.rest.t,runout,
+      points:points.concat(runout.points.slice(1)),strokes,events:events.concat(runout.events),toss,attempts,
       plannedStrokes:custom?baseline.strokes:strokes,custom,endReason};
   }
   const api={list,build,playerAt,strokeCount:(id,variant='standard')=>getScript(id,variant).length};

@@ -6,6 +6,12 @@
 
 RallyTrace Lab is a browser-based table tennis simulator. Compare rubbers with the same incoming ball, inspect each stroke in a rally, or use your phone as a motion-tracked racket.
 
+## 双人回合 / Rallies
+
+双人回合在最后一拍后继续计算球的运动。球落在地胶上会反弹、滑动或滚动，直至球心停止移动且自旋消失。导入视频时，原片和重建观测保留原有时标。点击「从末段预测至静止」可从最后一个重建状态继续播放预测轨迹。停止位置和时间随地胶与基层而变，当前默认值是对普通室内运动地胶的估计。[地胶参数与实地标定方法](model/sports-floor.md)
+
+After the last stroke, the rally follows the ball through floor bounces, sliding and rolling until both translation and spin stop. Imported footage and reconstructed samples keep their original timing. Choose **Predict from the last flight until rest** to extend the last reconstructed state with a predicted path. Stopping distance and time depend on the flooring and its backing. [Floor model and calibration](model/sports-floor.md)
+
 ## 视频重建 / Video reconstruction
 
 导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video)

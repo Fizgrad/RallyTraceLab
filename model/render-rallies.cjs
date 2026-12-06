@@ -13,7 +13,7 @@ const {createHash}=require('node:crypto');
 const dist=path.resolve(__dirname,'../dist'),fps=30,width=960,height=540;
 const chromePath=process.env.CHROME||'google-chrome';
 const ffmpeg=process.env.FFMPEG||'ffmpeg',ffprobe=process.env.FFPROBE||'ffprobe';
-const modules=['i18n','en-rallies','contact-data','pip-deformation','strokes','stroke-motion-data','recorded-motion-data','recorded-motion','stroke-motion','physics','scene','rally-extensions','rallies','rally-scene'];
+const modules=['i18n','en-rallies','contact-data','pip-deformation','strokes','stroke-motion-data','recorded-motion-data','recorded-motion','stroke-motion','physics','scene','rally-extensions','rally-runout','rallies','rally-scene'];
 
 function openChrome(profile) {
   const browser=spawn(chromePath,['--headless=new','--disable-gpu','--disable-dev-shm-usage',
