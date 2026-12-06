@@ -85,6 +85,12 @@
       ['loop',[76.363,6.673,4.807,35.155,19.581],null]
     ]
   };
+  function playerAt(point,side) {
+    const playerX=side*Math.max(1.43,side*point[0]+.42),playerY=point[1]+side*.12;
+    const playerHeight=side<0?175:171;
+    return P.playerGeometry({...P.defaults,playerX,playerY,playerHeight,reachForward:point[0]-playerX,
+      reachAcross:point[1]-playerY,reachVertical:point[2]-(playerHeight/100*.82-P.TABLE.height)});
+  }
   function strike(before,side,type,settings,edit={}) {
     const [baseFace,heading,baseSpeed,lift,swingHeading]=settings;
     const face=edit.face??baseFace,speed=edit.speed??baseSpeed,yaw=side<0?heading:180+heading;
@@ -96,10 +102,7 @@
     const response=P.materialResponse(config,-contact.vn,contact.slip);
     const after=P.collide(before,normal,racketVelocity,response);
     const point=before.p,contactPoint=minus(point,scale(normal,P.R));
-    const playerX=side*Math.max(1.43,side*point[0]+.42),playerY=point[1]+side*.12;
-    const playerHeight=side<0?175:171;
-    const player=P.playerGeometry({...P.defaults,playerX,playerY,playerHeight,reachForward:point[0]-playerX,
-      reachAcross:point[1]-playerY,reachVertical:point[2]-(playerHeight/100*.82-P.TABLE.height)});
+    const player=playerAt(point,side);
     return {t:before.t,side,key:type,type,label,rubber,sample:config.sample,point,contactPoint,normal,racketVelocity,
       face,faceYaw:yaw,heading,speed,lift,swingHeading,config,contact,
       faceBack:type==='chop'?12:-10,faceFollow:type==='chop'?-9:8,player,before,after,response};
@@ -183,25 +186,28 @@
     if(!continuation?.length) throw Error('Missing extended rally '+id);
     return standard.slice(0,-1).concat(continuation);
   }
-  function build(id,edits={},baseline,variant='standard') {
+  function build(id,edits={},baseline,variant='standard',videoContact=null) {
     const script=getScript(id,variant);
     const custom=Object.keys(edits).length>0;
-    if(custom && (baseline?.id!==id || baseline.variant!==variant || baseline.custom)) baseline=build(id,{},undefined,variant);
-    const {points,toss,events,s:initial}=opening(id),strokes=[],attempts=[];
-    let s=initial,side=-1,endReason='';
+    if(custom && (baseline?.id!==id || baseline.variant!==variant || baseline.custom)) baseline=build(id,{},undefined,variant,videoContact);
+    const openingState=videoContact?{s:videoContact.state,points:[videoContact.state],events:[],toss:null}:opening(id);
+    const {points,toss,events,s:initial}=openingState,strokes=[],attempts=[];
+    let s=initial,side=videoContact?.side??-1,endReason='';
+    const mirror=-side;
     for(const [i,[type,settings,receiveX]] of script.entries()) {
       const hit=strike(s,side,type,settings,edits[i]);
       attempts.push(hit);
       if(hit.after===hit.before) {
-        if(!custom) throw Error('The two surfaces are separating at '+id+' '+type);
+        if(!custom && !videoContact) throw Error('The two surfaces are separating at '+id+' '+type);
         s=fly(s,side,null,false,P.STEP,points,events).s;endReason='miss';break;
       }
       strokes.push(hit);points.push(hit.after);
       const receiver=custom?baseline.strokes[i+1]?.player:null;
-      const segment=fly(hit.after,side,receiveX,type==='serve',P.STEP,points,events,receiver);
+      const station=receiveX===null?null:mirror*receiveX;
+      const segment=fly(hit.after,side,station,type==='serve',P.STEP,points,events,receiver);
       hit.clearance=segment.clearance;s=segment.s;
       if(receiveX!==null && segment.kind!=='racket') {
-        if(!custom) throw Error('Return missed the receiver in '+id+' '+type);
+        if(!custom && !videoContact) throw Error('Return missed the receiver in '+id+' '+type);
         endReason=segment.kind;break;
       }
       side=-side;
@@ -209,7 +215,7 @@
     return {...list.find(r=>r.id===id),variant,duration:s.t,points,strokes,events,toss,attempts,
       plannedStrokes:custom?baseline.strokes:strokes,custom,endReason};
   }
-  const api={list,build,strokeCount:(id,variant='standard')=>getScript(id,variant).length};
+  const api={list,build,playerAt,strokeCount:(id,variant='standard')=>getScript(id,variant).length};
   if(typeof module!=='undefined'&&module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberRallies=api;
 })();

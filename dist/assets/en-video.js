@@ -1,4 +1,6 @@
 window.RubberI18n.add({
+  '将本段导入单球实验':'Use this flight in the single-shot lab','将本镜头导入双人回合':'Open this camera shot in rallies',
+  '该球路尚无可导入的三维状态。请重新选择球路。':'This flight has no transferable 3D states. Select another reconstructed flight.',
   '识别方式':'Detection method','常规识别':'Standard detection','AI 辅助识别':'AI-assisted detection',
   '正在加载本机 AI 识别模型…':'Loading the AI models on this device…',
   'AI 正在识别球台和球心，台面轮廓不清时会尝试常规识别。':'AI is detecting the table and ball. Unclear table outlines are checked with standard detection.',

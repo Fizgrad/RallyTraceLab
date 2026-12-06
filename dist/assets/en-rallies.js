@@ -155,5 +155,17 @@ window.RubberI18n.add({
   '触球时球心距地':'Ball height above floor at contact','触球时挥拍仰角':'Swing elevation at contact',
   '教练建议略高于眼睛':'Coaching cue · slightly above eye level',
   '教练建议以向上挥拍为主':'Coaching cue · swing mainly upward',
-  '当前高度和角度是仿真读数，教练资料提供定性的技术参照。':'Heights and angles are simulated. The coaching source describes the movement qualitatively.'
+  '当前高度和角度是仿真读数，教练资料提供定性的技术参照。':'Heights and angles are simulated. The coaching source describes the movement qualitatively.',
+  '视频重建回放':'Reconstructed video rally','球路参数':'Flight parameters','原片分段':'Source flights',
+  '查看球路':'Inspect flight','原片时刻':'Source time','球路':'Flight','段首球速':'Initial speed',
+  '段首候选转速':'Initial candidate spin','候选转速':'Candidate spin','已核验球路':'Accepted flight',
+  '推断击球':'Inferred racket contact','标注击球':'Marked racket contact','未定类型的转折':'Unclassified change of direction',
+  '此间隔缺少重建球路。':'No flight is reconstructed in this interval.','球路缺口':'Gap in reconstruction',
+  '重建质量':'Fit quality','自旋判别':'Spin hypotheses','候选可区分':'Distinguishable','多组候选相近':'Ambiguous',
+  '本段缺少可试打的接球点，可选择后续球路。':'No reachable return point on this flight. Select another flight.',
+  '试打策略':'Return strategy','模拟接球':'Simulate return','假设触拍时刻':'Assumed contact time',
+  '沿用该点的球速与候选旋转，球拍动作使用所选预设。':'The trial uses this point’s velocity and candidate spin with the selected preset strokes.',
+  '原片试打起点':'Source time of simulated return','触拍与后续球路由预设模拟。':'The preset simulates this contact and subsequent play.',
+  '回放保留原片时间。虚线表示估计球路，空白区间缺少观测。':'Times refer to the original video. Dashed paths are provisional. Gaps have no reconstructed flight.',
+  '视频接球试打':'Return trial from video'
 });

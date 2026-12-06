@@ -28,6 +28,7 @@
   let records=[], active=null, sourceBlob=null, firstPTS=0, flightEnd=null, analyzed=0, autoOnLoad=true;
   let sourceDuration=0,durationProbe=null,undoStack=[],redoStack=[],overrides=new Map(),editor=null;
   let cornerProbe=null;
+  const flightOptions=new Map();
   function state(value) {workspace.dataset.analysis=value;}
   function emptyShot(start,end) {
     return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],estimates:[],bounces:[],optical:[],
@@ -55,7 +56,7 @@
   }
   function enableControls() {
     const editing = ready && !scan;
-    for (const id of ['play','timeline','time','zoom','new-shot','find','corners','net','center','diameter','from','to','focal'])
+    for (const id of ['play','rate','timeline','time','zoom','new-shot','find','corners','net','center','diameter','from','to','focal'])
       $(id).disabled = !editing;
     $('track').disabled = !editing;
     $('auto').disabled = !editing;
@@ -64,6 +65,7 @@
     for (const id of ['confirm','rotate','reverse']) $(id).disabled = !editing || corners.length !== 4;
     $('net-clear').disabled = !editing || !netTop;
     $('prev').disabled = $('next').disabled = !editing || !points.length;
+    for(const id of ['to-single','to-rally','replay-flight','flights']) $(id).disabled=!editing || !flightOptions.size;
   }
   function markMode(next) {
     cornerProbe?.abort();
@@ -216,17 +218,34 @@
   }
   function listFlights() {
     const options=[];
+    flightOptions.clear();
     for(const r of records) for(const f of [...r.fits,...r.estimates].sort((a,b)=>a.samples[0].t-b.samples[0].t)) {
       const start=f.samples[0].t,end=f.samples.at(-1).t;
       const label=f.accepted ? '物理拟合' : estimateLabel(f);
-      options.push(new Option(number(start,3)+' – '+number(end,3)+' s · '+label,start+' '+end));
+      const key=start+' '+end;
+      options.push(new Option(number(start,3)+' – '+number(end,3)+' s · '+label,key));
+      flightOptions.set(key,{record:r,flight:f});
     }
     $('flights').replaceChildren(...options);$('picks').hidden=!options.length;
+    enableControls();
     const coverage=records.reduce((n,r)=>n+r.fits.reduce((s,f)=>s+f.duration,0),0);
     const estimated=records.reduce((n,r)=>n+r.estimates.reduce((s,f)=>s+f.duration,0),0);
     $('coverage').textContent=analyzed>0?'已分析 '+number(analyzed,2)+' s · 物理拟合覆盖 '+number(coverage,2)+' s'+
       (estimated?' · 估计球路覆盖 '+number(estimated,2)+' s':''):'';
   }
+  function importFlight(toRally) {
+    const selection=flightOptions.get($('flights').value);
+    if(!ready || scan || !selection) return;
+    const payload=window.RubberVideoExperiment.snapshot(selection.record,selection.flight,
+      sourceBlob?.name || $('name').textContent,lastPTS ?? clock,toRally?'shot':'single');
+    const imported=payload && (toRally?window.RubberRallyPlayer.importVideo(payload):window.RubberSingleImport.load(payload));
+    if(imported) {
+      player.pause();
+      location.hash=toRally?'rally-video':'main';
+    } else message('该球路尚无可导入的三维状态。请重新选择球路。');
+  }
+  $('to-single').onclick=()=>importFlight(false);
+  $('to-rally').onclick=()=>importFlight(true);
   function estimateLabel(estimate) {
     if(estimate.assumedDepth && estimate.sharedDepthAnchors?.length) return '估计球路（相邻段与台心参考）';
     if(estimate.inferredContacts) return estimate.depthSource==='optical-and-contact'?
@@ -402,7 +421,12 @@
   }
   function paint() {
     const t=lastPTS ?? clock;
-    if(flightEnd!==null && t>=flightEnd && !player.paused) {flightEnd=null;player.pause();}
+    // A fast preview can skip over the last frame of a selected flight.
+    if(flightEnd!==null && !player.seeking &&
+       ((!player.paused && t>=flightEnd-1e-6) || (player.ended && player.currentTime>=flightEnd-1e-6))) {
+      seek(flightEnd);
+      return;
+    }
     if(!scan && active && (t<active.start-.00001 || t>=active.end) && records.length>1) {
       const shot=records.find(r=>t>=r.start && t<r.end) || (t>=records.at(-1).end?records.at(-1):null);
       if(shot && shot!==active) showShot(shot);
@@ -597,6 +621,11 @@
   player.addEventListener('error',()=>{ready=false;clearScan();markMode('');state('error');enableControls();message('视频解码失败，请使用浏览器支持的视频编码。');});
   player.addEventListener('timeupdate',()=>{
     clock=player.currentTime;
+    if(!player.requestVideoFrameCallback && !player.paused && !player.seeking) {
+      const frame=snapshot(player);
+      lastPTS=frame?frame.timestamp/1e6:null;
+      frame?.close();
+    }
     if(!player.requestVideoFrameCallback || player.paused) paint();
   });
   player.addEventListener('seeked',()=>{
@@ -640,6 +669,11 @@
     else {markMode('zoom');message('点击画面中需要放大的位置。');}
   };
   $('timeline').oninput=()=>seek(+$('timeline').value);
+  $('rate').onchange=()=>{
+    const rate=Number($('rate').value);
+    player.defaultPlaybackRate=rate;
+    player.playbackRate=rate;
+  };
   $('play').onclick=()=>{markMode(''); if(player.paused) player.play().catch(()=>message('无法播放视频。'));else player.pause();};
   $('find').onclick=detectCorners;
   $('corners').onclick=()=>{corners=[];netTop=null;markMode('corners');invalidate();message('请点击 '+marks[0]);};

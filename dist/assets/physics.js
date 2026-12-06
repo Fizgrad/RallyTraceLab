@@ -467,7 +467,12 @@
   function simulate(c, step=STEP) {
     if(!Number.isFinite(step) || step<=0) throw RangeError('The integration step must be finite and positive.');
     const hit=initialStates(c), invalid=!!hit.player.placementIssue;
-    const history=invalid?{incoming:[sample(hit.before)],incomingBounce:null,incomingBoundary:'invalid'}:incomingPath(hit.before,c,step);
+    // Edited racket and material parameters keep the reconstructed intake. An
+    // independently changed contact state must get its own calculated history.
+    const recorded=c.videoIncoming,last=recorded?.incoming?.at(-1);
+    const sameIntake=last?.t===0 && ['p','v','w'].every(key=>length(minus(last[key],hit.before[key]))<1e-7);
+    const history=invalid?{incoming:[sample(hit.before)],incomingBounce:null,incomingBoundary:'invalid'}:
+      sameIntake?recorded:incomingPath(hit.before,c,step);
     const points=[sample(hit.after)], events=[];
     let s=hit.after, clearance=null, peak=s.p[2], landing=null, status=hit.hit?'unfinished':invalid?'invalidPlacement':'miss';
     let endReason=hit.hit?'timeLimit':status,dt=step;

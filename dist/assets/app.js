@@ -39,6 +39,7 @@
   const requestedPreset=new URLSearchParams(location.search).get('preset');
   let lastPreset=Object.hasOwn(P.presets,requestedPreset)?requestedPreset:'loop';
   let config=P.makePreset(lastPreset),tab='rubber',chartMode='height';
+  let videoExperiment=null;
   let sim,time=0,playing=false,lastFrame=null,animation=0,pending=0,manualPosition=false;
   const detailsOpen=new Set();
   let replacingControls=false;
@@ -48,12 +49,32 @@
     fields,choices,statuses,setOverlay:sim=>court.setReference(sim),flush:()=>{if(pending) refresh(false);}
   });
   const fmt=(value,step)=>Number(value).toFixed((String(step).split('.')[1]||'').length);
+  const videoMessage=document.createElement('p');
+  videoMessage.id='single-video-source';videoMessage.hidden=true;
+  $('preset-summary').after(videoMessage);
+  function showVideoSource() {
+    const src=config.videoSource;
+    videoMessage.hidden=!src;
+    if(!src) return;
+    const t=window.RubberI18n.t;
+    const notes=[src.name,src.start.toFixed(3)+'–'+src.end.toFixed(3)+' s',
+      t(src.accepted?'物理拟合':'估计球路'),t('实验击球时刻')+' '+src.strikeTime.toFixed(3)+' s'];
+    if(!src.identifiable) notes.push(t('旋转采用回放候选'));
+    if(src.estimatedLead) notes.push(t('落台前段为估计'));
+    if(src.halfTurn) notes.push(t('已绕台面竖直轴转向近方接球'));
+    if(src.shifted) notes.push(t('已移至邻近可挥拍位置'));
+    if(!config.videoIncoming) notes.push(t('来球已手动调整'));
+    const back=document.createElement('a');back.href='#video';back.textContent=t('返回视频重建');
+    videoMessage.replaceChildren(document.createTextNode(notes.filter(Boolean).join(' · ')+' · '),back);
+  }
   function fieldValue(key) {
     if(key==='contactHeight') return P.playerGeometry(config).contact[2]*100;
     return reachKeys.includes(key)?P.playerGeometry(config)[key]:config[key];
   }
   function field(key) {
-    const [name,min,max,step,unit,lo,hi]=fields[key], value=fieldValue(key), digits=(String(step).split('.')[1]||'').length;
+    const [name,defaultMin,defaultMax,step,unit,lo,hi]=fields[key],value=fieldValue(key),digits=(String(step).split('.')[1]||'').length;
+    const min=value<defaultMin?Number((Math.floor(value/step)*step).toFixed(digits)):defaultMin;
+    const max=value>defaultMax?Number((Math.ceil(value/step)*step).toFixed(digits)):defaultMax;
     const left=lo??(fmt(min,step)+(unit?' '+unit:'')),right=hi??(fmt(max,step)+(unit?' '+unit:''));
     const charWidth=Math.max(String(min.toFixed(digits)).length,String(max.toFixed(digits)).length);
     return '<div class="field"><div class="field-top"><label for="range-'+key+'">'+name+'</label><label class="number-box">'+
@@ -170,6 +191,13 @@
       html=$('pose-template').innerHTML+field('face')+field('faceYaw')+field('swing')+field('swingLift')+'<div class="details-stack">'+detail('stroke-pose','引拍与随挥','paddle',field('faceBack')+field('faceFollow')+'<p class="help-text">偏角以触球拍面为基准。负值使拍面前倾，正值使拍面后仰。</p>')+detail('strike','挥拍方向与击球位置','target',field('swingYaw')+'<button type="button" class="text-button" id="edit-stance">调整击球点高度与位置 →</button>')+detail('blade','底板','layers',field('bladeEI')+'<p class="help-text">EI 对应底板中心 15 mm 宽纵向试条的抗弯刚度。</p>')+'</div>';
     }else if(tab==='incoming'){
       html=field('incoming')+field('elevation')+spinSelect()+field('spin')+'<div class="details-stack">'+detail('incoming-angles','来球方向与旋转轴','angle',field('approach')+field('spinAxis')+field('axialTilt')+'<p class="help-text">轴向倾角为 0° 时，方位角 0° 为上旋，±180° 为下旋，±90° 为侧旋。轴向倾角 ±90° 时，球绕飞行方向自旋。</p>')+'</div>';
+      if(config.videoSource) {
+        const {start,end,strikeTime}=config.videoSource;
+        const options=Object.entries(P.presets).map(([key,shot])=>'<option value="'+key+'" '+(key===config.presetKey?'selected':'')+'>'+shot.name+'</option>');
+        html='<label class="select-field"><span class="select-label">接这记来球的技术</span><select id="single-video-technique">'+options.join('')+'</select></label>'+
+          '<div class="field"><div class="field-top"><label for="single-strike-time">视频中的实验击球时刻</label><output id="single-strike-readout" for="single-strike-time">'+strikeTime.toFixed(3)+' s</output></div>'+
+          '<input type="range" id="single-strike-time" min="'+start+'" max="'+end+'" step="any" value="'+strikeTime+'"><div class="scale-labels"><span>'+start.toFixed(3)+' s</span><span>'+end.toFixed(3)+' s</span></div></div>'+html;
+      }
     }else{
       const stance=['playerX','playerY','playerHeight',...reachKeys].map(field).join('');
       html=field('contactHeight')+'<p class="help-text">触球瞬间的球心高度，以台面为 0 cm。</p>'+
@@ -270,6 +298,9 @@
   function updateIncomingHistoryNote(){
     const el=$('incoming-history-note');if(!el || !sim) return;
     if(sim.incomingBoundary==='invalid') {el.textContent='调整击球点后可查看来球。';return;}
+    if(sim.incomingBoundary==='video') {
+      el.textContent='橙线取自视频拟合。选定时刻设为实验触拍零点，回球按当前拍面、挥速与器材重新计算。';return;
+    }
     if(sim.incomingBoundary==='tableRim') {
       el.textContent='橙线回推至台面上沿。上沿碰撞缺少独立标定，更早的来球轨迹未重建。';return;
     }
@@ -282,12 +313,16 @@
       '按本组条件回推至'+end+'，这段轨迹未经过己方台面。');
   }
   function syncMaterial(){if($('material')) S.drawMaterial($('material'),config);}
-  function custom(){ $('preset').value='custom';$('preset-summary').textContent='自定义 · 基于「'+P.presets[lastPreset].name+'」调整'; }
+  function custom(){
+    $('preset').value='custom';
+    $('preset-summary').textContent=config.videoSource?'视频来球 · 自定义击球条件':'自定义 · 基于「'+P.presets[lastPreset].name+'」调整';
+    showVideoSource();
+  }
   function syncField(key,origin) {
     const [name,min,max,step]=fields[key], v=fieldValue(key);
     const range=$('range-'+key), num=document.querySelector('[data-number="'+key+'"]');
-    if(key==='contactHeight' && range){range.min=num.min=min;range.max=num.max=max;}
-    if(range){range.value=v;range.style.setProperty('--pct',100*(v-min)/(max-min)+'%');}
+    if(key==='contactHeight' && range){range.min=num.min=Math.min(min,v);range.max=num.max=Math.max(max,v);}
+    if(range){range.value=v;range.style.setProperty('--pct',100*(v-Number(range.min))/(Number(range.max)-Number(range.min))+'%');}
     if(num && origin!==num) num.value=fmt(v,step);
     if(['spin','spinAxis','axialTilt'].includes(key)){if($('spin-mode')) $('spin-mode').value=spinMode();}
   }
@@ -304,6 +339,8 @@
     if(['face','faceYaw','faceBack','faceFollow'].includes(key)) poseToInspect={faceBack:'back',faceFollow:'follow'}[key]||'hit';
     if(P.materialKeys.includes(key)||key==='bladeEI'||key==='pipDwell') clearCalibration();
     if(config.calibrated && key.startsWith('measured')) config.coefficientSource='manual';
+    if(['incoming','elevation','approach','spin','spinAxis','axialTilt','playerX','playerY','playerHeight','contactHeight',...reachKeys].includes(key))
+      delete config.videoIncoming;
     if(key==='contactHeight') {
       config.reachVertical=value/100-P.playerGeometry(config).shoulder[2];
       syncField('reachVertical');
@@ -327,7 +364,7 @@
     function commitNumber(el) {
       const key=el.dataset.number;
       if(!key || replacingControls) return;
-      const [,min,max,step]=fields[key];
+      const min=Number(el.min),max=Number(el.max),step=Number(el.step);
       // Focusing then leaving a rounded display must preserve the underlying fit.
       if(el.value===fmt(fieldValue(key),step)) return;
       if(Number.isFinite(el.valueAsNumber)){
@@ -368,7 +405,16 @@
   });
   $('control-content').addEventListener('change',e=>{
     const el=e.target;
-    if(el.id==='rubber-type') {
+    if(el.id==='single-video-technique') {
+      config=window.RubberSingleVideo.withTechnique(config,el.value);
+      lastPreset=config.presetKey;resetMaker();custom();renderPanel();refresh(true);$('single-video-technique').focus();
+    }else if(el.id==='single-strike-time') {
+      const next=window.RubberSingleVideo.prepare(videoExperiment.payload,config,el.valueAsNumber);
+      if(next) {
+        config=next;custom();renderPanel();refresh(true);
+        $('single-strike-time').focus();
+      }
+    }else if(el.id==='rubber-type') {
       resetMaker();clearCalibration();Object.assign(config,P.rubberDefaults(el.value));custom();renderPanel();$('rubber-type').focus();schedule();
     }else if(el.id==='sample-select'){
       resetMaker();Object.assign(config,P.referenceConfig(el.value));custom();renderPanel();$('sample-select').focus();schedule();
@@ -398,11 +444,32 @@
   });
   function preset(key) {
     resetMaker();lastPreset=key;config=P.makePreset(key);$('preset').value=key;renderPanel();refresh(true);
-    describePreset(key);
+    describePreset(key);showVideoSource();
     $('notice').textContent='已载入'+P.presets[key].name+'预设。';
   }
-  $('preset').addEventListener('change',e=>{if(P.presets[e.target.value]) preset(e.target.value);});
-  $('reset').addEventListener('click',()=>{preset(lastPreset);const b=$('reset');b.innerHTML=icon('reset')+'已重置';clearTimeout(b.timer);b.timer=setTimeout(()=>b.innerHTML=icon('reset')+'重置',1000);});
+  function restoreVideo() {
+    config={...videoExperiment.config};lastPreset=config.presetKey;poseToInspect=null;resetMaker();
+    $('preset').value='video';$('preset-summary').textContent='视频来球 · 实验回球';
+    showVideoSource();renderPanel();refresh(true);
+  }
+  window.RubberSingleImport={load(payload) {
+    const next=window.RubberSingleVideo.prepare(payload,config);
+    if(!next) return false;
+    videoExperiment={payload,config:next};
+    if(!$('preset').querySelector('option[value="video"]')) $('preset').append(new Option('视频来球','video'));
+    tab='incoming';restoreVideo();return true;
+  }};
+  $('control-content').addEventListener('input',e=>{
+    if(e.target.id==='single-strike-time') $('single-strike-readout').textContent=e.target.valueAsNumber.toFixed(3)+' s';
+  });
+  $('preset').addEventListener('change',e=>{
+    if(e.target.value==='video' && videoExperiment) restoreVideo();
+    else if(P.presets[e.target.value]) preset(e.target.value);
+  });
+  $('reset').addEventListener('click',()=>{
+    if(config.videoSource) restoreVideo();else preset(lastPreset);
+    const b=$('reset');b.innerHTML=icon('reset')+'已重置';clearTimeout(b.timer);b.timer=setTimeout(()=>b.innerHTML=icon('reset')+'重置',1000);
+  });
   function updateViewButtons() {
     document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===court.view));
   }
@@ -429,7 +496,7 @@
     if(t<0) {
       const b=sim.incomingBounce;
       if(!b) return '来球 · 迎拍';
-      if(Math.abs(t-b.t)<.0002) return '来球 · 己方落台';
+      if(Math.abs(t-b.t)<.0002) return b.p[0]>0?'来球 · 对方落台':'来球 · 己方落台';
       return t<b.t?'来球 · 落台前':'来球 · 反弹后';
     }
     if(t===0) return sim.hit.hit?'触拍':'未形成击球';
@@ -677,7 +744,7 @@
     chartCanvas.closest('.profile').scrollIntoView({block:'center'});
   });
   window.addEventListener('rubberbox:language',()=>{
-    updatePlayerInspector();
+    updatePlayerInspector();showVideoSource();
     chartCache=null;drawChart();court.drawBase();
   });
   new ResizeObserver(drawChart).observe(chartCanvas);

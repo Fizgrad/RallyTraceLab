@@ -83,6 +83,82 @@ async function exercisePage() {
       points:parseInt(get('count').textContent,10),speed:parseFloat(get('speed').textContent),
       xyz:get('xyz').textContent.split('/').map(Number),rms:parseFloat(get('error').textContent)};
   }
+  async function checkPreviewRates() {
+    const player=get('player'), selector=get('rate');
+    function changeRate(rate) {selector.value=String(rate);selector.dispatchEvent(new Event('change'));}
+    if(selector.disabled || selector.value!=='1') throw Error('Preview speed must start at 1×');
+    const [start,end]=get('flights').value.split(' ').map(Number);
+    const pos=start+.2*(end-start);
+    get('timeline').value=pos;get('timeline').dispatchEvent(new Event('input'));
+    await wait(()=>!player.seeking && Math.abs(parseFloat(get('clock').textContent)-pos)<.03,'Seek within flight');
+    const before=player.currentTime, image=get('scene').toDataURL();
+    changeRate(.25);
+    if(!player.paused || player.currentTime!==before || player.playbackRate!==.25)
+      throw Error('Changing speed while paused moved the video');
+    get('play').click();
+    await wait(()=>player.currentTime>before+.10 && !player.paused,'Slow video preview');
+    if(get('scene').toDataURL()===image || Math.abs(parseFloat(get('clock').textContent)-player.currentTime)>.07)
+      throw Error('3D preview and video did not advance together');
+    changeRate(2);
+    if(player.paused || player.playbackRate!==2) throw Error('Could not change speed during playback');
+    get('play').click();
+    await wait(()=>player.paused,'Pause preview');
+    get('replay-flight').click();
+    await wait(()=>player.paused && !player.seeking && Math.abs(player.currentTime-end)<.003,'Stop fast replay at flight end');
+    changeRate(.5);
+  }
+  async function returnToVideo() {
+    document.getElementById('video-mode').click();
+    await wait(()=>!studio.hidden && !get('picks').hidden && !get('to-single').disabled,'Return to analysed video');
+  }
+  async function checkSingleImport(file) {
+    const id=key=>document.getElementById(key);
+    function impact() {
+      const detail={};document.dispatchEvent(new CustomEvent('rubberbox:inspect-motion',{detail}));return detail.hit;
+    }
+    get('to-single').click();
+    await wait(()=>!id('single-workspace').hidden && location.hash==='#main','Import into single-shot lab');
+    const first=impact();
+    if(!first || Math.abs(Math.hypot(...first.before.v)-file.speed)>.04 || Math.abs(first.before.p[2]-file.xyz[2])>.025)
+      throw Error('Imported single-shot intake differs from the video state');
+    if(!id('single-video-source').textContent.includes(file.name)) throw Error('Single-shot lab lost the video name');
+    id('tab-rubber').click();
+    const rubber=id('rubber-type');
+    rubber.value=rubber.value==='long'?'inverted':'long';rubber.dispatchEvent(new Event('change',{bubbles:true}));
+    await wait(()=>Math.hypot(...impact().after.v.map((v,i)=>v-first.after.v[i]))>.005,'Rubber changes the imported return');
+    const second=impact();
+    if(['p','v','w'].some(k=>second.before[k].some((v,i)=>Math.abs(v-first.before[k][i])>1e-7)))
+      throw Error('Changing the rubber altered the imported intake');
+    await returnToVideo();
+    if(get('name').textContent!==file.name || get('rate').value!=='0.5')
+      throw Error('Returning to the video lost the source or chosen playback speed');
+    get('to-rally').click();
+    await wait(()=>location.hash==='#rally-video' && parseFloat(id('rally-ball-speed').textContent)>0,
+      'An accepted flight exposes its reconstructed speed in rallies');
+    if(!id('rally-description').textContent.includes(file.name)) throw Error('Rally import lost the video name');
+    const contact=id('rally-video-trial');
+    if(!contact) throw Error('The reference video should offer a simulated receive');
+    contact.click();
+    await wait(()=>location.hash==='#rally-trial' && id('rally-edit-status').textContent.includes('模拟'),
+      'Start a simulated return from the imported rally');
+    const start=impact();
+    if(!start?.before || !start.before.w.every(Number.isFinite)) throw Error('Simulated rally lost the video contact');
+    await returnToVideo();
+  }
+  async function checkRallyGaps() {
+    const id=key=>document.getElementById(key);
+    const spans=Array.from(get('flights').options,o=>o.value.split(' ').map(Number));
+    get('to-rally').click();
+    await wait(()=>!id('rally-workspace').hidden && location.hash==='#rally-video','Import into the rally lab');
+    await wait(()=>id('rally-picked').options.length===spans.length && id('rally-shot-panel').textContent.includes('估计球路'),
+      'Reconstructed flights in the rally inspector');
+    const timeline=id('rally-timeline');
+    timeline.value=(spans[0][1]+spans[1][0])/2-spans[0][0];
+    timeline.dispatchEvent(new Event('input',{bubbles:true}));
+    await wait(()=>id('rally-phase').textContent==='球路缺口' && id('rally-ball-speed').textContent==='—',
+      'No fabricated state in the gap between flights');
+    await returnToVideo();
+  }
   async function checkPointEdits() {
     document.querySelector('#vid-editor-panel > summary').click();
     await wait(()=>get('points-range'),'Open observation editor');
@@ -127,6 +203,7 @@ async function exercisePage() {
     get('demo').click();
     await wait(()=>get('name').textContent!=='default-upload.mp4' && get('name').textContent.length>0,'Demo load');
     const demo=await readFit();
+    await checkPreviewRates();
     // A two-exposure interval can support a physical candidate while leaving spin ambiguous.
     const analyze=window.RubberVideoEvents.analyze;
     const fitGroups=window.RubberVideoGeometry.fitPhysicalGroups;
@@ -146,6 +223,7 @@ async function exercisePage() {
         throw Error('Estimated replay must expose a segment without reporting a physics fit');
       await wait(()=>!get('spin-panel').hidden && get('spin-trials').rows.length>1,'The selected flight exposes alternative spins');
       if(!get('spin-summary').textContent.includes('不足以区分')) throw Error('Two exposures cannot identify spin');
+      await checkRallyGaps();
     } finally {
       window.RubberVideoEvents.analyze=analyze;
       window.RubberVideoGeometry.fitPhysicalGroups=fitGroups;
@@ -170,8 +248,12 @@ async function exercisePage() {
     upload(clip,'training-clip.mp4');
     await wait(()=>get('name').textContent==='training-clip.mp4','File selection');
     const file=await readFit();
+    if(get('rate').value!=='0.5' || get('player').playbackRate!==.5)
+      throw Error('Loading the next video lost the selected preview speed');
+    await checkSingleImport(file);
     const editedPoints=await checkPointEdits();
     document.getElementById('language-switch').click();
+    if(!get('rate').labels[0].textContent.includes('Playback speed')) throw Error('Missing English preview speed label');
     const flights=get('fit').textContent, ai=await checkAI(defaultLoads);
     const result={demo,file,editedPoints,ai,english:link.textContent,flights,englishAI:get('detector').selectedOptions[0].textContent};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});

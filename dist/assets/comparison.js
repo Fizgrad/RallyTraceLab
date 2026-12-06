@@ -53,12 +53,18 @@
     function snapshot(c,sim,custom) {
       const basis=P.coefficientBasis(c)+(sim.hit.beyondSample?' · 超出样品实验速度范围':'');
       const config={...c},preset=P.presets[config.presetKey].name;
-      return {config,sim,basis,custom,name:(custom?'自定义 · ':'')+preset,metrics:results(sim,statuses)};
+      const source=config.videoSource;
+      const name=source?'视频来球 · '+source.name+' · '+source.strikeTime.toFixed(3)+' s'+(source.accepted?'':' · 估计球路'):
+        (custom?'自定义 · ':'')+preset;
+      return {config,sim,basis,custom,name,metrics:results(sim,statuses)};
     }
     function parameters(run) {
       const {config:c,sim}=run,geo=sim.hit.player;
       const values=new Map(),add=(key,name,value,unit='',digits)=>values.set(key,{name,value,unit,digits});
       add('preset','技术预设',P.presets[c.presetKey].name);
+      add('source','来球数据来源',c.videoSource?[c.videoSource.name,c.videoSource.accepted?'物理拟合':'估计球路',
+        c.videoSource.identifiable?'':'旋转采用回放候选',c.videoIncoming?'':'来球已手动调整'].filter(Boolean).join(' · '):null);
+      add('strikeTime','视频击球时间',c.videoSource?.strikeTime??null,'s',3);
       add('rubber','套胶类别',P.materials[c.rubber].name);
       const refs=sim.hit.referenceSamples;
       add('sample','材料参考样品及插值权重',refs.length?refs.map(({id,weight})=>'#'+id+' '+P.references[id].slice(1,3).join(' / ')+' ('+Number((weight*100).toFixed(2))+'%)').join(' + '):'无');

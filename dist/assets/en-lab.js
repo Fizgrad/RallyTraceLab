@@ -4,6 +4,16 @@
   const i18n = window.RubberI18n;
   const t = text => i18n.t(text);
   i18n.add({
+    '视频来球 · 实验回球':'Video incoming ball · simulated return','视频来球 · 自定义击球条件':'Video incoming ball · custom stroke',
+    '视频来球':'Video incoming ball','视频中的实验击球时刻':'Experimental contact time in the video',
+    '接这记来球的技术':'Stroke for this incoming ball',
+    '实验击球时刻':'Experimental contact time','旋转采用回放候选':'Spin uses the playback hypothesis',
+    '已绕台面竖直轴转向近方接球':'Rotated 180° about the vertical axis for the near-side receiver',
+    '已移至邻近可挥拍位置':'Adjusted contact time for tabletop clearance',
+    '来球已手动调整':'Incoming conditions edited','落台前段为估计':'Estimated flight before the bounce',
+    '橙线取自视频拟合。选定时刻设为实验触拍零点，回球按当前拍面、挥速与器材重新计算。':'The orange path is the fitted incoming flight. The chosen instant is time zero for the experimental strike. The face angle, swing and equipment determine the simulated return.',
+    '返回视频重建':'Back to video reconstruction','来球 · 对方落台':'Incoming · far-side bounce',
+    '视频击球时间':'Video contact time','来球数据来源':'Incoming ball source',
     '正手扣杀高球':'Forehand smash against a lob','Larry Hodges · 怎样扣杀放高球':'Larry Hodges · Smashing lobs',
     '等高吊来球落台反弹，在球降至台面上 96 cm 时向前下方扣杀，落点在对方后半台。击球时机参考教练资料，拍速和线路为训练设定。':'Let the lob bounce and smash forward and down as it descends to 96 cm above the tabletop. The return lands deep. The timing follows coaching guidance. Racket speed and placement are drill settings.',
     '正手直线攻上旋 · 实球速度参照':'Down-the-line forehand drive · measured speed reference',

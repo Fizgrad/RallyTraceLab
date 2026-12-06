@@ -237,6 +237,32 @@
     for(const p of foreground) paintPaddle(c,ctx,p,eye);
     captions(ctx,rally,time,index,shot);ctx.restore();
   }
+  function drawVideo(canvas,video,time,flight,ball,view,orbit) {
+    const [yaw,pitch]=view==='perspective' && orbit?[orbit.yaw,orbit.pitch]:axes[view];
+    const zoom=view==='perspective' && orbit?orbit.zoom:1;
+    let state=cache.get(canvas);
+    if(state?.video!==video || state.view!==view || state.yaw!==yaw || state.pitch!==pitch || state.zoom!==zoom ||
+       state.layer.width!==canvas.width || state.layer.height!==canvas.height) {
+      const positions=video.flights.flatMap(f=>f.samples.map(s=>s.p));
+      const base=prepareTableLayer(canvas,positions,view,{yaw,pitch,zoom},state?.layer);
+      const ctx=base.layer.getContext('2d');
+      for(const f of video.flights)
+        trace(base.c,ctx,f.samples.map(s=>s.p),f.accepted?'#7ce7e6':'#ff94b5',2.5,f.accepted?[]:[8,6]);
+      for(const e of video.events) if(e.type==='bounce' && e.p) ring(base.c,ctx,e,.042,'#ffc78d');
+      state={...base,video,view,yaw,pitch,zoom};cache.set(canvas,state);
+    }
+    const ctx=startFrame(canvas,state),c=state.c;
+    if(ball && !c.hiddenBelowTop(ball.p)) {
+      if(state.flight!==flight) {
+        c.spinPhases=S.spinPhases({incoming:[],points:flight.samples});
+        state.flight=flight;
+      }
+      c.drawBall(ctx,ball);
+    }
+    const bounce=video.events.find(e=>e.type==='bounce' && e.p && Math.abs(e.t-time)<.04);
+    if(bounce) ring(c,ctx,bounce,.065,'#ffc78d');
+    ctx.restore();
+  }
   // The display accepts a world pose directly. The caller sets the reference point
   // and passes metre-valued displacement estimates in the same table frame.
   function drawPhone(canvas,pose=defaultPhone,trail=[],view='perspective',game=null,expanded=false) {
@@ -315,5 +341,5 @@
     const camera=makeCamera(bounds,view,true,orbit.yaw,orbit.pitch,orbit.zoom);
     return background(canvas,camera,layer);
   }
-  window.RubberRallyScene={draw,drawPhone,tableLayer:{prepare:prepareTableLayer,startFrame,trace,ring}};
+  window.RubberRallyScene={draw,drawVideo,drawPhone,tableLayer:{prepare:prepareTableLayer,startFrame,trace,ring}};
 })();
