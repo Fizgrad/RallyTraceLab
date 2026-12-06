@@ -7,9 +7,13 @@
   const stack = new Uint8Array(3 * plane);
   let ball, table, count = 0, lastTime = null, lastDelta = null, lastWidth = 0, lastHeight = 0;
 
+  let previousExposure=null,olderExposure=null;
+  const exposures=[];
+
   function reset() {
     count = 0;
-    lastTime = lastDelta = null;
+    exposures.length=0;
+    lastTime = lastDelta = previousExposure = olderExposure = null;
   }
 
   function resize(frame, w, h, rgb) {
@@ -159,6 +163,90 @@
     });
   }
 
+  // At broadcast frame rates a fast white ball often forms a translucent streak.
+  // Measure pixels that brighten in the middle exposure and clear again in the
+  // following exposure. A stable background on both sides of the streak helps
+  // distinguish it from a moving white sleeve, shoe or lettering.
+  const pulseMask=new Uint8Array(plane), pulseQueue=new Int32Array(plane);
+  const ringDirections=Array.from({length:20},(_,i)=>[Math.cos(i*Math.PI/10),Math.sin(i*Math.PI/10)]);
+  function temporalPulses(before,mid,after,srcW,srcH) {
+    for(let i=0;i<plane;i++) {
+      const gain=mid[i]-Math.max(before[i],after[i]);
+      pulseMask[i]=gain>11 && mid[i]>=53?gain:0;
+    }
+    const candidates=[];
+    for(let i=0;i<plane;i++) {
+      if(!pulseMask[i])continue;
+      let size=1,mass=0,mx=0,my=0,xx=0,xy=0,yy=0,peak=0,backgroundChange=0,light=0;
+      let minX=width,minY=height,maxX=0,maxY=0;
+      pulseMask[i]=0;pulseQueue[0]=i;
+      for(let j=0;j<size;j++) {
+        const k=pulseQueue[j],x=k%width,y=Math.floor(k/width);
+        const gain=mid[k]-Math.max(before[k],after[k]);
+        peak=Math.max(peak,gain);mass+=gain;mx+=x*gain;my+=y*gain;
+        xx+=x*x*gain;xy+=x*y*gain;yy+=y*y*gain;
+        backgroundChange+=Math.abs(before[k]-after[k]);light+=mid[k];
+        minX=Math.min(x,minX);maxX=Math.max(x,maxX);minY=Math.min(y,minY);maxY=Math.max(y,maxY);
+        for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++) {
+          const neighbor=k+dx+dy*width;
+          if(x+dx>=0 && y+dy>=0 && x+dx<width && y+dy<height && pulseMask[neighbor]) {
+            pulseMask[neighbor]=0;pulseQueue[size++]=neighbor;
+          }
+        }
+      }
+      const bw=maxX-minX+1,bh=maxY-minY+1;
+      if(size<3 || size>430 || peak<24 || !minX || !minY || maxX===width-1 || maxY===height-1 ||
+         Math.max(bw,bh)>29 || Math.min(bw,bh)<2)continue;
+      const x=mx/mass,y=my/mass,vx=xx/mass-x*x,vy=yy/mass-y*y,cov=xy/mass-x*y;
+      const disc=Math.hypot(vx-vy,2*cov);
+      const minor=Math.sqrt(1/12+(vx+vy-disc)/2),major=Math.sqrt(1/12+(vx+vy+disc)/2);
+      if(major/minor>10 || minor<.42)continue;
+      const r=Math.max(4.5,major*2.4,minor*4);
+      let motion=0,outsideLight=0,active=0,count=0;
+      for(const radius of [r+1,r*1.7,r*2.5])for(const [cos,sin] of ringDirections) {
+        const u=Math.round(x+radius*cos),v=Math.round(y+radius*sin);
+        if(u<0 || v<0 || u>=width || v>=height)continue;
+        const k=v*width+u,delta=Math.abs(before[k]-after[k]);
+        motion+=Math.min(70,delta);active+=Number(delta>15);outsideLight+=mid[k];count++;
+      }
+      const gain=mass/size,noise=backgroundChange/size,contrast=light/size-outsideLight/count;
+      const score=(gain*.55+peak*.20+Math.min(50,contrast)*.36)*Math.min(1,size/7)*Math.min(1,minor/.65)/
+        (1+noise*.06+motion/count*.13+active/count*3);
+      if(score<=6)continue;
+      const pulse={x,y,score,radius:2*minor,ratio:major/minor,angle:.5*Math.atan2(2*cov,vx-vy),clean:noise<gain*.40};
+      candidates.push({x:(x+.5)*srcW/width-.5,y:(y+.5)*srcH/height-.5,
+        radius:pulse.radius*Math.sqrt(srcW*srcH/plane),pulse});
+    }
+    return candidates.sort((a,b)=>b.pulse.score-a.pulse.score).slice(0,20);
+  }
+
+  // Isolate compact bright centres with evidence of motion across a longer
+  // interval. Near a toss apex the ball can overlap itself in adjacent frames.
+  // These weak features are used only to extend tracks with stronger evidence.
+  function compactSpots(before,mid,after,srcW,srcH) {
+    const list=[];
+    for(let y=4;y<height-4;y++)for(let x=4;x<width-4;x++) {
+      const i=y*width+x,peak=mid[i];
+      if(peak<105 || Math.max(peak-before[i],peak-after[i])<13 || mid[i-1]>=peak || mid[i+1]>peak ||
+         mid[i-width]>=peak || mid[i+width]>peak || mid[i-width-1]>peak || mid[i+width-1]>peak ||
+         mid[i-width+1]>peak || mid[i+width+1]>peak)continue;
+      const values=[mid[i-4],mid[i+4],mid[i-4*width],mid[i+4*width],mid[i+3*width+3],mid[i+3*width-3],mid[i-3*width+3],mid[i-3*width-3]].sort((a,b)=>a-b);
+      if(peak-values[5]<33 || peak-values[6]<22)continue;
+      const floor=values[4]+.25*(peak-values[4]);let mx=0,my=0,m=0,mxx=0,myy=0,mxy=0;
+      for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+        const v=Math.max(0,mid[i+dy*width+dx]-floor);m+=v;mx+=v*dx;my+=v*dy;mxx+=v*dx*dx;myy+=v*dy*dy;mxy+=v*dx*dy;
+      }
+      mx/=m;my/=m;mxx=mxx/m-mx*mx;myy=myy/m-my*my;mxy=mxy/m-mx*my;
+      if(Math.hypot(mx,my)>1.5)continue;
+      const tr=mxx+myy,d=Math.hypot(mxx-myy,2*mxy),minor=Math.sqrt(1/12+(tr-d)/2),major=Math.sqrt(1/12+(tr+d)/2);
+      if(minor<.36 || major/minor>2.4 || major>2)continue;
+      const score=(peak-values[5])/(1+.5*(major/minor-1));
+      list.push({x:(x+mx+.5)*srcW/width-.5,y:(y+my+.5)*srcH/height-.5,
+        radius:2*minor*Math.sqrt(srcW*srcH/plane),spot:score});
+    }
+    return list.sort((a,b)=>b.spot-a.spot).slice(0,32);
+  }
+
   function sameExposure(a,b) {
     let changed=0,total=0;
     for(let i=0;i<plane;i++) {
@@ -200,12 +288,26 @@
     lastTime = t; lastWidth = frame.width; lastHeight = frame.height;
     const grayscale=resize(frame,width,height,false), last=stack.subarray(2*plane);
     let candidates=[];
-    let preceding=null;
+    let preceding=null,centered=false,delayed=null;
     if(detailed && count) {
       if(sameExposure(grayscale,last)) return {duplicate:true};
       candidates=motionDiscs(grayscale,last,frame.width,frame.height);
       if(count===1) preceding=motionDiscs(last,grayscale,frame.width,frame.height);
+      if(count>=2 && t-previousExposure>=1/48 && previousExposure-olderExposure>=1/48) {
+        // These belong to the preceding frame, whose before/after images now exist.
+        centered=true;
+        preceding=temporalPulses(stack.subarray(plane,2*plane),last,grayscale,frame.width,frame.height);
+        if(exposures.length===6 && t-exposures[0].t<.5) {
+          const left=exposures[0].image,middle=exposures[3],args=[left,middle.image,grayscale,frame.width,frame.height];
+          const compact=temporalPulses(...args).filter(p=>
+            p.pulse.clean && p.pulse.ratio<2.7 && p.pulse.radius<2.9 && p.pulse.score>8);
+          for(const p of compact)p.pulse.wide=true;
+          delayed={t:middle.t,candidates:[...compact,...compactSpots(...args)]};
+        }
+      }
     }
+    if(detailed) {exposures.push({t,image:grayscale});if(exposures.length>6)exposures.shift();}
+    olderExposure=previousExposure;previousExposure=t;
     stack.copyWithin(0, plane);
     stack.set(grayscale,2*plane);
     count = Math.min(3,count+1);
@@ -217,7 +319,7 @@
       if (output.dims.join() !== '1,135,240') throw Error('Unexpected ball heatmap shape');
       const primary=peak(output.data, frame.width, frame.height);
       if(!detailed) return primary;
-      return {primary,candidates:[...candidates,...alternatives(output.data,frame.width,frame.height)],preceding};
+      return {primary,candidates:[...candidates,...alternatives(output.data,frame.width,frame.height)],preceding,centered,delayed};
     } finally { input.dispose(); output?.dispose(); }
   }
 

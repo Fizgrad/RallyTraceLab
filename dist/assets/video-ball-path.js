@@ -70,13 +70,184 @@
     return false;
   }
 
+  // Score a short chain on the 480 × 270 observation grid. Exposure streaks
+  // should point along the measured velocity, and most should leave a stable
+  // local background. This rejects lettering on moving clothing even when its
+  // centre follows a smooth path. The pulse score has units of luma contrast.
+  function chainStrength(chain) {
+    if(chain.length<3)return 0;
+    if(chain.some(h=>h.point.pulse.wide) &&
+      chain.filter(h=>!h.point.pulse.wide && h.point.pulse.clean && h.point.pulse.score>16).length<2)return 0;
+    let aligned=0,crosswise=0,isolated=0,span=0;
+    const scores=[],start=chain[0].point.pulse;
+    for(let i=0;i<chain.length;i++) {
+      const a=chain[Math.max(0,i-1)].point.pulse,b=chain[Math.min(chain.length-1,i+1)].point.pulse;
+      const p=chain[i].point.pulse,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+      if(!d)return 0;
+      const alignment=Math.abs(dx*Math.cos(p.angle)+dy*Math.sin(p.angle))/d;
+      const step=d/(i>0 && i<chain.length-1?2:1);
+      if(p.ratio>1.6 && alignment<.69)crosswise++;
+      if(p.ratio>1.45 && alignment>.82)aligned++;
+      if(p.clean && p.score>16 && (p.ratio<1.7 || alignment>.78) && p.radius*p.ratio<2+2.2*step)isolated++;
+      span=Math.max(span,Math.hypot(p.x-start.x,p.y-start.y));scores.push(p.score);
+    }
+    scores.sort((a,b)=>a-b);
+    const middle=chain.length>>1,median=scores[middle];
+    if(span<Math.max(7,4*chain[middle].point.pulse.radius) || crosswise>chain.length*.27 ||
+       isolated<Math.min(3,Math.ceil(chain.length*.46)) || median<13 || (chain.length===3 && median<27))return 0;
+    return median+2.2*chain.length+1.5*Math.min(4,aligned);
+  }
+
+  function centeredTracks(frames) {
+    const accepted=frames.map(()=>null),strength=new Float32Array(frames.length);
+    // Only the last two layers can be parents. Keep at most seven measured
+    // exposures per hypothesis, including timestamps across a missed frame.
+    const layers=[new Map(),new Map(),new Map()];
+    for(let i=0;i<frames.length;i++) {
+      const layer=layers[i%3];layer.clear();
+      for(let j=Math.max(0,i-2);j<i;j++) {
+        const dt=frames[i].t-frames[j].t;
+        if(dt<=0 || dt>.14)continue;
+        for(const before of frames[j].pulses)for(const point of frames[i].pulses) {
+          const a=before.pulse,b=point.pulse,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
+          if(d<.45 || d>2+3400*dt)continue;
+          let best=null,score=-Infinity;
+          for(const h of layers[j%3].get(before)||[]) {
+            const err=Math.hypot(dx-h.vx*dt,dy-h.vy*dt),clear=Math.min(a.score,b.score)>22;
+            // A rapidly approaching ball can have appreciable perspective
+            // acceleration between consecutive exposures.
+            const gate=1.15+780*dt*(dt+h.dt)+(clear?.46:.14)*d;
+            if(err>gate)continue;
+            const merit=Math.min(6,h.chain.length)+Math.min(1,h.average/28)-err/gate;
+            if(merit>score){best=h;score=merit;}
+          }
+          const chain=best?best.chain.slice(-6):[{i:j,point:before}];
+          chain.push({i,point});
+          const average=chain.reduce((sum,h)=>sum+h.point.pulse.score,0)/chain.length;
+          if(!layer.has(point))layer.set(point,[]);
+          layer.get(point).push({chain,average,dt,vx:dx/dt,vy:dy/dt});
+          const rank=chainStrength(chain);
+          for(const h of chain)if(rank>strength[h.i]) {accepted[h.i]=h.point;strength[h.i]=rank;}
+        }
+      }
+    }
+    return accepted;
+  }
+
+  // A slowly travelling or partially covered ball need not clear its own image
+  // in a single exposure. Preserve a conventional track when repeated disc
+  // measurements or both neural and temporal evidence corroborate its motion.
+  function corroboratedTrack(frames,chosen,centered,width) {
+    const evidence=chosen.map((p,i)=>{
+      if(!p)return null;
+      const pulse=frames[i].pulses.find(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(width*.0035,p.radius||0));
+      return {p,pulse:pulse?.pulse};
+    });
+    return evidence.map((current,i)=>{
+      if(!current)return null;
+      const run=[current];
+      for(const dir of [-1,1]) {
+        let last=current.p,prev=null,lastT=frames[i].t,prevT=0;
+        for(let j=i+dir;frames[j] && Math.abs(frames[j].t-frames[i].t)<.29;j+=dir) {
+          const dt=Math.abs(frames[j].t-lastT);
+          if(dt>.085)break;
+          const sample=evidence[j];if(!sample)continue;
+          const p=sample.p,dx=p.x-last.x,dy=p.y-last.y,d=Math.hypot(dx,dy);
+          if(d>width*(.014+2.7*dt))break;
+          if(prev) {
+            const ratio=dt/Math.abs(prevT-lastT);
+            if(Math.hypot(dx-ratio*(last.x-prev.x),dy-ratio*(last.y-prev.y))>width*(.005+2.2*dt*dt)+d*.44)break;
+          }
+          // A separate strongly moving object already explains this exposure.
+          const other=centered[j];
+          if(other && Math.hypot(other.x-p.x,other.y-p.y)>Math.max(width*.012,2*(p.radius||0)))break;
+          run.push(sample);prev=last;prevT=lastT;last=p;lastT=frames[j].t;
+        }
+      }
+      if(run.length<3 || !hasMotionSupport(frames,chosen,i,width))return null;
+      const sizes=run.map(s=>s.p.diameterPx).filter(Number.isFinite).sort((a,b)=>a-b);
+      const middle=sizes[sizes.length>>1];
+      const discs=sizes.filter(d=>d>middle*.78 && d<middle*1.28).length;
+      const agreement=run.filter(s=>s.pulse && s.p.appearance>=22).length;
+      const neural=run.filter(s=>s.p.confidence>=.72 && s.p.appearance>=35 && s.pulse?.clean && s.pulse.score>=13).length;
+      const discTrack=discs>=2 && (agreement>=2 || run.some(s=>s.p.confidence>=.7));
+      const repeatedShape=discs>=1 && agreement>=4 && agreement>=.7*run.length;
+      if(discTrack || repeatedShape || (neural>=2 && agreement>=3))return current.p;
+      return null;
+    });
+  }
+
+  // Three independently measured, similarly sized circles in motion can seed a
+  // track even while the single-centre heatmap attends to a different object.
+  function measuredDiscs(frames,width) {
+    const discs=frames.map(f=>f.choices.filter(p=>p.diameterPx && p.appearance>=38 &&
+      f.spots.some(q=>Math.hypot(q.x-p.x,q.y-p.y)<width*.003)));
+    const found=frames.map(()=>null);
+    for(let i=0;i<discs.length;i++)for(const a of discs[i]) {
+      for(let j=i+1;j<=i+2 && discs[j];j++)for(const b of discs[j]) {
+        if(Math.abs(a.diameterPx/b.diameterPx-1)>.24)continue;
+        for(let k=j+1;k<=j+2 && discs[k];k++)for(const c of discs[k]) {
+          const dt=frames[k].t-frames[j].t,ratio=dt/(frames[j].t-frames[i].t);
+          if(dt>.1 || Math.abs(c.diameterPx/b.diameterPx-1)>.24)continue;
+          const dx=c.x-b.x,dy=c.y-b.y,travel=Math.hypot(dx,dy);
+          if(Math.hypot(c.x-a.x,c.y-a.y)<1.25*b.diameterPx || travel>width*2.5*dt)continue;
+          if(Math.hypot(dx-(b.x-a.x)*ratio,dy-(b.y-a.y)*ratio)>width*.0028+.35*travel)continue;
+          found[i]=a;found[j]=b;found[k]=c;
+        }
+      }
+    }
+    return found;
+  }
+
+  // Follow compact bright discs through the top of a lob or a foreshortened
+  // passage. Each extension starts with two confirmed centres and requires a
+  // measured local maximum on every new exposure.
+  function extendTracks(frames,anchors,width) {
+    const recovered=frames.map(()=>null),errors=frames.map(()=>Infinity);
+    for(let i=0;i<frames.length;i++)for(const direction of [-1,1]) {
+      let j=i-direction;
+      if(!anchors[i] || !anchors[j])continue;
+      let prev=anchors[j],current=anchors[i],lastTime=frames[i].t,interval=lastTime-frames[j].t;
+      for(j=i+direction;frames[j] && !anchors[j] && Math.abs(frames[j].t-frames[i].t)<.24;j+=direction) {
+        const dt=frames[j].t-lastTime;
+        if(Math.abs(dt)>.075)break;
+        const vx=(current.x-prev.x)*dt/interval,vy=(current.y-prev.y)*dt/interval;
+        const gate=width*(.0025+2*dt*dt)+.32*Math.hypot(vx,vy);
+        let best=null,error=Infinity;
+        for(const spot of frames[j].spots) {
+          const d=Math.hypot(spot.x-current.x-vx,spot.y-current.y-vy)/gate;
+          if(d<1 && d<error) {best=spot;error=d;}
+        }
+        if(!best)break;
+        if(error<errors[j]) {recovered[j]=best;errors[j]=error;}
+        prev=current;current=best;lastTime=frames[j].t;interval=dt;
+      }
+    }
+    return recovered;
+  }
+
+  function withMatchingMeasurement(point,choices,width) {
+    // The rank of a streak is an appearance score. Only a coincident network
+    // detection supplies confidence, and only a separately measured disc
+    // supplies its diameter; exposure length is never used as ball size.
+    let best=null,dist=Infinity;
+    for(const c of choices) {
+      const d=Math.hypot(c.x-point.x,c.y-point.y);
+      if(d<dist && d<Math.max(width*.0035,point.radius)) {best=c;dist=d;}
+    }
+    const disc=point.pulse.ratio<1.6 && best?.diameterPx;
+    return {...point,confidence:best?.confidence,appearance:point.pulse.score,
+      diameterPx:disc?best.diameterPx:null,diameterSigmaPx:disc?best.diameterSigmaPx:null};
+  }
+
   // Trace the best sequence, including an explicit gap. A gap emits no point.
   // A second-order motion penalty can be exceeded at a bounce or racket contact.
   function resolve(rows,width) {
     const frames=[];
     for(const row of rows) {
       if(row.duplicate && frames.length) {frames.at(-1).copies.push(row.t);continue;}
-      frames.push({t:row.t,original:row.primary,choices:candidates(row,width),copies:[]});
+      frames.push({t:row.t,original:row.primary,choices:candidates(row,width),
+        spots:(row.candidates||[]).filter(p=>p.spot),centered:!!row.centered,pulses:(row.candidates||[]).filter(p=>p.pulse),copies:[]});
     }
     let previous=[];
     const layers=[];
@@ -125,13 +296,24 @@
       const node=layers[i][k];
       chosen[i]=node.point;k=node.parent;
     }
+    const centered=frames.some(f=>f.centered)?centeredTracks(frames):null;
+    // A slower foreground feature must not displace a corroborated ball already
+    // visible on adjacent exposures. Keep that comparison independent of the
+    // longer temporal baseline.
+    const hasWide=centered && frames.some(f=>f.pulses.some(p=>p.pulse.wide));
+    const narrow=hasWide?centeredTracks(frames.map(f=>({...f,pulses:f.pulses.filter(p=>!p.pulse.wide)}))):centered;
+    const corroborated=centered?corroboratedTrack(frames,chosen,narrow,width):null;
+    const measured=centered?measuredDiscs(frames,width):null;
+    const extended=centered?extendTracks(frames,centered.map((p,i)=>p || corroborated[i] || measured[i]),width):null;
     const path=[];
     for(let i=0;i<frames.length;i++) {
       const frame=frames[i], first=Math.max(0,i-5), last=Math.min(frames.length,i+6);
-      let repeats=0, largeDiscs=0;
+      let repeats=0,largeDiscs=0,fastCopies=0;
       const intervals=[];
       for(let j=first;j<last;j++) {
-        if(frames[j].copies.length) repeats++;
+        if(frames[j].copies.length) {
+          repeats++;if(frames[j].copies[0]-frames[j].t<1/42)fastCopies++;
+        }
         if(j>first) intervals.push(frames[j].t-frames[j-1].t);
         const p=chosen[j];
         if(p?.appearance>42 && p.radius>width*.009 && p.confidence>=.46) largeDiscs++;
@@ -143,9 +325,16 @@
       // unless exposures repeat, the source cadence is low, or large discs agree
       // with the network, where an independent appearance track is warranted.
       const enhanced=lowRate || repeats>=Math.ceil((last-first)*.27) || largeDiscs>=Math.ceil((last-first)*.55);
-      const p=enhanced?chosen[i]:frame.original;
-      if(!p || (!p.primary && !(p.appearance>=22) && !(p.confidence>=.46))) continue;
-      if(lowRate && !hasMotionSupport(frames,chosen,i,width)) continue;
+      let p=enhanced?chosen[i]:frame.original;
+      if(centered && lowRate && fastCopies<Math.ceil((last-first)*.27) && frames.slice(first,last).some(f=>f.centered)) {
+        if(corroborated[i] && !narrow[i])p=corroborated[i];
+        else if(centered[i])p=withMatchingMeasurement(centered[i],frame.choices,width);
+        else p=corroborated[i] || measured[i] || extended[i];
+        if(!p)continue;
+      } else {
+        if(!p || (!p.primary && !(p.appearance>=22) && !(p.confidence>=.46)))continue;
+        if(lowRate && !hasMotionSupport(frames,chosen,i,width))continue;
+      }
       path.push({...p,t:frame.t});
       for(const t of frame.copies) path.push({...p,t,duplicateExposure:true});
     }

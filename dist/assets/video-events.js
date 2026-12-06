@@ -48,6 +48,19 @@
     const a=points[i-1], b=points[i], dt=b.t-a.t;
     if(i<3 || i+2>=points.length) return false;
     const left=line(points.slice(i-3,i)),right=line(points.slice(i,i+3));
+    // Several missed exposures can conceal a racket or table contact. Compare
+    // smooth curvature with a change of velocity inside the unobserved interval.
+    // Leave the gap open when the latter explains both flanks much better.
+    const cadence=(a.t-points[i-3].t+points[i+2].t-b.t)/4;
+    if(dt>=2.5*cadence && !protectedPoint(a) && !protectedPoint(b)) {
+      const sides=points.slice(i-3,i+3),baseline=line(sides);
+      const smooth=modelResidual(sides,baseline,sides.map(p=>(p.t-a.t)**2),slack);
+      if(smooth>2*noise) {
+        const bestKink=Math.min(...[.25,.5,.75].map(fraction=>modelResidual(sides,baseline,
+          sides.map(p=>Math.max(0,p.t-a.t-fraction*dt)),slack)));
+        if(bestKink<.55*smooth && smooth-bestKink>noise) return true;
+      }
+    }
     const dx=b.u-a.u-dt*left.du,dy=b.v-a.v-dt*left.dv;
     const vx=dt*(right.du-left.du),vy=dt*(right.dv-left.dv);
     // Any impact between the samples permits a convex combination of flank

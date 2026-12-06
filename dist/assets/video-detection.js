@@ -250,6 +250,8 @@
     if (!valid(frame)) return null;
     const outlined = paintedTable?.detect(frame,maskPrior);
     if (outlined) return {...outlined,corners:orderQuad(outlined.corners,frame.width,frame.height)};
+    const masked=maskPrior && tableFromMask(frame,maskPrior);
+    if(masked) return masked;
     const step = Math.max(1, Math.ceil(Math.max(frame.width, frame.height) / 280));
     const w = Math.ceil(frame.width / step), h = Math.ceil(frame.height / step);
     const n = w * h, pixels = frame.data, mask = new Uint8Array(n), seen = new Uint8Array(n);

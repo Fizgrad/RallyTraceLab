@@ -19,12 +19,7 @@
   const robust=x=>2*Math.log1p(x*x/4);  // bounded influence for isolated bad detections
 
   function integrate(start,times) {
-    let s=start;
-    return times.map(t=>{
-      const n=Math.ceil(Math.abs(t-s.t)*120-1e-9),h=n?(t-s.t)/n:0;
-      for(let i=0;i<n;i++) s=P.advance(s,h,P.defaults.air);
-      return {t,p:s.p,v:s.v,w:s.w};
-    });
+    return G.simulate(start,times,maxSpeed*1.25);
   }
 
   function observations(cal,group) {
@@ -106,6 +101,7 @@
       const s0=state(params,w);
       if(!s0.p.every(Number.isFinite)||!s0.v.every(Number.isFinite)||length(s0.v)>maxSpeed*1.25) return null;
       const states=integrate(s0,times), residuals=[],rows=[],weights=[],errors=[],sizeErrors=[];
+      if(!states) return null;
       let cost=0, trustedCost=0,physicalPenalty=0;
       function row(axis,i,err,weight) {
         if(!linear) return;
@@ -155,7 +151,9 @@
       let v=state(params,w).v;
       for(let i=0;i<15;i++) {
         const s0={p:fixed,v,w,t:t0};
-        const p=integrate(s0,[t0+delta])[0].p, diff=minus(target,p);
+        const arrival=integrate(s0,[t0+delta]);
+        if(!arrival) return null;
+        const diff=minus(target,arrival[0].p);
         if(length(diff)<2e-8) return seed(fixed,v);
         if(!diff.every(Number.isFinite) || length(v)>maxSpeed*1.25) return null;
         v=plus(v,scale(diff,1/delta));
@@ -197,6 +195,7 @@
       // Check the entire simulated flight, including between sparse image points.
       const count=Math.ceil(duration*90);
       const dense=integrate(state(result.params,w),Array.from({length:count+1},(_,i)=>t0+delta*i/count));
+      if(!dense) return;
       let feasible=true;
       for(let i=0;i<dense.length;i++) {
         const s=dense[i],p=s.p;
@@ -448,6 +447,53 @@
         ...check};
       fits[i-1].outgoingBounce=fits[i].incomingBounce=checked;
       if(!check.plausible) {fits[i-1].accepted=false;fits[i].accepted=false;}
+    }
+    // A change of image velocity can separate two flights without measuring
+    // the distance at their junction. If those shared depths force an arc away
+    // from the image, leave a gap at the unresolved junction and fit the
+    // supported interior independently. Never detach a marked contact.
+    for(const [i,segment] of segments.entries()) {
+      if(!segment || segment.obs.length<8 || fits[i].accepted) continue;
+      const obs=segment.obs,first=obs[0],last=obs.at(-1);
+      if(first.contact || last.contact || first.o.event==='hit' || last.o.event==='hit') continue;
+      const trimStart=!!segment.start,trimEnd=!!segment.end;
+      if(!trimStart && !trimEnd) continue;
+      if(trimStart && (first.o.manual || first.o.eventOverride || first.size.ok)) continue;
+      if(trimEnd && (last.o.manual || last.o.eventOverride || last.size.ok)) continue;
+      const sigma=median(obs.filter(d=>d.trusted).map(d=>d.sigma)) || median(obs.map(d=>d.sigma));
+      const original=fits[i];
+      const interior=obs.slice(trimStart?1:0,trimEnd?-1:undefined);
+      const trusted=interior.filter(d=>d.trusted);
+      if(original.ok) {
+        const errors=(trusted.length?trusted:interior).map(d=>{
+          const uv=G.project(cal,P.atTime(original.samples,d.t).p);
+          return uv ? Math.hypot(uv[0]-d.o.u,uv[1]-d.o.v) : Infinity;
+        });
+        if(median(errors)<=3*sigma) continue;
+      }
+      // First retain all interior measurements. If weak samples extend across
+      // another impulse, retry the interval bounded by corroborated centres.
+      const windows=[interior];
+      if(trusted.length>=Math.max(6,Math.ceil(interior.length/2)) &&
+         (trusted[0]!==interior[0] || trusted.at(-1)!==interior.at(-1))) {
+        windows.push(interior.slice(interior.indexOf(trusted[0]),interior.indexOf(trusted.at(-1))+1));
+      }
+      let result;
+      for(const window of windows) {
+        const guess=G.estimateFlight(cal,window.map(d=>d.o));
+        if(!guess.ok) continue;
+        const free=solveSegment(cal,{obs:window,guess});
+        if(!free.ok) continue;
+        const fit=free.describe(free.runList[0],free.runList.map(()=>0));
+        if(fit.ok && fit.inliers>=.8*fit.total && (fit.trustedRmsPx ?? fit.rmsPx)<=2*sigma) {
+          result=fit;break;
+        }
+      }
+      if(!result) continue;
+      result.accepted=false;
+      result.spinSearch.identifiable=false;
+      result.unresolvedJunction=true;
+      fits[i]=result;
     }
     return fits;
   };

@@ -77,7 +77,7 @@ test('duplicate-aware association retains measured alternatives through a reflec
   for(let i=0;i<8;i++) {
     const t=i/30, x=80+i*4, primary=i===4 ? {x:185,y:110,confidence:.94} : {x,y:48,confidence:.92};
     const candidates=[primary,{x:x+.1,y:48,radius:5,appearance:85}];
-    rows.push({t,primary,candidates},{t:t+1/60,duplicate:true});
+    rows.push({t,primary,candidates,centered:i>0 && i<7},{t:t+1/60,duplicate:true});
   }
   const selected=resolve(rows,320);
   assert.equal(selected.length,16);
@@ -129,4 +129,73 @@ test('native diameter uses opposed image edges and rejects elongated or low-cont
   assert.equal(discSize(image(18,8,140),48,48,10),null);
   assert.equal(discSize(image(12,12,12),48,48,10),null);
   assert.equal(discSize(image(12,12,140),2,2,10),null);
+});
+
+test('three independent exposures localise a travelling streak and reject a bright stripe moving across it',async()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  const {width,height}={width:480,height:270};
+  async function measure(includeBall) {
+    let reply,frameIndex=0;
+    class Tensor {
+      constructor(type,data,dims) {Object.assign(this,{data,dims});}
+      dispose() {}
+    }
+    const heat=new Float32Array(135*240);
+    const ort={Tensor,env:{wasm:{}},InferenceSession:{async create(){return {async run() {
+      // A high neural score follows the stripe in every exposure.
+      heat.fill(-30);heat[70*240+Math.round((80+frameIndex*3)/2)]=5;
+      return {heatmap:new Tensor('float32',heat,[1,135,240])};
+    }}}}};
+    const self={postMessage:msg=>{reply=msg;}};
+    vm.runInNewContext(fs.readFileSync(require.resolve('../dist/assets/video-ai-worker.js'),'utf8'),
+      {ort,self,importScripts(){},Math,Number,Uint8Array});
+    await self.onmessage({data:{action:'load',ball:'ball',wasm:'wasm',mjs:'mjs'}});
+    const rows=[];
+    for(frameIndex=0;frameIndex<12;frameIndex++) {
+      const data=new Uint8ClampedArray(width*height*4).fill(75);
+      function paint(x,y,value) {data.fill(value,4*(y*width+x),4*(y*width+x)+3);}
+      const shoeX=80+frameIndex*3;
+      for(let y=124;y<157;y++)for(let x=shoeX-18;x<shoeX+18;x++)
+        paint(x,y,Math.abs(x-shoeX)<2 && Math.abs(y-141)<13?230:45);
+      if(includeBall) {
+        const cx=200+frameIndex*7,cy=95+Math.round(.13*(frameIndex-5)**2);
+        for(let dy=-2;dy<=2;dy++)for(let dx=-5;dx<=5;dx++)
+          if((dx/5)**2+(dy/2.2)**2<=1)paint(cx+dx,cy+dy,155);
+      }
+      await self.onmessage({data:{action:'ball',frame:{width,height,data},t:frameIndex/30,detailed:true}});
+      assert.ifError(reply.error);
+      const e=reply.value;
+      if(e.preceding) {
+        rows.at(-1).candidates.push(...e.preceding);rows.at(-1).centered=!!e.centered;
+      }
+      if(frameIndex>=6) {
+        assert.equal(e.delayed.t,(frameIndex-3)/30);
+        rows[frameIndex-3].candidates.push(...e.delayed.candidates);
+      }
+      rows.push({t:frameIndex/30,candidates:[...e.candidates],primary:e.primary});
+    }
+    return resolve(rows,width);
+  }
+  const points=await measure(true);
+  assert.ok(points.length>=9);
+  for(const p of points) {
+    const i=Math.round(p.t*30);
+    assert.ok(Math.abs(p.x-(200+i*7))<1 && Math.abs(p.y-(95+Math.round(.13*(i-5)**2)))<1);
+    assert.equal(p.diameterPx,null);
+  }
+  assert.deepEqual(await measure(false),[]);
+});
+
+test('foreshortened motion can continue on measured discs only while a compact centre remains visible',()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  const positions=[80,87,93,98,102,105,107,108,109,111,114,118];
+  const rows=positions.map((x,i)=>{
+    const y=110, candidates=[{x:215+i*2,y:128,confidence:.91}];
+    if(i<5)candidates.push({x,y,radius:1.4,pulse:{x,y,score:34,radius:1.4,ratio:1.2,angle:0,clean:true}});
+    if(i<9)candidates.push({x,y,radius:1.5,spot:60});
+    return {t:i/30,primary:candidates[0],centered:true,candidates};
+  });
+  const path=resolve(rows,480);
+  assert.deepEqual(path.map(p=>p.x),positions.slice(0,9));
+  assert.ok(path.slice(5).every(p=>!p.diameterPx && !p.confidence));
 });

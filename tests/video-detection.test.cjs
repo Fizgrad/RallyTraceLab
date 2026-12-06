@@ -174,3 +174,27 @@ test('confirms a stationary painted perimeter and discards it when its edges dis
   assert.equal(lines.stillVisible(moved,ref),false);
   assert.equal(lines.stillVisible(image(440,287,()=>[88,123,120]),ref),false);
 });
+
+test('full image markings recover a distant off-axis table even when the AI mask includes its apron',()=>{
+  const q=[[115,181],[318,184],[324,125],[144,123]];
+  const frame=court(q,[52,105,121]);
+  for(let y=186;y<243;y++) for(let x=140;x<291;x++){
+    const i=4*(y*frame.width+x);
+    frame.data.set([36,46,192,255],i);
+  }
+  const apron=[[116,242],[301,242],q[2],q[3]];
+  const mask=lowResMask((x,y)=>insideTable(apron,x,y));
+  const found=detectTable(frame,mask);
+  assert.ok(found?.perimeter);
+  for(const p of q) assert.ok(found.corners.some(v=>dist(p,v)<3),JSON.stringify(found));
+});
+
+test('recognises a translated perimeter with one edge occluded using its other three markings',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const original=court(nearView,[32,91,142]),ref=lines.reference(original,lines.detect(original));
+  const moved=court(nearView.map(([x,y])=>[x+3,y-2]),[32,91,142]);
+  for(let y=20;y<272;y++) for(let x=0;x<151;x++) moved.data.set([164,74,43,255],4*(y*moved.width+x));
+  const tracked=lines.follow(moved,ref);
+  assert.ok(tracked);
+  for(const p of nearView) assert.ok(tracked.corners.some(v=>dist([p[0]+3,p[1]-2],v)<3));
+});

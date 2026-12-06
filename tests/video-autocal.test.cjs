@@ -79,6 +79,21 @@ for (const [name,cam] of [['side-on',side],['end-on',end]]) {
   });
 }
 
+test('a visible doubles centre line is distinguished from the elevated net in an end-on view',()=>{
+  const cam=view([-4.2,.03,.8]),frame=renderNet(cam);
+  const a=cam.project([-1.37,0,0]),b=cam.project([1.37,0,0]);
+  const dx=b[0]-a[0],dy=b[1]-a[1],lengthSquared=dx*dx+dy*dy;
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+    const t=((x-a[0])*dx+(y-a[1])*dy)/lengthSquared;
+    if(t>0 && t<1 && Math.hypot(x-a[0]-t*dx,y-a[1]-t*dy)<1.6)
+      frame.data.set([236,235,233,255],4*(y*width+x));
+  }
+  const samples=[0,.12].map(t=>auto.observe(frame,{corners:cam.corners,confidence:.82},t,width,height));
+  const found=auto.select(samples,width,height);
+  assert.ok(found.ok,found.reason);
+  for(let i=0;i<4;i++) assert.ok(Math.hypot(...found.corners[i].map((v,j)=>v-cam.corners[i][j]))<1e-6);
+});
+
 test('a featureless quadrilateral fails automatic verification and a top-down plane does not gain fake depth',()=>{
   const frame=renderNet(slant,false),samples=[0,.1].map(t=>auto.observe(frame,
     {corners:slant.corners,confidence:.8},t,width,height));
@@ -96,4 +111,14 @@ test('a partial table colour region is extended to the visible baseline using in
   assert.ok(r.ok,r.reason);
   for(const p of full) assert.ok(r.corners.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<3));
   assert.ok(Math.abs(r.cal.camera.focalPx-790)<18);
+});
+
+test('a disconnected mixture of court, apron and crowd colours cannot establish the tabletop',()=>{
+  const frame=renderNet(slant);
+  const colours=[[36,53,181],[32,134,87],[179,62,47]];
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+    const k=4*(width*y+x),colour=colours[(Math.floor(x/22)+Math.floor(y/18))%3];
+    frame.data.set(colour,k);
+  }
+  assert.equal(auto.observe(frame,{corners:slant.corners,confidence:.86},0,width,height),null);
 });

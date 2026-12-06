@@ -171,6 +171,45 @@ async function exercisePage() {
       'No fabricated state in the gap between flights');
     await returnToVideo();
   }
+  async function checkFailedFit(count,splitIntoThreeFlights) {
+    const NativeWorker=window.Worker, geometry=window.RubberVideoGeometry, original=geometry.fitPhysicalGroups;
+    const broken=URL.createObjectURL(new Blob(["self.onmessage=()=>{throw Error('Injected worker fit failure')}"],{type:'text/javascript'}));
+    const originalAnalyze=window.RubberVideoEvents.analyze;
+    let workers=0,fallbacks=0;
+    try {
+      window.RubberVideoEvents.analyze=splitIntoThreeFlights;
+      window.Worker=class extends NativeWorker {
+        constructor(url,options) {
+          const fit=options?.name==='video-flight-fit';
+          super(fit?broken:url,options);
+          if(fit)workers++;
+        }
+      };
+      geometry.fitPhysicalGroups=()=>{fallbacks++;throw Error('Injected main-thread fit failure');};
+      get('auto').click();
+      await wait(()=>studio.dataset.analysis==='partial' && get('message').textContent.includes('二维观测已保留'),
+        'Both solvers failed but the analysis retained its observations');
+      if(!workers || !fallbacks || parseInt(get('count').textContent,10)!==count ||
+         get('auto').disabled || get('editor-panel').hidden || get('next').disabled || get('flights').options.length)
+        throw Error('Solver failure lost points, exposed an old flight, or locked editing');
+      document.getElementById('language-switch').click();
+      await wait(()=>get('message').textContent.includes('2D observations'),'English solver failure message');
+      document.getElementById('language-switch').click();
+      get('editor-panel').open=true;
+      await wait(()=>!!get('points-range'),'Open the editor after a solver failure');
+      get('points-from').value=0;get('points-to').value=.15;get('points-range').click();
+      await wait(()=>!get('points-delete').disabled,'Select retained observations');
+      get('points-delete').click();
+      await wait(()=>parseInt(get('count').textContent,10)<count && get('message').textContent.includes('二维观测已保留'),
+        'Edit retained observations despite repeated solver failure');
+      get('points-undo').click();
+      await wait(()=>parseInt(get('count').textContent,10)===count,'Undo edit after fit failure');
+      get('editor-panel').open=false;
+    } finally {
+      window.Worker=NativeWorker;geometry.fitPhysicalGroups=original;URL.revokeObjectURL(broken);
+      window.RubberVideoEvents.analyze=originalAnalyze;
+    }
+  }
   async function checkPointEdits() {
     document.querySelector('#vid-editor-panel > summary').click();
     await wait(()=>get('points-range'),'Open observation editor');
@@ -219,13 +258,14 @@ async function exercisePage() {
     // A two-exposure interval can support a physical candidate while leaving spin ambiguous.
     const analyze=window.RubberVideoEvents.analyze;
     const fitGroups=window.RubberVideoGeometry.fitPhysicalGroups;
+    function splitIntoThreeFlights(...args) {
+      const result=analyze(...args);
+      const longest=result.groups.reduce((a,b)=>a.length>=b.length?a:b,[]);
+      const groups=[0,Math.floor(longest.length/2),longest.length-2].map(i=>longest.slice(i,i+2));
+      return {...result,groups};
+    }
     try {
-      window.RubberVideoEvents.analyze=(...args)=>{
-        const result=analyze(...args);
-        const longest=result.groups.reduce((a,b)=>a.length>=b.length?a:b,[]);
-        const groups=[0,Math.floor(longest.length/2),longest.length-2].map(i=>longest.slice(i,i+2));
-        return {...result,groups};
-      };
+      window.RubberVideoEvents.analyze=splitIntoThreeFlights;
       // The three intervals must run in the real worker, without a main-thread retry.
       window.RubberVideoGeometry.fitPhysicalGroups=()=>{throw Error('Multi-flight fit did not run in the worker');};
       get('auto').click();
@@ -264,6 +304,9 @@ async function exercisePage() {
       throw Error('Loading the next video lost the selected preview speed');
     await checkSingleImport(file);
     const editedPoints=await checkPointEdits();
+    await checkFailedFit(file.points,splitIntoThreeFlights);
+    get('auto').click();
+    await readFit();
     document.getElementById('language-switch').click();
     if(!get('rate').labels[0].textContent.includes('Playback speed')) throw Error('Missing English preview speed label');
     const flights=get('fit').textContent, ai=await checkAI(defaultLoads);

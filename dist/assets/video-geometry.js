@@ -255,16 +255,22 @@
       diameterPx:d,diameterSigmaPx:sigma};
   }
 
-  function simulate(start,times) {
+  // Backward integration reverses aerodynamic damping. Reject a trial as soon
+  // as it leaves the fitted speed range, before the next RK4 stage can overflow.
+  function simulate(start,times,speedLimit=40) {
     let s=start;
+    if(!(length(s.v)<=speedLimit)) return null;
     const output=[];
     for(const t of times) {
       const n=Math.ceil(Math.abs(t-s.t)*120-1e-10);
       if(n>0) {
         const dt=(t-s.t)/n;
-        for(let i=0;i<n;i++) s=P.advance(s,dt,P.defaults.air);
+        for(let i=0;i<n;i++) {
+          s=P.advance(s,dt,P.defaults.air);
+          if(!(length(s.v)<=speedLimit)) return null;
+        }
       }
-      output.push({t,p:s.p,v:s.v});
+      output.push({t,p:s.p,v:s.v,w:s.w});
     }
     return output;
   }
@@ -332,6 +338,7 @@
       const p=anchor||params.slice(0,3), v=scale(params.slice(-3),1/duration);
       if(length(v)>40 || distance(center,p)>35) return null;
       const states=simulate({p,v,t:t0,w:[0,0,0]},times);
+      if(!states) return null;
       const residual=[],xy=[],diameterZ=[];
       for(let i=0;i<n;i++) {
         const uv=cameraProjection(c,states[i].p), o=ordered[i];
@@ -429,6 +436,7 @@
     const renderTimes=Array.from({length:count+1},(_,i)=>t0+sign*duration*i/count);
     const samples=simulate({p:anchor||params.slice(0,3),v:scale(params.slice(-3),1/duration),
       t:t0,w:[0,0,0]},renderTimes);
+    if(!samples) return failure('poor-fit');
     if(backwards) samples.reverse();
     return {ok:true,reason:null,samples,...fitStats,positionSigma,
       model:'gravity-drag-no-spin',spin:null};
@@ -624,7 +632,7 @@
 
   const api={calibrate,tablePoint,project,atHeight,sizePosition,fitFlight,estimateFlight,alignFlightEstimates};
   const physicalFit=typeof window==='undefined'?require('./video-physical-fit.js'):window.RubberVideoPhysicalFit;
-  if(physicalFit) api.fitPhysicalGroups=physicalFit(P,{...api,solve,normalEquations});
+  if(physicalFit) api.fitPhysicalGroups=physicalFit(P,{...api,solve,normalEquations,simulate});
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberVideoGeometry=api;
 })();

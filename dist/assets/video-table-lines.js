@@ -28,12 +28,14 @@
         }
       }
     }
-    const mid=h/2, bin=Math.max(2,w/235), minSpan=Math.max(18,h*.11);
+    const mid=h/2, bin=Math.max(2,w/235), minSpan=Math.max(18,h*.075);
+    // An off-centre end camera can put both rails on the same side of vertical.
+    // Estimate their slopes independently; the paired baselines must still converge.
     function lines(samples,sign) {
       if(samples.length<10) return [];
       const bins=Math.ceil((w+4*h)/bin)+2;
       const votes=new Uint16Array(bins), peaks=[];
-      for(let v=.15;v<3.8;v+=.045) {
+      for(let v=-.75;v<3.8;v+=.045) {
         const slope=sign*v;
         votes.fill(0);
         for(const [x,y] of samples) votes[Math.round((x-slope*(y-mid)+2*h)/bin)]++;
@@ -69,7 +71,7 @@
         for(const [x,y] of best){xy+=(x-xm)*(y-ym);yy+=(y-ym)**2;}
         const slope=xy/yy,c=xm-slope*(ym-mid);
         out.push({slope,c,low,high,span});
-        if(out.length===6) break;
+        if(out.length===12) break;
       }
       return out;
     }
@@ -92,6 +94,69 @@
         else {outside+=foreground;nOut++;}
       }
       return nIn && nOut ? Math.max(0,inside/nIn-outside/nOut) : 0;
+    }
+    // The doubles centre line divides both baselines into equal real lengths.
+    // A sleeve can imitate a fourth rail, even with a good net fit. When a clear
+    // interior stripe is visible, check its projective location on both halves.
+    function consistentCentre(corners) {
+      const [nl,nr,fr,fl]=corners;
+      const cross=(a,b)=>a[0]*b[1]-a[1]*b[0],diff=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+      const near=diff(nr,nl),far=diff(fr,fl),between=diff(fl,nl),den=cross(near,far);
+      // The midpoint is the harmonic conjugate of the transverse vanishing
+      // point. This form also covers parallel image baselines.
+      const n=cross(between,far),f=cross(between,near);
+      const nc=n/(2*n-den),fc=f/(2*f-den);
+      const flank=Math.max(2,Math.round(w/280));
+      let middle=0,other=0;
+      for(let j=-16;j<=16;j++) {
+        const shift=j*.009,nearU=nc+shift,farU=fc+shift;
+        const ax=nl[0]+nearU*near[0],ay=nl[1]+nearU*near[1];
+        const bx=fl[0]+farU*far[0],by=fl[1]+farU*far[1];
+        let white=0;
+        for(let k=1;k<=24;k++){
+          const t=k/25,x=Math.round(ax+(bx-ax)*t),y=Math.round(ay+(by-ay)*t);
+          if(x<flank || x>=w-flank || y<0 || y>=h) continue;
+          const i=4*(y*w+x),left=i-4*flank,right=i+4*flank;
+          const light=p=>Math.min(data[p],data[p+1],data[p+2]);
+          const peak=Math.max(light(i-4),light(i),light(i+4));
+          if(peak>=Math.max(light(left),light(right))+19 &&
+             Math.min(data[left+1]+data[left+2]-2*data[left],data[right+1]+data[right+2]-2*data[right])>10) white++;
+        }
+        if(Math.abs(shift)<.037)middle=Math.max(middle,white);else other=Math.max(other,white);
+      }
+      return other<11 || middle>=other*.62;
+    }
+    // Hough lines may be supported above or below the proposed corners. Check the
+    // painted rail itself at evenly spaced points along its finite segment.
+    // Occlusion of one edge is allowed, but two crossing fragments and the net
+    // cord cannot independently establish a table perimeter.
+    function markedPerimeter(corners) {
+      const reach=Math.max(2,w*.003),flank=Math.max(4,w*.006);
+      const intensity=i=>Math.min(data[i],data[i+1],data[i+2]);
+      const pixel=(x,y)=>4*(Math.round(y)*w+Math.round(x));
+      let supported=0;
+      for(let side=0;side<4;side++) {
+        const a=corners[side],b=corners[(side+1)%4],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+        // corners are clockwise in mathematical coordinates, so the playing
+        // surface lies to the right of the oriented segment.
+        const nx=dy/len,ny=-dx/len;
+        let hits=0;
+        for(let j=1;j<=28;j++) {
+          const x=a[0]+dx*j/29,y=a[1]+dy*j/29;
+          if(x<2*flank || y<2*flank || x>w-1-2*flank || y>h-1-2*flank) continue;
+          for(let offset=-reach;offset<=reach;offset++) {
+            const px=x+offset*nx,py=y+offset*ny;
+            const i=pixel(px,py),inside=pixel(px+flank*nx,py+flank*ny),outside=pixel(px-flank*nx,py-flank*ny);
+            const light=intensity(i),cool=Math.max(data[inside+1],data[inside+2])-data[inside];
+            if(light>83 && cool>5 && light-intensity(inside)>17 && light-intensity(outside)>9 &&
+               Math.max(data[i+1],data[i+2])-data[i]<Math.max(42,.41*light)) {
+              hits++;break;
+            }
+          }
+        }
+        if(hits>=14) supported++;
+      }
+      return supported>=3;
     }
     let best=null;
     for(const a of left) for(const b of right) {
@@ -172,13 +237,15 @@
       if(!near || !far) continue;
       const [nl,nr]=near.ends,[fl,fr]=far.ends;
       const nw=nr[0]-nl[0],fw=fr[0]-fl[0];
-      if(fw<=0 || nw<w*.20 || nw>fw*5 || nw<fw*1.13) continue;
+      if(fw<=0 || nw<w*.20 || nw>fw*5 || nw<fw*1.035) continue;
       const corners=[nl,nr,fr,fl];
       if(corners.some(([x,y])=>!(x>1 && x<w-2 && y>1 && y<h-2))) continue;
+      if(!consistentCentre(corners) || !markedPerimeter(corners)) continue;
       const rank=(near.support+far.support)*.5*Math.sqrt(nw*overlap)*(1+.3*maskContrast(corners));
       if(!best || rank>best.rank) best={rank,corners,confidence:.64+.26*Math.min(near.support,far.support)};
     }
-    return best && {corners:best.corners,confidence:best.confidence,perimeter:true};
+    if(best) return {corners:best.corners,confidence:best.confidence,perimeter:true};
+    return null;
   }
   // Retain small image patches on each edge. A fixed camera can survive partial
   // occlusion; a pan, zoom or edit must invalidate the evidence at its old pixels.
@@ -204,21 +271,79 @@
     });
     return edges.every(p=>p.length>=5)?{width,height,edges,proposal}:null;
   }
-  function stillVisible(frame,ref) {
-    if(!ref || frame.width!==ref.width || frame.height!==ref.height) return false;
-    return ref.edges.every(patches=>{
+  function edgeAgreement(frame,ref,dx,dy) {
+    const offset=4*(dx+dy*frame.width),data=frame.data;
+    const scores=ref.edges.map(patches=>{
       let matches=0;
       for(const {indices,colors} of patches) {
         let difference=0;
-        indices.forEach((k,i)=>{
-          for(let c=0;c<3;c++) difference+=Math.abs(frame.data[k+c]-colors[i*3+c]);
-        });
-        if(difference/colors.length<12) matches++;
+        for(let j=0;j<indices.length;j++) {
+          const k=indices[j]+offset,base=3*j;
+          difference+=Math.abs(data[k]-colors[base])+Math.abs(data[k+1]-colors[base+1])+Math.abs(data[k+2]-colors[base+2]);
+        }
+        if(difference<15*colors.length) matches++;
       }
-      return matches>=Math.max(4,Math.ceil(patches.length*.55));
-    });
+      return matches/patches.length;
+    }).sort((a,b)=>b-a);
+    // A player may obscure a whole edge. Three supported edges constrain both
+    // image axes; a logo and one long matching horizontal stripe cannot suffice.
+    return scores[2]>=.36 && (scores[0]+scores[1]+scores[2])/3>=.55 ?
+      scores[0]+scores[1]+scores[2]+.2*scores[3] : 0;
   }
-  const api={detect,reference,stillVisible};
+  function stillVisible(frame,ref) {
+    return !!ref && frame.width===ref.width && frame.height===ref.height && edgeAgreement(frame,ref,0,0)>0;
+  }
+  // Search a small image translation: a few pixels of pan can displace a thin
+  // white marking entirely. Always compare to the last independently detected rails.
+  function follow(frame,ref) {
+    if(!ref || frame.width!==ref.width || frame.height!==ref.height) return null;
+    const stride=Math.max(1,Math.round(frame.width/380)),radius=3*stride;
+    let x=0,y=0,best=0;
+    function tryOffset(dx,dy) {
+      const score=edgeAgreement(frame,ref,dx,dy);
+      if(score>best || (score===best && dx*dx+dy*dy<x*x+y*y)) {best=score;x=dx;y=dy;}
+    }
+    for(let dy=-radius;dy<=radius;dy+=stride) for(let dx=-radius;dx<=radius;dx+=stride) tryOffset(dx,dy);
+    const cx=x,cy=y;
+    for(let dy=cy-stride+1;dy<cy+stride;dy++) for(let dx=cx-stride+1;dx<cx+stride;dx++) tryOffset(dx,dy);
+    if(!best) return null;
+    const corners=ref.proposal.corners.map(([u,v])=>[u+x,v+y]);
+    if(corners.some(([u,v])=>u<0 || u>=frame.width || v<0 || v>=frame.height))return null;
+    return {...ref.proposal,corners};
+  }
+  // Keep a bounded history of small colour images while a player obscures one
+  // or more baselines. A later complete perimeter can be checked against each
+  // earlier image. A hard cut clears this history.
+  function thumbnail(frame) {
+    const ratio=Math.min(1,440/frame.width),width=Math.round(frame.width*ratio);
+    const height=Math.round(frame.height*ratio),data=new Uint8ClampedArray(width*height*4);
+    for(let y=0;y<height;y++) {
+      const v=(y+.5)*frame.height/height-.5,iv=Math.floor(v),fy=v-iv;
+      for(let x=0;x<width;x++) {
+        const u=(x+.5)*frame.width/width-.5,iu=Math.floor(u),fx=u-iu;
+        const a=4*(iv*frame.width+iu),b=4*(Math.min(iv+1,frame.height-1)*frame.width+iu);
+        const step=iu+1<frame.width?4:0,i=4*(y*width+x);
+        for(let c=0;c<3;c++)
+          data[i+c]=(1-fy)*((1-fx)*frame.data[a+c]+fx*frame.data[a+step+c])+
+            fy*((1-fx)*frame.data[b+c]+fx*frame.data[b+step+c]);
+      }
+    }
+    return {width,height,data};
+  }
+  function lookBack(frame,proposal,recent) {
+    if(!recent.length) return [];
+    const small=thumbnail(frame),sx=small.width/frame.width,sy=small.height/frame.height;
+    const q={...proposal,corners:proposal.corners.map(([u,v])=>[(u+.5)*sx-.5,(v+.5)*sy-.5])};
+    const ref=reference(small,q);
+    if(!ref)return [];
+    const matched=[];
+    for(const sample of recent) {
+      const found=follow(sample.frame,ref);
+      if(found)matched.push({...sample,found});
+    }
+    return matched;
+  }
+  const api={detect,reference,stillVisible,follow,thumbnail,lookBack};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(root) root.RubberVideoTableLines=api;
 })(typeof window!=='undefined'?window:null);

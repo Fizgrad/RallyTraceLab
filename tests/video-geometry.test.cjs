@@ -374,6 +374,51 @@ test('four nearly collinear observations cannot distinguish a spin magnitude',()
   assert.equal(fit.spinSearch.identifiable,false);
 });
 
+test('an unstable backward spin trial cannot discard the other fits from a broadcast shot',()=>{
+  const cal=G.calibrate([[470,307],[800,313],[809,220],[517,216]],1280,720);
+  // A moving shoe near the bottom of the picture gives a poor depth seed.
+  // Some reversed launches diverge while profiling the common junction.
+  const points=[[4.405,536,585],[4.471,517,578],[4.605,473,576],[4.738,457,595],
+    [4.772,446,596],[4.905,388,605]].map(([t,u,v])=>({t,u,v,event:'flight'}));
+  const results=G.fitPhysicalGroups(cal,[points.slice(0,4),points.slice(3)]);
+  assert.equal(results.length,2);
+  for(const r of results) {
+    assert.ok(!r.accepted);
+    if(r.ok)checkSinglePhysicalFlight(r);
+  }
+});
+
+test('an unmeasured junction cannot pull a clear broadcast arc away from its observed centres',()=>{
+  // Three adjoining runs from BV11TbJznEUj. Both image turns have unknown depth.
+  const cal=G.calibrate([[468,307],[801,313],[810,219],[516,215]],1280,720);
+  const pixelGroups=[
+    [[2669,354,298],[2703,363,285],[2770,391,265]],
+    [[2770,391,265],[2803,413,248],[2836,434,234],[2870,453,222],[2903,471,212],
+     [2936,490,204],[2970,507,198],[3003,524,192],[3036,540,189],[3070,556,188],
+     [3103,571,187],[3137,586,189],[3170,600,192],[3203,614,196],[3237,628,202],
+     [3270,642,210],[3303,655,217],[3337,669,218]],
+    [[3337,669,218],[3370,678,205],[3404,688,192],[3437,697,181],[3470,707,173],
+     [3504,715,166],[3537,724,161],[3570,733,159],[3604,742,158]]
+  ];
+  const groups=pixelGroups.map(g=>g.map(([ms,u,v])=>({t:ms/1000,u,v,confidence:.95,appearance:26})));
+  const [,fit]=G.fitPhysicalGroups(cal,groups);
+  checkSinglePhysicalFlight(fit);
+  assert.ok(fit.unresolvedJunction && !fit.accepted && !fit.spinSearch.identifiable);
+  assert.ok(fit.samples[0].t>groups[1][0].t && fit.samples.at(-1).t<groups[1].at(-1).t);
+  for(const o of groups[1].slice(2,-2)) {
+    const uv=G.project(cal,P.atTime(fit.samples,o.t).p);
+    assert.ok(Math.hypot(uv[0]-o.u,uv[1]-o.v)<3);
+  }
+
+  // A weak extra detection can obscure the first turn. It must not determine
+  // the depth of the subsequent well-observed arc.
+  const joined=groups[0].slice(0,2).concat({t:2.736,u:370,v:291},groups[1])
+    .map(o=>o.t<2.803?{...o,confidence:null,appearance:0}:o);
+  const [interior]=G.fitPhysicalGroups(cal,[joined,groups[2]]);
+  checkSinglePhysicalFlight(interior);
+  assert.ok(interior.unresolvedJunction && !interior.accepted && interior.rmsPx<2);
+});
+
 for(const [label,top,side] of [['backspin',-35,0],['sidespin',0,40]]) {
   test('a known '+label+' flight curves in the measured direction under the camera projection',()=>{
     const cam=realCamera(),state={p:[-.95,-.12,.62],v:[7.2,0,1.7],w:[0,top*2*Math.PI,side*2*Math.PI],t:0};

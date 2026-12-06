@@ -79,6 +79,16 @@ test('outlier rejection bridges isolated false positives but separates occlusion
   assert.deepEqual(jump.events,[]);
 });
 
+test('an unobserved change of velocity leaves a gap while smooth curvature keeps one interval',()=>{
+  const times=[.934,.968,1.001,1.101,1.135,1.168,1.201];
+  const pixels=[[687,258],[686,258],[685,262],[689,261],[695,247],[700,236],[706,227]];
+  const result=E.analyze(times.map((t,i)=>({t,u:pixels[i][0],v:pixels[i][1]})),null,{width:1280});
+  assert.deepEqual(result.groups.map(g=>[g[0].t,g.at(-1).t]),[[.934,1.001],[1.101,1.201]]);
+  assert.deepEqual(result.events,[]);
+  const smooth=times.map(t=>({t,u:600+150*(t-1),v:250+700*(t-1.04)**2}));
+  assert.equal(E.analyze(smooth,null,{width:1280}).groups.length,1);
+});
+
 test('manual event, explicit flight correction, duplicate timestamps and isolated landing are preserved',()=>{
   const obs=trajectory(60), i=obs.findIndex(p=>p.t>=impactTime);
   const moved=E.analyze(obs.map(p=>({...p,manual:true})),cal);

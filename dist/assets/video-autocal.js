@@ -34,6 +34,12 @@
     const len=distance(a,b), step=Math.max(.75,Math.max(w,h)/850);
     if (len<16*step) return 0;
     const nx=(a[1]-b[1])/len*step, ny=(b[0]-a[0])/len*step;
+    // At a shallow projected angle the net cord can coincide with the painted
+    // doubles stripe. Its brightness is then weak evidence for the baseline
+    // direction. Measure their normal separation in the image.
+    const top=G.project(cal,[0,0,P.TABLE.net]),foot=G.project(cal,[0,0,0]);
+    const separation=top && foot ? Math.abs((top[0]-foot[0])*nx+(top[1]-foot[1])*ny)/step : 0;
+    const weight=.55+.45*Math.min(1,separation/(4*step));
     const index=(x,y)=>4*(Math.round(y)*w+Math.round(x));
     const colourDistance=(i,j)=>Math.hypot(data[i]-data[j],data[i+1]-data[j+1],data[i+2]-data[j+2])/Math.sqrt(3);
     let best=0;
@@ -52,7 +58,7 @@
       }
       if(count>=24) best=Math.max(best,(sum+25*marked)/(85*count));
     }
-    return best;
+    return best*weight;
   }
 
   // A dark, glossy playing surface may be detected as one partial blue patch.
@@ -139,11 +145,27 @@
     return ordered(rotate(result,4-shift),w,h);
   }
 
+  // A hull can join a blue apron, the undercarriage and a patch of flooring.
+  // A playing surface has one dominant chromaticity even across a lighting gradient.
+  function coherentPaint(frame,q) {
+    const colours=[];
+    for(let row=1;row<=9;row++) for(let col=1;col<=9;col++) {
+      const t=row/10,u=col/10;
+      const at=axis=>(1-t)*((1-u)*q[0][axis]+u*q[1][axis])+t*((1-u)*q[3][axis]+u*q[2][axis]);
+      const i=4*(Math.round(at(1))*frame.width+Math.round(at(0)));
+      const r=frame.data[i],g=frame.data[i+1],b=frame.data[i+2],sum=r+g+b+1;
+      colours.push([r/sum,g/sum,b/sum]);
+    }
+    const paint=[0,1,2].map(k=>median(colours.map(p=>p[k])));
+    return colours.filter(p=>Math.hypot(p[0]-paint[0],p[1]-paint[1],p[2]-paint[2])<.10).length>=colours.length*.58;
+  }
+
   // Convert one thumbnail detection to native-pixel evidence. Retain no frame buffers.
   function observe(frame,detection,t,width,height) {
     if (!frame || !frame.data || frame.data.length!==frame.width*frame.height*4 || !detection) return null;
     const q=ordered(detection.corners,frame.width,frame.height);
     if (!q || !Number.isFinite(t) || !(width>0 && height>0)) return null;
+    if(!detection.perimeter && !coherentPaint(frame,q)) return null;
     function measure(corners) {
       const cornerError=[];
       const evidence=[0,1].map(k=>{
@@ -155,6 +177,9 @@
         confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,cornerError};
     }
     const original=measure(q);
+    // A measured four-line perimeter already supplies the outside of the markings.
+    // Extending a complete table by colour can pull a rail onto a shirt or apron.
+    if(detection.perimeter) return original;
     const refined=extendVisibleEnds(frame,q);
     if(refined) {
       const alternative=measure(refined);

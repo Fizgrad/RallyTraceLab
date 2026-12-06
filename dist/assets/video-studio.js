@@ -14,6 +14,7 @@
     'camera-mismatch':'相机与标记不一致，请检查四角顺序、焦距和网点。',
     'camera':'请先完成球台与相机标定。',
     'no-physical-flight':'没有找到能避开球台、球网和地面的飞行轨迹。请核对标定、球心和接触帧。',
+    'solver-error':'三维求解失败。二维观测已保留，可编辑观测点或重新分析。',
     'short-track':'可用观测太少或时间太短。',
     'weak-depth':'深度约束不足，请量取清晰球径或标记真实落台帧。',
     'poor-fit':'轨迹与飞行模型不符，请检查错检、落台和击球帧。',
@@ -113,18 +114,31 @@
     job.cancelFit?.();
     job.fitWorker?.terminate();
   }
+  function fittedState() {
+    return records.some(r=>r.fits.length) && !records.some(r=>r.reason==='solver-error')?'complete':'partial';
+  }
+  function fitOnPage(cal,groups) {
+    try {
+      const results=geometry.fitPhysicalGroups(cal,groups);
+      if(Array.isArray(results))return results;
+    } catch {
+      // An individual camera shot may still have editable image observations.
+    }
+    return [{ok:false,reason:'solver-error'}];
+  }
   async function solveInWorker(job,cal,groups) {
     try {
       job.fitWorker??=createFitWorker();
       if(job.fitWorker) return await new Promise((resolve,reject)=>{
         job.cancelFit=()=>resolve([]);
-        job.fitWorker.onmessage=event=>resolve(event.data);
+        job.fitWorker.onmessage=event=>Array.isArray(event.data)?resolve(event.data):reject(Error('Invalid flight fit reply'));
+        job.fitWorker.onmessageerror=()=>reject(Error('Unreadable flight fit reply'));
         job.fitWorker.onerror=event=>{event.preventDefault();reject(Error(event.message));};
         job.fitWorker.postMessage({cal,groups});
       });
     } catch {job.fitWorker?.terminate();job.fitWorker=null;}
     finally {job.cancelFit=null;}
-    return job.cancelled?[]:geometry.fitPhysicalGroups(cal,groups);
+    return job.cancelled?[]:fitOnPage(cal,groups);
   }
   function reconstruct(record,job=null) {
     cancelFit(record.editFit);
@@ -163,7 +177,7 @@
       });
     }
     if(!largeFit(analysis.groups)) {
-      keepResults(geometry.fitPhysicalGroups(cal,analysis.groups));
+      keepResults(fitOnPage(cal,analysis.groups));
       return;
     }
     if(job) return solveInWorker(job,cal,analysis.groups).then(keepResults);
@@ -175,8 +189,8 @@
       if(active===record) showShot(record);
       listFlights();paint();
       if(ready && !scan) {
-        state(records.some(r=>r.fits.length)?'complete':'partial');
-        if(active===record) message('观测点已更新，已重新拟合球路。');
+        state(fittedState());
+        if(active===record) message(record.reason==='solver-error'?reasons[record.reason]:'观测点已更新，已重新拟合球路。');
       }
     }).finally(()=>{
       edit.fitWorker?.terminate();
@@ -247,6 +261,7 @@
   $('to-single').onclick=()=>importFlight(false);
   $('to-rally').onclick=()=>importFlight(true);
   function estimateLabel(estimate) {
+    if(estimate.unresolvedJunction) return '估计球路（衔接处深度不确定，已断开）';
     if(estimate.assumedDepth && estimate.sharedDepthAnchors?.length) return '估计球路（相邻段与台心参考）';
     if(estimate.inferredContacts) return estimate.depthSource==='optical-and-contact'?
       '估计球路（球径与推断落台）':'估计球路（推断落台）';
@@ -258,7 +273,7 @@
     Object.assign(active,{corners,netTop,cal,points,focal:$('focal').value});
     reconstruct(active);showShot(active);listFlights();paint();
     if(!scan && ready && ['complete','partial'].includes(workspace.dataset.analysis))
-      state(records.some(r=>r.fits.length)?'complete':'partial');
+      state(fittedState());
   }
   function invalidate() {
     cal=null;
@@ -304,13 +319,12 @@
         tracker=await window.RubberVideoAI.create({signal:task.signal,originalBallModel:$('detector').value==='ai-original'});
         if(!task.signal.aborted) {
           mask=await tracker.tableMask(frame);
-          result=detector.tableFromMask(frame,mask);
         }
       } catch {failed=true;}
       finally {tracker?.close();if(cornerProbe===task) cornerProbe=null;}
       if(task.signal.aborted || scan || active!==record || player.currentTime!==time) return;
     }
-    if(!result) result=detector.detectTable(frame,mask);
+    result=detector.detectTable(frame,mask);
     corners=result?result.corners.map(([u,v])=>[u*sx,v*sy]):[];
     netTop=null; invalidate();
     if(failed) message(result?'AI 球台识别不可用，已使用常规方法识别四角。':'AI 球台识别不可用，请手动标四角。');
@@ -491,8 +505,9 @@
     if(changedShot && changedShot!==active) {showShot(changedShot);seek(changes[0].t+.0001);}
     else showShot(active);
     listFlights();paint();
-    state(records.some(r=>r.fits.length)?'complete':'partial');
-    message(changedShot?.editFit?'正在分段拟合三维轨迹…':'观测点已更新，已重新拟合球路。');
+    state(fittedState());
+    message(changedShot?.editFit?'正在分段拟合三维轨迹…':
+      changedShot?.reason==='solver-error'?reasons[changedShot.reason]:'观测点已更新，已重新拟合球路。');
   }
   function commitEdits(edits) {
     if(scan || !ready || !edits.length) return;
@@ -769,7 +784,7 @@
     }
     if(job.auto) {
       const end=result==='complete'?sourceDuration:Math.max(0,job.lastTime+.00001);
-      const probes=job.probes.filter(p=>p.t<=end);
+      const probes=job.probes.filter(p=>p.t<=end).sort((a,b)=>a.t-b.t);
       const ranges=window.RubberVideoShots.partition(probes,job.cuts,0,end,w,h);
       const previousRecords=records, rebuilt=[];
       for(const r of ranges) {
@@ -809,7 +824,9 @@
       record.points[0]?.t ?? record.cameraTime ?? record.start;
     if(ready) seek(Math.max(0,Math.min(t+.0001,sourceDuration)));
     $('auto').hidden=false;
-    if(result==='complete' && records.some(r=>r.fits.length)) {
+    if(result==='complete' && records.some(r=>r.reason==='solver-error')) {
+      state('partial');message(reasons['solver-error']);
+    } else if(result==='complete' && records.some(r=>r.fits.length)) {
       state('complete');
       message(job.auto?'自动重建完成，可拖动时间轴或回放一段球路。':'选段重建完成。');
     } else if(result==='complete') {
@@ -847,6 +864,7 @@
       job.watchdog=setTimeout(()=>finish(job,'error','视频解码停滞，可缩短选段或使用手动标记。'),20000);
     };
     const preview=$('preview'), previewCtx=preview.getContext('2d');
+    const recentTableFrames=[];
     let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,railReference=null,seedIndex=0;
     const current=()=>scan===job && !job.finishing;
     function useClassic(text='AI 未能运行，本次分析已改用常规识别。') {
@@ -864,7 +882,7 @@
         job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;railReference=null;
         job.tracker?.reset();job.newBallShot=true;
       }
-      if(change===2) startShot();
+      if(change===2) {recentTableFrames.length=0;startShot();}
       job.signature=signature;
       if(change || t>=nextCheck) {
         let proposal=null,mask=null;
@@ -872,7 +890,6 @@
           try {
             mask=await job.tracker.tableMask(img);
             if(!current()) return;
-            proposal=detector.tableFromMask(img,mask);
           } catch {
             if(!current()) return;
             job.tableFailed=true;
@@ -880,15 +897,28 @@
             else aiStatus('ai','fallback','AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。');
           }
         }
-        if(!proposal) proposal=detector.detectTable(img,mask);
+        proposal=detector.detectTable(img,mask);
         const rails=window.RubberVideoTableLines;
         // A partially covered end line can give way to an attractive but shorter
         // quadrilateral at the net. Check the last complete perimeter in this image.
-        if(railReference && (!proposal || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012))) &&
-          rails.stillVisible(img,railReference)) proposal=railReference.proposal;
+        let tracked=null;
+        if(railReference && (!proposal?.perimeter || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012))))
+          tracked=rails.follow(img,railReference);
+        if(tracked) proposal=tracked;
         const next=window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
-        if(proposal?.perimeter && proposal!==railReference?.proposal && next && Math.max(...next.netEvidence)>.32)
+        if(proposal?.perimeter && !tracked && next && Math.max(...next.netEvidence)>.32) {
           railReference=rails.reference(img,proposal);
+          for(const sample of rails.lookBack(img,proposal,recentTableFrames)) {
+            const measured=window.RubberVideoAutoCal.observe(sample.frame,sample.found,sample.t,player.videoWidth,player.videoHeight);
+            if(!measured) continue;
+            if(sample.previous) Object.assign(sample.previous,measured);
+            else job.probes.push(measured);
+          }
+          recentTableFrames.length=0;
+        } else if(!tracked) {
+          recentTableFrames.push({t,frame:rails.thumbnail(img),previous:next});
+          if(recentTableFrames.length>20) recentTableFrames.shift();
+        }
         if(next) {
           const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
           if(change===1 && moved && t-lastProbe.t<.8) startShot();
@@ -920,10 +950,25 @@
               }
               return c;
             });
-            if(evidence.preceding?.length && !job.newBallShot) {
+            if((evidence.centered || evidence.preceding?.length) && !job.newBallShot) {
               let k=job.ballFrames.length-1;
               while(k>=0 && job.ballFrames[k].duplicate) k--;
-              if(k>=0) job.ballFrames[k].candidates.push(...evidence.preceding.map(native));
+              if(k>=0) {
+                job.ballFrames[k].candidates.push(...evidence.preceding.map(native));
+                job.ballFrames[k].centered=!!evidence.centered;
+              }
+            }
+            if(evidence.delayed && !job.newBallShot) {
+              const delayed=evidence.delayed;
+              for(let k=job.ballFrames.length-1;k>=0;k--) {
+                const row=job.ballFrames[k];
+                if(row.t===delayed.t) {
+                  const extra=delayed.candidates.map(native).filter(c=>!c.pulse ||
+                    !row.candidates.some(p=>p.pulse && Math.hypot(c.x-p.x,c.y-p.y)<player.videoWidth/640));
+                  row.candidates.push(...extra);
+                }
+                if(row.t<=delayed.t || row.start)break;
+              }
             }
             const row={t,primary:evidence.primary?native(evidence.primary):null,
               candidates,duplicate:!!evidence.duplicate,start:job.newBallShot};
