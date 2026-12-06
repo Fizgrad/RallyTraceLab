@@ -96,6 +96,59 @@ test('restores rounded segmentation corners from the visible straight edges of a
   for (const point of shallow) assert.ok(found.corners.some(p=>dist(point,p)<5),JSON.stringify(found.corners));
 });
 
+function splitCourt(q,hiddenRail=false) {
+  const G=require('../dist/assets/video-geometry.js');
+  const flat={plane:G.calibrate(q,440,287).plane};
+  const [n,f]=[-1.37,1.37].map(x=>G.project(flat,[x,0,0]));
+  const half=[q[0],n,f,q[3]];
+  const original=court(q,[44,86,158]);
+  const dx=f[0]-n[0],dy=f[1]-n[1],len=Math.hypot(dx,dy);
+  const frame=image(440,287,(x,y)=>{
+    const signed=(dx*(y-n[1])-dy*(x-n[0]))/len;
+    if(hiddenRail && signed>56 || !hiddenRail && y>172 && signed>7 && signed<80)
+      return [150+(x+y)%14,54,38];
+    if(insideTable(q,x,y) && Math.abs(signed)<1.4) return [230,234,225];
+    return original.data.subarray(4*(y*440+x),4*(y*440+x)+3);
+  });
+  return {frame,half,n,f};
+}
+
+test('an AI mask that stops at the doubles line must recover the true opposite rail',()=>{
+  const rails=require('../dist/assets/video-table-lines.js');
+  const q=[[49,218],[361,229],[307,90],[94,80]];
+  const {frame,half}=splitCourt(q);
+  assert.equal(rails.surfaceSplit(frame,half),1);
+  const full=rails.completePerimeter(frame,half);
+  assert.ok(full);
+  for(let i=0;i<4;i++) assert.ok(dist(full[i],q[i])<4,JSON.stringify(full));
+  assert.equal(rails.surfaceSplit(frame,q),-1);
+  const mask=lowResMask((x,y)=>insideTable(half,x,y));
+  for(const found of [tableFromMask(frame,mask),detectTable(frame,mask)]) {
+    assert.ok(found);
+    for(const p of q) assert.ok(found.corners.some(v=>dist(v,p)<5),JSON.stringify(found));
+  }
+  const turned=image(frame.height,frame.width,(u,v)=>{
+    const k=4*((frame.height-1-u)*frame.width+v);
+    return frame.data.subarray(k,k+3);
+  });
+  const turn=p=>[frame.height-1-p[1],p[0]];
+  const other=rails.completePerimeter(turned,half.slice().reverse().map(turn));
+  assert.ok(other);
+  for (const p of q) assert.ok(other.some(v=>dist(v,turn(p))<4),JSON.stringify(other));
+});
+
+test('an internal stripe cannot fix a metric camera without a visible outer rail',()=>{
+  const rails=require('../dist/assets/video-table-lines.js'),auto=require('../dist/assets/video-autocal.js');
+  const q=[[49,218],[361,229],[307,90],[94,80]];
+  const {frame,half}=splitCourt(q,true);
+  assert.equal(rails.surfaceSplit(frame,half),1);
+  assert.equal(rails.completePerimeter(frame,half),null);
+  const mask=lowResMask((x,y)=>insideTable(half,x,y));
+  assert.equal(tableFromMask(frame,mask),null);
+  for (const evidence of [{perimeter:true},{surfaceMask:true},{perimeter:true,inherited:true}])
+    assert.equal(auto.observe(frame,{corners:half,confidence:.95,...evidence},0,880,574),null);
+});
+
 test('rejects cropped, empty, sparse, round and unsupported AI table masks',()=>{
   const frame=court(nearView,[46,83,109]);
   const truncated=[[0,252],...nearView.slice(1)];

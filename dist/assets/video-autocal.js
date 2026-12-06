@@ -3,6 +3,7 @@
   'use strict';
   const G = global ? global.RubberVideoGeometry : require('./video-geometry.js');
   const P = global ? global.RubberPhysics : require('./physics.js');
+  const rails = global ? global.RubberVideoTableLines : require('./video-table-lines.js');
   const median = values => {
     const a = values.slice().sort((x,y) => x-y), middle = Math.floor(a.length/2);
     return a.length%2 ? a[middle] : (a[middle-1]+a[middle])/2;
@@ -262,6 +263,8 @@
     if (!frame || !frame.data || frame.data.length!==frame.width*frame.height*4 || !detection) return null;
     const q=ordered(detection.corners,frame.width,frame.height);
     if (!q || !Number.isFinite(t) || !(width>0 && height>0)) return null;
+    // A net crossing a half-table is not independent evidence of the scale.
+    if(rails.surfaceSplit(frame,q)>=0) return null;
     if(!detection.perimeter && !coherentPaint(frame,q)) return null;
     function measure(corners) {
       const cornerError=[],bandEvidence=[],stripeEvidence=[],tapes=[];
@@ -284,7 +287,7 @@
     // Extending a complete table by colour can pull a rail onto a shirt or apron.
     if(detection.perimeter) return original;
     const refined=extendVisibleEnds(frame,q);
-    if(refined) {
+    if(refined && rails.surfaceSplit(frame,refined)<0) {
       const alternative=measure(refined);
       if(Math.max(...alternative.netEvidence)>=Math.max(.32,Math.max(...original.netEvidence)-.06) &&
          (!detection.surfaceMask || visibleBoundary(frame,refined))) return alternative;

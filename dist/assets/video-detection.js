@@ -243,7 +243,12 @@
     if (support.filter(v=>v>0).length<3) return null;
     const strength=support.reduce((a,b)=>a+b,0)/4;
     const confidence=Math.min(.96,.40+.27*Math.min(fill,1/fill)+.30*strength);
-    return {corners:orderQuad(corners,frame.width,frame.height),confidence,surfaceMask:true};
+    return checkSurface(frame,corners,confidence);
+  }
+
+  function checkSurface(frame,q,confidence) {
+    const corners=paintedTable.completePerimeter(frame,q);
+    return corners ? {corners:orderQuad(corners,frame.width,frame.height),confidence,surfaceMask:true} : null;
   }
 
   function turnedPerimeter(frame) {
@@ -277,7 +282,7 @@
     const n = w * h, pixels = frame.data, mask = new Uint8Array(n), seen = new Uint8Array(n);
     const queue = new Int32Array(n);
     const maxGap = Math.max(2, Math.round(Math.min(w, h) * .024));
-    let best = null;
+    const candidates=[];
     // A permissive colour family bridges table illumination gradients. Narrower hue
     // ranges separate adjacent green/blue barriers from the table when necessary.
     // Tournament barriers and curtains often share the table hue. Dominant
@@ -379,10 +384,15 @@
         const fraction = area / n;
         const confidence = Math.min(.96, .31 + Math.min(fill, 1) * .22 + Math.min(.12, fraction*.32) + .30*marked/48);
         const rank = confidence + Math.min(.1, fraction*.23);
-        if (!best || rank > best.rank) best = {rank,confidence,corners:q.map(([x,y]) => [x*step,y*step])};
+        candidates.push({rank,confidence,corners:q.map(([x,y]) => [x*step,y*step])});
       }
     }
-    return best ? {corners:orderQuad(refineCorners(frame,best.corners,step),frame.width,frame.height), confidence:best.confidence,surfaceMask:true} : null;
+    candidates.sort((a,b)=>b.rank-a.rank);
+    for(const candidate of candidates) {
+      const checked=checkSurface(frame,refineCorners(frame,candidate.corners,step),candidate.confidence);
+      if(checked) return checked;
+    }
+    return null;
   }
 
   function colour(data, i, whiteFloor) {

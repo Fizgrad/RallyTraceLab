@@ -4,6 +4,161 @@
   function detect(frame,mask=null) {
     return trace(frame,mask,false) || trace(frame,mask,true);
   }
+
+  const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+  const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+  const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+  function normal(a,b,inside) {
+    const [dx,dy]=sub(b,a), len=Math.hypot(dx,dy);
+    const sign=dy*(inside[0]-a[0])-dx*(inside[1]-a[1])>0 ? 1 : -1;
+    return [sign*dy/len,-sign*dx/len];
+  }
+
+  function edgePixels(frame) {
+    const {width:w,height:h,data}=frame;
+    const gap=Math.max(2.5,Math.max(w,h)*.0045);
+    const at=(x,y)=>{
+      x=Math.round(x);y=Math.round(y);
+      return x>=0 && x<w && y>=0 && y<h ? 4*(y*w+x) : -1;
+    };
+    const sample=(p,n,d)=>at(p[0]+d*n[0],p[1]+d*n[1]);
+    const light=i=>Math.min(data[i],data[i+1],data[i+2]);
+    const peak=i=>Math.max(data[i],data[i+1],data[i+2]);
+    const contrast2=(i,j)=>(data[i]-data[j])**2+(data[i+1]-data[j+1])**2+(data[i+2]-data[j+2])**2;
+    const same=(i,j)=>i>=0 && j>=0 && contrast2(i,j)<3*(11+.045*peak(i))**2;
+    const paint=i=>i>=0 && (Math.max(data[i+1],data[i+2])-data[i]>7 || peak(i)<128 && peak(i)-light(i)<26);
+    const white=i=>i>=0 && light(i)>84 && peak(i)-light(i)<Math.max(34,light(i)*.36);
+    function rail(point,n,d) {
+      const i=sample(point,n,d);
+      if(!white(i)) return 0;
+      const flank=gap*1.45, inner=sample(point,n,d+flank), outer=sample(point,n,d-flank);
+      if(!paint(inner) || outer<0 || contrast2(inner,outer)<39**2 ||
+         light(i)<light(inner)+19 || light(i)<light(outer)+9) return 0;
+      return light(i)-Math.max(light(inner),light(outer));
+    }
+    return {gap,sample,light,white,same,paint,rail};
+  }
+
+  function continuingBaseline(pixels,start,end,inner) {
+    const n=normal(start,end,inner), gap=pixels.gap;
+    let hits=0;
+    for(let j=1;j<=16;j++) {
+      const p=mix(start,end,j/17);
+      if([-gap*.6,0,gap*.6].some(d=>pixels.rail(p,n,d)>12)) hits++;
+    }
+    return hits>=7;
+  }
+
+  // A projective reflection, rather than a doubling of pixel distance. The
+  // transverse vanishing point on each baseline is f/det (possibly infinite).
+  function reflectedRail(a,b,c,d) {
+    const u=sub(a,d),v=sub(b,c),e=sub(c,d),det=cross(u,v);
+    const f0=cross(e,v),f1=cross(e,u),t0=2*f0/(f0+det),t1=2*f1/(f1+det);
+    return t0>1.28 && t1>1.28 && t0<4 && t1<4 ? [mix(d,a,t0),mix(c,b,t1)] : null;
+  }
+
+  // A doubles stripe can be a near-perfect line fit, but it does not separate
+  // the playing surface from the background. Sample on both sides, away from
+  // the stripe itself. A few pixels of overshoot or an isolated shirt are not
+  // a second tabletop. Look for a substantial strip of the same playing surface.
+  function surfaceSplit(frame,corners,pixels=edgePixels(frame)) {
+    const {gap:pixelGap,sample,light,white,same,paint}=pixels;
+    // Low-resolution video often has a dark compression halo around the line.
+    const gap=Math.max(4.8,pixelGap*1.4);
+    let best=null;
+    for(let side=0;side<4;side++) {
+      const [a,b,c,d]=Array.from({length:4},(_,i)=>corners[(side+i)%4]);
+      const n=normal(a,b,d);
+      let near=0,wide=0,stripe=0,first=30,last=-1;
+      for(let j=0;j<30;j++) {
+        const t=.06+.88*(j+.5)/30,p=mix(a,b,t),q=mix(d,c,t);
+        const depth=(q[0]-p[0])*n[0]+(q[1]-p[1])*n[1];
+        if(depth<4*gap) continue;
+        const inner=sample(p,n,gap),outer=sample(p,n,-gap);
+        if(!paint(inner) || !same(inner,outer) || !same(inner,sample(p,n,Math.max(1.6*gap,.13*depth)))) continue;
+        near++;
+        for(const offset of [-gap*.5,0,gap*.5]) {
+          const pixel=sample(p,n,offset);
+          if(white(pixel) && light(pixel)>Math.max(light(inner),light(outer))+17) {stripe++;break;}
+        }
+        if(!same(inner,sample(p,n,-Math.max(2.2*gap,.30*depth)))) continue;
+        wide++;first=Math.min(first,j);last=j;
+      }
+      const continuous=near>=11 && last-first>=8 && wide>=7 && stripe>=6;
+      // With a player on the other half, only the narrow strip may be visible.
+      // Then require the painted baseline to continue outside this proposal.
+      const extension=!continuous && near>=6 && (wide>=3 || stripe>=2) && reflectedRail(a,b,c,d);
+      if(continuous || extension && (continuingBaseline(pixels,a,extension[0],b) ||
+         continuingBaseline(pixels,b,extension[1],a))) {
+        const strength=wide+stripe*.5;
+        if(!best || strength>best.strength) best={side,strength};
+      }
+    }
+    return best?.side ?? -1;
+  }
+
+  // Use the predicted rail as a search window only, then fit an actual
+  // paint-to-background boundary on the other side of the seam.
+  function completePerimeter(frame,corners) {
+    const pixels=edgePixels(frame),side=surfaceSplit(frame,corners,pixels);
+    if(side<0) return corners;
+    const [a,b,c,d]=Array.from({length:4},(_,i)=>corners[(side+i)%4]);
+    const predicted=reflectedRail(a,b,c,d);
+    if(!predicted) return null;
+    const [p,q]=predicted,n=normal(p,q,a);
+    const {gap,sample,light,white,rail}=pixels;
+    const reach=Math.min(Math.max(frame.width,frame.height)*.052,.37*Math.max(Math.hypot(...sub(a,d)),Math.hypot(...sub(b,c))));
+    const step=Math.max(.7,gap*.20), flank=gap*1.45;
+    const hits=[];
+    for(let j=0;j<32;j++) {
+      const t=.04+.92*(j+.5)/32, point=mix(p,q,t);
+      let best=null;
+      for(let k=-Math.floor(reach/step);k<=Math.floor(reach/step);k++) {
+        const offset=k*step,strength=rail(point,n,offset)-2.1*Math.abs(offset);
+        if(strength<=7 || (best && strength<=best.strength)) continue;
+        const ridge=light(sample(point,n,offset));
+        let edge=offset;
+        for(let z=offset-step;z>=offset-flank;z-=step) {
+          const i=sample(point,n,z);
+          if(!white(i) || light(i)<ridge-42) break;
+          edge=z;
+        }
+        best={t,d:edge-step*.5,strength};
+      }
+      if(best) hits.push(best);
+    }
+    const tolerance=Math.max(1.6,gap*.47);
+    let group=[];
+    for(let i=0;i<hits.length;i++) for(let j=i+1;j<hits.length;j++) {
+      const m=hits[i],r=hits[j];
+      if(r.t-m.t<.34) continue;
+      const slope=(r.d-m.d)/(r.t-m.t),intercept=m.d-slope*m.t;
+      if(Math.max(Math.abs(intercept),Math.abs(intercept+slope))>reach+tolerance) continue;
+      const inliers=hits.filter(k=>Math.abs(k.d-intercept-slope*k.t)<tolerance);
+      if(inliers.length>group.length) group=inliers;
+    }
+    if(group.length<10 || group.at(-1).t-group[0].t<.48) return null;
+    const mt=group.reduce((sum,h)=>sum+h.t,0)/group.length, md=group.reduce((sum,h)=>sum+h.d,0)/group.length;
+    const slope=group.reduce((sum,h)=>sum+(h.t-mt)*(h.d-md),0)/group.reduce((sum,h)=>sum+(h.t-mt)**2,0);
+    const intercept=md-slope*mt;
+    const origin=[p[0]+n[0]*intercept,p[1]+n[1]*intercept],dir=sub(q,p).map((value,k)=>value+n[k]*slope);
+    function intersection(x,y) {
+      const axis=sub(y,x),den=cross(axis,dir);
+      if(Math.abs(den)<.16*Math.hypot(...axis)*Math.hypot(...dir)) return null;
+      const t=cross(sub(origin,x),dir)/den,point=mix(x,y,t);
+      if(t<1.25 || t>4.25) return null;
+      return point[0]>1 && point[0]<frame.width-2 && point[1]>1 && point[1]<frame.height-2 ? point : null;
+    }
+    const aa=intersection(d,a),bb=intersection(c,b);
+    if(!aa || !bb) return null;
+    // At least one adjacent baseline must continue past the purported seam.
+    // An unrelated white line in the background is not enough to widen the table.
+    if(!continuingBaseline(pixels,a,aa,b) && !continuingBaseline(pixels,b,bb,a)) return null;
+    const extended=corners.slice();
+    extended[side]=aa;extended[(side+1)%4]=bb;
+    return surfaceSplit(frame,extended)<0 ? extended : null;
+  }
+
   function trace(frame,mask,allowNeutral) {
     const {width:w,height:h,data}=frame;
     if(w<80 || h<60 || data.length!==w*h*4) return null;
@@ -111,10 +266,9 @@
     // The doubles centre line divides both baselines into equal real lengths.
     // A sleeve can imitate a fourth rail, even with a good net fit. When a clear
     // interior stripe is visible, check its projective location on both halves.
-    function consistentCentre(corners) {
+    function consistentCentre(corners,required=false) {
       const [nl,nr,fr,fl]=corners;
-      const cross=(a,b)=>a[0]*b[1]-a[1]*b[0],diff=(a,b)=>[a[0]-b[0],a[1]-b[1]];
-      const near=diff(nr,nl),far=diff(fr,fl),between=diff(fl,nl),den=cross(near,far);
+      const near=sub(nr,nl),far=sub(fr,fl),between=sub(fl,nl),den=cross(near,far);
       // The midpoint is the harmonic conjugate of the transverse vanishing
       // point. This form also covers parallel image baselines.
       const n=cross(between,far),f=cross(between,near);
@@ -137,7 +291,7 @@
         }
         if(Math.abs(shift)<.037)middle=Math.max(middle,white);else other=Math.max(other,white);
       }
-      return other<11 || middle>=other*.62;
+      return (!required || middle>=10) && (other<11 || middle>=other*.62);
     }
     // Hough lines may be supported above or below the proposed corners. Check the
     // painted rail itself at evenly spaced points along its finite segment.
@@ -184,7 +338,7 @@
       if(overlap<minSpan || overlap<Math.max(a.span,b.span)*.65) continue;
       // Independently measure both end lines. A net can make a bright horizontal
       // ridge inside the surface, but the sidelines extend beyond it.
-      function endLine(near,reference,level=null) {
+      function endLine(near,reference,level=null,partial=false) {
         let ay=near?a.high:a.low,by=near?b.high:b.low;
         if(level!==null) ay=by=level;
         let ax=xAt(a,ay),bx=xAt(b,by);
@@ -232,7 +386,8 @@
             hits.push([x,edge-inward*.5,strength]);
           }
         }
-        if(hits.length<12) return null;
+        const minHits=partial ? 10 : 12;
+        if(hits.length<minHits) return null;
         let inliers=[];
         for(let i=0;i<hits.length;i++) for(let j=i+1;j<hits.length;j++) {
           const p=hits[i],q=hits[j],delta=q[0]-p[0];
@@ -241,7 +396,7 @@
           const group=hits.filter(z=>Math.abs(z[1]-p[1]-m*(z[0]-p[0]))<=Math.max(1.3,h*.0035));
           if(group.length>inliers.length) inliers=group;
         }
-        if(inliers.length<12 || inliers.at(-1)[0]-inliers[0][0]<(bx-ax)*.53) return null;
+        if(inliers.length<minHits || inliers.at(-1)[0]-inliers[0][0]<(bx-ax)*(partial ? .37 : .53)) return null;
         const xm=inliers.reduce((s,p)=>s+p[0],0)/inliers.length, ym=inliers.reduce((s,p)=>s+p[1],0)/inliers.length;
         let xx=0,xy=0;
         for(const [x,y] of inliers){xx+=(x-xm)**2;xy+=(x-xm)*(y-ym);}
@@ -250,22 +405,29 @@
           const y=(ym+m*(l.c-l.slope*mid-xm))/(1-m*l.slope);
           return [xAt(l,y),y];
         }
-        return {ends:[intersect(a),intersect(b)],support:inliers.length/24};
+        return {ends:[intersect(a),intersect(b)],support:inliers.length/24,partial};
       }
       // A jersey or post can extend one fitted sideline beyond the baseline.
       // Use either visible tip to seed a second straight-line measurement.
-      const near=endLine(true) || endLine(true,null,Math.min(a.high,b.high));
+      const near=endLine(true) || endLine(true,null,Math.min(a.high,b.high)) ||
+        (Math.abs(a.high-b.high)>Math.max(2*rowStep,h*.012) && endLine(true,null,Math.max(a.high,b.high),true));
       const far=near && (endLine(false,near) || endLine(false,null,Math.max(a.low,b.low)));
       if(!near || !far) continue;
       const [nl,nr]=near.ends,[fl,fr]=far.ends;
       const nw=nr[0]-nl[0],fw=fr[0]-fl[0];
-      if(fw<=0 || nw<Math.max(45,w*.12) || nw>fw*5 || nw<fw*1.035) continue;
-      const corners=[nl,nr,fr,fl];
-      if(corners.some(([x,y])=>!(x>1 && x<w-2 && y>1 && y<h-2))) continue;
-      if(!consistentCentre(corners)) continue;
+      if(fw<=0 || nw<Math.max(45,w*.10) || nw>fw*5 || nw<fw*1.035) continue;
+      const candidate=[nl,nr,fr,fl];
+      if(candidate.some(([x,y])=>!(x>1 && x<w-2 && y>1 && y<h-2))) continue;
+      const corners=completePerimeter(frame,candidate);
+      if(!corners || corners[1][0]-corners[0][0]<Math.max(45,w*.12)) continue;
       const marking=markedPerimeter(corners);
-      if(!marking) continue;
-      const rank=(near.support+far.support)*.5*Math.sqrt(nw*overlap)*(1+.3*maskContrast(corners))*marking;
+      // A short baseline or a newly recovered rail can align with a jersey.
+      // Confirm the implied table width against the visible doubles stripe.
+      if(!marking || !consistentCentre(corners,near.partial || corners!==candidate)) continue;
+      // When a baseline is only partially visible, prefer the better finite
+      // stripe fit to a longer Hough run that may continue on clothing.
+      const rank=(near.support+far.support)*.5*Math.sqrt(nw*overlap)*(1+.3*maskContrast(corners))*
+        marking*(near.partial ? .68+.47*marking : 1);
       if(!best || rank>best.rank) best={rank,marking,corners,confidence:.64+.26*Math.min(near.support,far.support)};
     }
     if(best) return {corners:best.corners,confidence:best.confidence,perimeter:true,marking:best.marking};
@@ -420,7 +582,7 @@
     }
     return matched;
   }
-  const api={detect,reference,stillVisible,sameScene,occluded,follow,thumbnail,lookBack};
+  const api={detect,completePerimeter,surfaceSplit,reference,stillVisible,sameScene,occluded,follow,thumbnail,lookBack};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(root) root.RubberVideoTableLines=api;
 })(typeof window!=='undefined'?window:null);
