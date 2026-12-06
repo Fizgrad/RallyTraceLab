@@ -65,3 +65,16 @@ python3 model/ball-tracking/hundred/score.py "$data/sources.csv" captures result
 python3 model/ball-tracking/hundred/score.py "$data/sources.csv" crop-captures crop-results.csv --labels "$data/labels.csv" --crop
 python3 "$data/compare.py" "$data/prior-original.csv" results.csv --split sealed
 ```
+
+## 球桌长宽方向复测
+
+在固定参照帧露出四角的 55 个原画幅上，用实际网带、网柱和台面中线独立复核两条端线。原四角的像素坐标和时刻沿用发布时的参照。5 个视频的端线标签重新判读，以本节的方向表为准。裁剪后有 54 个输入仍保留全部四角。比较版为 `fd318a6`，新旧版均使用默认 BallNet 与 TableNet 上传录像。先按上述像素容差核验台面形状，再判断是否互换了 2.74 m 与 1.525 m 的边。两端交换只改变哪方是近端，因此仍计为轴正确。[端线复核](table-directions.csv) · [逐片方向与相机结果](table-direction-check.csv) · [国际乒联场地规格](https://documents.ittf.sport/sites/default/files/public/2026-02/2026_Statutes_v1_consolidated_clean.pdf#page=39)
+
+| 画幅 | 正确长宽的度量相机 | 长宽互换的度量相机 | 台面形状错误的度量相机 | 未建立度量相机 |
+| --- | ---: | ---: | ---: | ---: |
+| 原画幅 | 23 → 26 | 4 → 0 | 4 → 3 | 24 → 26 |
+| 中心裁剪 | 20 → 22 | 3 → 0 | 6 → 5 | 25 → 27 |
+
+`short_edge_pair` 以原标注顺序近左、近右、远右、远左编号。`12-34` 表示 1–2 与 3–4 为短边，`23-41` 表示 2–3 与 4–1 为短边。三段原画幅从长宽互换修正为方向正确的度量标定。在正拍 BV17G69BLExf 中，正确球桌方向保留，透视不足时只显示台面和二维球心。裁剪 BV1hEHr6oETR 的长宽也已恢复，角点误差依然超出本次台面容差。
+
+将四份源切片分别顺时针和逆时针转 90° 后再次从 Chrome 上传。八份旋转输入都在参照帧检出正确长宽，其中六份建立了度量相机。其余两份来自同一个远机位，均保留二维标定结果。人工在网带上点击两点也可以确定宽轴。回归同时检验校正是否保留原有球心，及三种算法在中英文页面是否显示各自名称。

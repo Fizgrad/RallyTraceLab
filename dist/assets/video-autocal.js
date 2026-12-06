@@ -10,6 +10,14 @@
   const rotate = (q,k) => q.slice(k).concat(q.slice(0,k));
   const distance = (a,b) => Math.hypot(a[0]-b[0],a[1]-b[1]);
 
+  function parallelEdges(corners,nx,ny) {
+    return corners.flatMap((p,i)=>{
+      const q=corners[(i+1)%4], len=distance(p,q);
+      const x=(p[1]-q[1])/len,y=(q[0]-p[0])/len;
+      return Math.abs(x*nx+y*ny)>.94?[{x,y,k:x*p[0]+y*p[1]}]:[];
+    });
+  }
+
   function ordered(q,width,height) {
     if (!Array.isArray(q) || q.length!==4 || !q.every(p => Array.isArray(p) &&
         p.length===2 && p.every(Number.isFinite) && p[0]>=0 && p[0]<width && p[1]>=0 && p[1]<height)) return null;
@@ -26,7 +34,7 @@
   // In nearly side-on and end-on images both assignments of the short edge
   // can admit convincing pinhole cameras. The physical net runs across the
   // short axis. Look for its projected top band at the known net height.
-  function netEvidence(frame,cal) {
+  function netEvidence(frame,cal,corners) {
     const {width:w,height:h,data}=frame;
     const a=G.project(cal,[0,-P.TABLE.halfWidth,P.TABLE.net]);
     const b=G.project(cal,[0,P.TABLE.halfWidth,P.TABLE.net]);
@@ -34,6 +42,7 @@
     const len=distance(a,b), step=Math.max(.75,Math.max(w,h)/850);
     if (len<16*step) return 0;
     const nx=(a[1]-b[1])/len*step, ny=(b[0]-a[0])/len*step;
+    const rails=parallelEdges(corners,nx/step,ny/step);
     // At a shallow projected angle the net cord can coincide with the painted
     // doubles stripe. Its brightness is then weak evidence for the baseline
     // direction. Measure their normal separation in the image.
@@ -49,7 +58,8 @@
       let sum=0, marked=0, count=0;
       for (let i=0; i<30; i++) {
         const f=.12+.76*i/29,x=a[0]+(b[0]-a[0])*f+nx*off,y=a[1]+(b[1]-a[1])*f+ny*off;
-        if (x<6*step || y<6*step || x>w-1-6*step || y>h-1-6*step) continue;
+        if (x<6*step || y<6*step || x>w-1-6*step || y>h-1-6*step ||
+            rails.some(e=>Math.abs(x*e.x+y*e.y-e.k)<3.5*step)) continue;
         const k=index(x,y),lo=index(x-nx*5,y-ny*5),hi=index(x+nx*5,y+ny*5);
         const ridge=(colourDistance(k,lo)+colourDistance(k,hi)-colourDistance(lo,hi))/2;
         sum+=Math.min(60,ridge);
@@ -160,44 +170,66 @@
     return colours.filter(p=>Math.hypot(p[0]-paint[0],p[1]-paint[1],p[2]-paint[2])<.10).length>=colours.length*.58;
   }
 
-  // Without a focal length the tabletop homography still locates the net on
-  // the table. Estimate a search strip above it from the local pixels per metre.
-  // Only the observed bright cord contributes evidence to the baseline choice.
-  function netBand(frame,q) {
-    const {width,height,data}=frame;
-    const delta=(a,b)=>[a[0]-b[0],a[1]-b[1]], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
-    const xAxis=delta(q[1],q[2]),yAxis=delta(q[3],q[2]);
-    const warp=delta(delta(q[0],q[1]),delta(q[3],q[2]));
-    const det=cross(xAxis,yAxis);
-    if(Math.abs(det)<1) return 0;
-    const gu=cross(warp,yAxis)/det,gv=cross(xAxis,warp)/det;
-    function project(u,v,axis) {
-      return (q[0][axis]+u*(q[1][axis]*(1+gu)-q[0][axis])+v*(q[3][axis]*(1+gv)-q[0][axis]))/(1+gu*u+gv*v);
-    }
-    const probes=Array.from({length:32},(_,i)=>{
-      const u=(i+1)/33,x=project(u,.5,0),y=project(u,.5,1);
-      const du=(project(u+.001,.5,0)-x)/(.002*P.TABLE.halfWidth);
-      const dv=(project(u,.501,0)-x)/(.002*P.TABLE.halfLength);
-      return {x,y,rise:Math.hypot(du,dv)*P.TABLE.net};
-    });
-    if(!probes.every(p=>Number.isFinite(p.rise)&&p.rise>=3)) return 0;
-    const grey=(x,y)=>{const k=4*(y*width+x);return Math.min(data[k],data[k+1],data[k+2]);};
-    const flank=Math.max(2,Math.round(height/165));
-    let best=0;
-    for(let scale=.70;scale<=1.24;scale+=.045) for(let roll=-.12;roll<.13;roll+=.04) {
-      let score=0,hit=0;
-      const sections=[0,0,0,0];
-      for(let i=0;i<probes.length;i++) {
-        const p=probes[i],x=Math.round(p.x),y=Math.round(p.y-p.rise*(scale+roll*(i/31-.5)));
-        if(x<0 || x>=width || y-flank<0 || y+flank>=height) continue;
-        const upper=grey(x,y-flank),lower=grey(x,y+flank),band=grey(x,y);
-        const strength=Math.min(70,band-lower,.45*(2*band-upper-lower));
-        if(strength>14 && band>105) {score+=strength;hit++;sections[i>>3]++;}
+  // The doubles stripe runs end to end on the tabletop. The cord spans the
+  // other axis above it. Sample both lines using the plane homography.
+  function marking(frame,corners,plane,raised) {
+    const {width:w,height:h,data}=frame, px=Math.max(.75,Math.max(w,h)/960);
+    const flat={plane}, {halfLength:L,halfWidth:W,net}=P.TABLE;
+    const point=t=>raised?[0,t*W,0]:[t*L,0,0];
+    const ends=[-1,1].map(t=>G.project(flat,point(t)));
+    if(ends.some(p=>!p)) return null;
+    const [a,b]=ends, len=distance(a,b);
+    if(len<22*px) return null;
+    const nx=(a[1]-b[1])/len, ny=(b[0]-a[0])/len;
+    const rise=net*Math.max(...[[.1,0,0],[0,.1,0]].map(p=>
+      distance(G.project(flat,p),G.project(flat,p.map(v=>-v)))/.2));
+    const widths=[-W,W].map(y=>G.project(flat,[0,y,0]));
+    const across=Math.abs(nx*(widths[1][0]-widths[0][0])+ny*(widths[1][1]-widths[0][1]));
+    const reach=raised?1.29*rise:Math.min(7*px,.14*across);
+    const clear=raised?Math.max(2.5*px,.26*rise):0;
+    const flank=Math.max(2*px,raised?.17*rise:2*px);
+    const parallel=raised?parallelEdges(corners,nx,ny):[];
+    const sample=t=>{
+      const [x,y,z]=point(t), uv=G.project(flat,[x,y,z]);
+      const slope=1/(1+plane.h[6]*x+plane.h[7]*y);
+      return {x:uv[0],y:uv[1],slope};
+    };
+    const samples=Array.from({length:32},(_,i)=>sample((i+.5)/16*.88-.88));
+    const light=(x,y)=>{
+      const i=4*(Math.round(y)*w+Math.round(x));
+      return Math.min(data[i],data[i+1],data[i+2]);
+    };
+    let result=null;
+    const step=Math.max(.65*px,reach/44);
+    for(let k=-Math.floor(reach/step);k<=Math.floor(reach/step);k++) {
+      const offset=k*step;
+      if(Math.abs(offset)<clear) continue;
+      const sections=[0,0,0,0];let strength=0;
+      for(let i=0;i<samples.length;i++) {
+        if(!raised && (i===15 || i===16)) continue;
+        const p=samples[i], x=p.x+nx*offset*p.slope,y=p.y+ny*offset*p.slope;
+        // The outer edge estimate can include the apron below the true stripe.
+        // A parallel ridge close to that edge cannot independently be the net.
+        if(x<flank || y<flank || x>=w-1-flank || y>=h-1-flank ||
+           parallel.some(e=>Math.abs(x*e.x+y*e.y-e.k)<Math.max(2.8*px,.42*rise))) continue;
+        const peak=light(x,y), lower=light(x-nx*flank,y-ny*flank), upper=light(x+nx*flank,y+ny*flank);
+        const contrast=peak-Math.max(lower,upper);
+        if(peak>=78 && contrast>=13) {
+          strength+=Math.min(1,contrast/45);sections[i>>3]++;
+        }
       }
-      if(hit>=21 && Math.min(...sections)>=3 && score/32>=31)
-        best=Math.max(best,score/(32*70));
+      const hits=sections.reduce((a,b)=>a+b,0);
+      if(raised ? hits<18 || Math.min(...sections)<2 : hits<13 || sections[0]+sections[1]<5 || sections[2]+sections[3]<5)
+        continue;
+      const score=(.55*hits+.45*strength)/32*(raised?1:Math.min(1,len/(100*px)));
+      if(!result || score>result.score) result={score,offset};
     }
-    return best;
+    if(!result) return null;
+    const line=[-1,1].map(t=>{
+      const p=sample(t), d=result.offset*p.slope;
+      return [p.x+nx*d,p.y+ny*d];
+    });
+    return {score:result.score,line};
   }
 
   // A shirt or side curtain joined to a colour mask can produce a quadrilateral
@@ -232,16 +264,20 @@
     if (!q || !Number.isFinite(t) || !(width>0 && height>0)) return null;
     if(!detection.perimeter && !coherentPaint(frame,q)) return null;
     function measure(corners) {
-      const cornerError=[],bandEvidence=[];
+      const cornerError=[],bandEvidence=[],stripeEvidence=[],tapes=[];
       const evidence=[0,1].map(k=>{
         const q=rotate(corners,k),cal=G.calibrate(q,frame.width,frame.height);
         cornerError.push(cal.camera ? cal.camera.rmsPx/Math.max(frame.width,frame.height) : null);
-        const band=detection.perimeter ? netBand(frame,q) : 0;
-        bandEvidence.push(band);
-        return Math.max(band,cal.camera ? netEvidence(frame,cal) : 0);
+        const stripe=cal.plane && marking(frame,q,cal.plane,false);
+        const tape=cal.plane && detection.perimeter && marking(frame,q,cal.plane,true);
+        stripeEvidence.push(stripe?.score ?? 0);
+        bandEvidence.push(tape?.score ?? 0);
+        tapes.push(tape ? tape.line.map(([u,v])=>[u*width/frame.width,v*height/frame.height]) : null);
+        return Math.max(tape?.score ?? 0,cal.camera ? netEvidence(frame,cal,q) : 0);
       });
       return {t,corners:corners.map(([u,v])=>[u*width/frame.width,v*height/frame.height]),
-        confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,bandEvidence,cornerError};
+        confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,bandEvidence,
+        stripeEvidence,tapes,cornerError};
     }
     const original=measure(q);
     // A measured four-line perimeter already supplies the outside of the markings.
@@ -265,6 +301,25 @@
     return flip ? rotate(q,2) : q;
   }
 
+  const swapAxes=corners=>chooseEnd(rotate(corners,1));
+
+  // The tape line and both end lines share the same vanishing point, including
+  // when it is at infinity. Use that direction even if focal length is weak.
+  function fromMarkedTape(corners,width,height,options) {
+    if(corners.length!==4) return null;
+    const [a,b]=options.netLine, mid=a.map((v,i)=>(v+b[i])/2);
+    const dx=b[0]-a[0],dy=b[1]-a[1];
+    const fits=[corners,swapAxes(corners)].map(q=>{
+      const cal=G.calibrate(q,width,height,options);
+      if(!cal.plane) return {corners:q,cal,error:Infinity};
+      const {h,size}=cal.plane;
+      const x=size*h[1]+h[7]*(width/2-mid[0]), y=size*h[4]+h[7]*(height/2-mid[1]);
+      const error=Math.abs(dx*y-dy*x)/(Math.hypot(dx,dy)*Math.hypot(x,y));
+      return {corners:q,cal,error};
+    }).sort((a,b)=>a.error-b.error);
+    return fits[0].error<.24 && fits[1].error-fits[0].error>.20 ? fits[0] : null;
+  }
+
   function align(reference,q) {
     let best;
     for(let shift=0;shift<4;shift++) {
@@ -275,7 +330,18 @@
     return best;
   }
 
-  function select(proposals,width,height) {
+  function commonTape(measurements,scale) {
+    const candidates=measurements.filter(p=>p.score>=.52 && p.line);
+    for(const {line:ref} of candidates) {
+      const consistent=candidates.map(({line})=>distance(line[0],ref[0])>distance(line[1],ref[0]) ? line.slice().reverse() : line)
+        .filter(line=>line.every((p,i)=>distance(p,ref[i])<=Math.max(3,.008*scale)));
+      if(consistent.length>=2)
+        return ref.map((_,i)=>[0,1].map(k=>median(consistent.map(line=>line[i][k]))));
+    }
+    return null;
+  }
+
+  function select(proposals,width,height,{preview=false}={}) {
     const base={ok:false,reason:'no-table',corners:[],cal:null,t:null,firstT:null,lastT:null,support:0};
     if(!Array.isArray(proposals) || !Number.isFinite(width) || !Number.isFinite(height) || !(width>0 && height>0)) return base;
     let samples=[];
@@ -288,7 +354,7 @@
     // Distractors can recur throughout a shot (e.g. a blue advertisement).
     // Exclude them from consensus when a playable table has visual support.
     const verified=samples.filter(p=>p.netEvidence && Math.max(...p.netEvidence)>=.32);
-    if(verified.length) samples=verified;
+    if(verified.length>1) samples=verified;
     const scale=Math.max(width,height);
     // Build consensus about the same physical corners irrespective of detector
     // numbering. The maximum error prevents averaging an occluded far corner
@@ -297,7 +363,7 @@
       return samples.map(p=>({...align(anchor.q,p.q),sample:p}))
         .filter(m=>m.rms<=scale*.014 && m.max<=scale*.030);
     }
-    const candidates=samples.map(neighborhood).sort((a,b)=>b.length-a.length ||
+    const candidates=(verified.length?verified:samples).map(neighborhood).sort((a,b)=>b.length-a.length ||
       median(a.map(m=>m.rms))-median(b.map(m=>m.rms)));
     const group=candidates[0], support=group.length;
     const members=new Set(group.map(m=>m.sample));
@@ -313,7 +379,7 @@
     const pending=(reason, corners=consensus, plane=null)=>({...base,...timing,reason,corners,
       cal:plane ? {ok:true,reason,plane,camera:null} : null});
     if (other) return pending('camera-change');
-    if (support<2) return pending('single-frame');
+    if (support<2 && !preview) return pending('single-frame');
     const confidence=median(group.map(m=>m.sample.confidence));
     const fits=[0,1].map(axis=>{
       // A partially occluded far edge can recur in several frames. Combine
@@ -327,16 +393,42 @@
         [0,1].map(j=>median(sharp.map(m=>m.q[i][j])))) : consensus;
       const corners=chooseEnd(rotate(q,axis));
       const cal=G.calibrate(corners,width,height);
-      const bands=group.map(m=>m.sample.bandEvidence?.[(axis+m.shift)%2]).filter(Number.isFinite);
+      const sampleIndex=m=>(axis+m.shift)%2;
+      const tape=group.map(m=>({score:m.sample.bandEvidence?.[sampleIndex(m)] ?? 0,line:m.sample.tapes?.[sampleIndex(m)]}));
+      const stripe=group.map(m=>m.sample.stripeEvidence?.[sampleIndex(m)] ?? 0);
       // A short-axis swap changes which predicted net was tested on each frame.
-      const evidence=group.map(m=>m.sample.netEvidence?.[(axis+m.shift)%2]).filter(Number.isFinite);
+      const evidence=group.map(m=>m.sample.netEvidence?.[sampleIndex(m)]).filter(Number.isFinite);
       const net=evidence.length?median(evidence):null;
-      return {corners,cal,net,band:bands.length>=2 ? median(bands) : 0};
+      return {corners,cal,net,tape,band:median(tape.map(p=>p.score)),stripe:median(stripe)};
     });
+    function strong(field,threshold,margin) {
+      return fits.find((f,i)=>f[field]>=threshold && f[field]-fits[1-i][field]>=margin);
+    }
+    // Decide which physical edge is the width before considering depth. A
+    // plausible focal length for the swapped rectangle cannot overrule the
+    // actual elevated cord or a clear painted longitudinal stripe.
+    const band=strong('band',.53,.23), stripe=strong('stripe',.60,.27);
+    // A net along the ground can look like the painted stripe on a small
+    // table image. Require more continuous paint when the opposite camera
+    // hypothesis also projects onto a visible net.
+    const contestedStripe=stripe && fits.some(f=>f!==stripe && f.net>=.35 && f.net-(stripe.net ?? 0)>=.17);
+    const oriented=band || (stripe && (!contestedStripe || stripe.stripe>=.78) ? stripe : null);
+    if(oriented) {
+      let cal=oriented.cal;
+      if(!cal.camera && band) {
+        const netLine=commonTape(band.tape,scale);
+        if(netLine) cal=G.calibrate(band.corners,width,height,{netLine});
+      }
+      if(!cal.camera)
+        return pending(oriented.cal.reason || 'weak-perspective',oriented.corners,oriented.cal.plane);
+      if(band || oriented.net>=.16 || group.filter(m=>m.sample.perimeter).length>=2)
+        return {...timing,ok:true,reason:null,corners:oriented.corners,cal};
+      return pending('weak-table',oriented.corners);
+    }
     const possible=fits.filter(f=>f.cal.camera);
     if(!possible.length) {
       const choice=fits[1].band>fits[0].band ? fits[1] : fits[0];
-      return pending(choice.cal.reason || 'camera-mismatch',choice.corners,choice.cal.plane);
+      return pending(choice.cal.plane ? 'ambiguous-baseline' : 'camera-mismatch',choice.corners,choice.cal.plane);
     }
     possible.sort((a,b)=>(b.net ?? 0)-(a.net ?? 0));
     const best=possible[0],otherFit=possible[1];
@@ -350,7 +442,7 @@
     return {...timing,ok:true,reason:null,corners:best.corners,cal:best.cal};
   }
 
-  const api={observe,select};
+  const api={observe,select,swapAxes,fromMarkedTape};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(global) global.RubberVideoAutoCal=api;
 })(typeof window!=='undefined'?window:null);

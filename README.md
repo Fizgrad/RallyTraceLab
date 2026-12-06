@@ -18,7 +18,11 @@ After the last stroke, the rally follows the ball through floor bounces, sliding
 
 Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. A clear 40 mm ball outline or a tabletop contact can constrain depth. Metric accuracy depends on the camera calibration and which constraints are visible. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video) · [200-source browser validation](model/ball-tracking/two-hundred/validation.md)
 
+视频标定结合球网和台面中线判断长宽，适用于正拍与侧拍。原片叠加的橙线应沿球员身后的两条短边，橙色虚线显示球网的模型投影。方向不对时，在「手动校正与选段」内点「交换球桌长宽方向」，也可在同一帧的球网上沿标两点。重新标定会保留原有球心观测。
+
 在「跳到球路」里选择一段。「将本段导入单球实验」用这段重建的来球试打，可以在「来球」页改变击球时刻和接球技术，也可以调整拍面、挥速和套胶，再算回球。「将本镜头导入双人回合」带入同一机位的各段球路、原片时间和接触事件，缺少观测的区间保留空缺。选段中有可接球的位置时，点击「模拟接球」可从该处的球速和自旋接着打一个模拟回合。导入保留轨迹的拟合等级和旋转估计状态。原片下方的速度选择器可按 0.25× 到 2× 同步播放视频及三维预览。
+
+Use the orange short edges and dashed net projection to check orientation in end-on and side-on footage. In **Manual corrections and intervals**, swap table length and width or mark two points on the top of the net. Both actions keep the detected ball centres.
 
 Select a flight to use its reconstructed incoming state in the single-shot lab or open the flights from the same camera shot in rallies. Change the contact time, receiving stroke or rubber in the single-shot lab. In rallies, choose a return strategy at an available receiving position to simulate subsequent shots. Imported data retain their fit quality and spin ambiguity. The video speed selector plays the source and its 3D replay together from 0.25× to 2×.
 

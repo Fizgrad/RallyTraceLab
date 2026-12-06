@@ -7,14 +7,15 @@ const geometry=require('../dist/assets/video-geometry.js');
 const width=960,height=540;
 const world=[[-1.37,.7625,0],[-1.37,-.7625,0],[1.37,-.7625,0],[1.37,.7625,0]];
 const rotate=(q,k)=>q.slice(k).concat(q.slice(0,k));
-function view(eye) {
+function view(eye,roll=0) {
   const unit=v=>v.map(q=>q/Math.hypot(...v));
   const dot=(v,w)=>v.reduce((a,b,i)=>a+b*w[i],0);
   const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   const forward=unit(eye.map(n=>-n)),right=unit(cross(forward,[0,0,1])),down=cross(forward,right);
   function project(p) {
     const v=p.map((q,i)=>q-eye[i]),z=dot(v,forward);
-    return [width/2+790*dot(v,right)/z,height/2+790*dot(v,down)/z];
+    const x=790*dot(v,right)/z,y=790*dot(v,down)/z;
+    return [width/2+x*Math.cos(roll)-y*Math.sin(roll),height/2+x*Math.sin(roll)+y*Math.cos(roll)];
   }
   return {corners:world.map(project),project};
 }
@@ -93,6 +94,52 @@ test('a visible doubles centre line is distinguished from the elevated net in an
   assert.ok(found.ok,found.reason);
   for(let i=0;i<4;i++) assert.ok(Math.hypot(...found.corners[i].map((v,j)=>v-cam.corners[i][j]))<1e-6);
 });
+
+test('near-symmetric sidelines do not turn the painted doubles stripe into a net',()=>{
+  const cam=view([.06,-7,2.2]),frame=renderNet(cam,false,true);
+  const a=cam.project([-1.37,0,0]),b=cam.project([1.37,0,0]),dx=b[0]-a[0],dy=b[1]-a[1];
+  for(let x=Math.ceil(a[0]);x<b[0];x++){
+    const y=Math.round(a[1]+(x-a[0])*dy/dx);
+    for(const offset of [-1,0,1])frame.data.set([232,234,235,255],4*((y+offset)*width+x));
+  }
+  const samples=[0,.1,.2].map(t=>auto.observe(frame,
+    {corners:rotate(cam.corners,1),confidence:.84,perimeter:true},t,width,height));
+  const found=auto.select(samples,width,height);
+  assert.ok(found.ok,found.reason);
+  assert.ok(Math.abs(found.cal.camera.focalPx-790)<.01);
+  const mid=geometry.project(found.cal,[0,0,0]),x=geometry.project(found.cal,[1,0,0]);
+  assert.ok(Math.abs(x[0]-mid[0])>100 && Math.abs(x[1]-mid[1])<2);
+});
+
+test('a partially visible stripe does not outweigh a separately observed net across the other axis',()=>{
+  const samples=[0,.08,.16].map(t=>({...row(t,side.corners),perimeter:true,
+    netEvidence:[.55,.03],stripeEvidence:[0,.67]}));
+  const result=auto.select(samples,width,height);
+  assert.ok(result.ok,result.reason);
+  assert.ok(Math.abs(result.cal.camera.focalPx-790)<.01);
+});
+
+for(const [name,eye] of [['side',[-.07,-6,1.8]],['end',[-6,.04,1.8]]]) {
+  test('the '+name+'-on net determines the table axes after a quarter-turn of the image',()=>{
+    const cam=view(eye,Math.PI/2),frame=renderNet(cam,true,true);
+    const samples=[0,.12,.24].map((t,i)=>auto.observe(frame,
+      {corners:rotate(cam.corners,i),confidence:.84,perimeter:true},t,width,height));
+    const found=auto.select(samples,width,height);
+    assert.ok(found.ok,found.reason);
+    const actual=geometry.project(found.cal,[0,.7625,.1525]);
+    assert.ok(Math.min(...[-.7625,.7625].map(y=>Math.hypot(...cam.project([0,y,.1525]).map((p,i)=>p-actual[i]))))<.1);
+  });
+
+  test('two manual tape clicks restore the physical widths in the '+name+'-on view',()=>{
+    const cam=view(eye),swapped=rotate(cam.corners,1);
+    const netLine=[.58,-.35].map(y=>cam.project([0,y,.1525]));
+    const result=auto.fromMarkedTape(swapped,width,height,{netLine});
+    assert.ok(result?.cal.camera,result?.cal.reason);
+    assert.ok(Math.abs(result.cal.camera.focalPx-790)<.01);
+    const end=geometry.project(result.cal,[1.37,0,0]);
+    assert.ok(Math.min(...[-1.37,1.37].map(x=>Math.hypot(...cam.project([x,0,0]).map((p,i)=>p-end[i]))))<.01);
+  });
+}
 
 test('a featureless quadrilateral fails automatic verification and a top-down plane does not gain fake depth',()=>{
   const frame=renderNet(slant,false),samples=[0,.1].map(t=>auto.observe(frame,

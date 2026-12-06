@@ -247,7 +247,7 @@
   </section>
   <section id="video-workspace" data-analysis="idle" hidden aria-labelledby="vid-heading">
     <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动识别球台、跟踪乒乓球并重建飞行轨迹。</p></div>
-      <div class="vid-tools"><label for="vid-detector">识别方式</label><select id="vid-detector"><option value="ai" selected>AI 辅助识别</option><option value="ai-original">AI 辅助识别（原版球心网络）</option><option value="classic">常规识别</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
+      <div class="vid-tools"><label for="vid-detector">识别算法</label><select id="vid-detector"><option value="ai" selected>BallNet 双头时序 CNN + TableNet</option><option value="ai-original">BallNet 单头时序 CNN + TableNet</option><option value="classic">帧差与圆斑 + 球台边线与颜色</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
     </div>
     <p class="vid-message" id="vid-message" role="status">选择本地视频即可开始，视频只在本机处理。</p>
     <output id="vid-ai-status" aria-live="polite" hidden></output>
@@ -259,7 +259,7 @@
     <div class="vid-grid">
       <section class="panel vid-source"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-film"/></svg></span>原始画面</h2><output id="vid-name"></output></div>
         <div class="vid-matte"><div id="vid-frame"><div id="vid-layer"><video id="vid-player" playsinline muted preload="auto"></video><canvas id="vid-overlay" aria-label="在原始画面上标记位置"></canvas></div><canvas id="vid-preview" hidden aria-label="正在分析的视频帧"></canvas><span id="vid-empty">等待视频</span></div></div>
-        <div class="vid-caption"><span>绿线为台边，青线连接观测球心。</span> <label><input id="vid-project-model" type="checkbox" checked> 显示模型投影（金线）</label></div><div class="vid-transport"><button id="vid-play" disabled>播放</button><input id="vid-timeline" type="range" min="0" max="1" step="0.001" value="0" aria-label="视频时间" disabled><output id="vid-clock">0.000 s</output></div>
+        <div class="vid-caption"><span>橙线为两条短边，橙色虚线为球网投影。青线连接观测球心。</span> <label><input id="vid-project-model" type="checkbox" checked> 显示模型投影（金线）</label></div><div class="vid-transport"><button id="vid-play" disabled>播放</button><input id="vid-timeline" type="range" min="0" max="1" step="0.001" value="0" aria-label="视频时间" disabled><output id="vid-clock">0.000 s</output></div>
         <div class="vid-under"><label for="vid-rate">回放速度 <select id="vid-rate" disabled><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label><label>跳至（s） <input id="vid-time" type="number" min="0" step="0.001" value="0.000"></label><button id="vid-zoom" aria-pressed="false">局部放大 4×</button></div>
       </section>
       <section class="panel vid-virtual"><div class="panel-head"><h2><span class="section-icon"><svg class="ic"><use href="#i-cube"/></svg></span>三维回放</h2><select id="vid-view" aria-label="球台视角"><option value="perspective">透视</option><option value="top">俯视</option><option value="side">侧视</option></select></div>
@@ -278,9 +278,9 @@
     <details id="vid-editor-panel" class="panel" hidden><summary>观测点编辑</summary><div id="vid-point-editor"></div></details>
     <details id="vid-corrections" class="panel"><summary>手动校正与选段</summary><div class="vid-grid">
       <section class="vid-card"><h2>球台标定</h2>
-        <p>从一名球员的位置面向对手，依次标记近左、近右、远右、远左四个角。1–2 必须是同一条端线。</p>
-        <div class="vid-tools"><button id="vid-find">识别四角</button><button id="vid-corners">手动标四角</button><button id="vid-rotate">切换起始角</button><button id="vid-reverse">反转顺序</button></div>
-        <details><summary>相机参数</summary><div class="vid-tools"><label>已知焦距（原视频 px） <input type="number" id="vid-focal" min="1" step="any" inputmode="decimal"></label><button id="vid-net">标记球网顶部中点</button><button id="vid-net-clear">清除网点</button><button id="vid-new-shot" title="清除已有观测，从当前帧开始标定另一个固定镜头。">清空并开始新镜头</button></div><p>正对端线时，可增加网高中点或输入已标定的像素焦距。固定机位、固定变焦，使用已校正畸变的画面。模型假设像素为正方形，主点位于画面中心。</p></details>
+        <p>画面中的橙线应沿两条短边，与球网同向。手动标四角时，从一端球员的视角依次点击左、右、对面右、对面左。</p>
+        <div class="vid-tools"><button id="vid-find">识别四角</button><button id="vid-corners">手动标四角</button><button id="vid-rotate">交换球桌长宽方向</button><button id="vid-reverse">反转顺序</button><button id="vid-net-line">标记球网上沿</button></div>
+        <details><summary>相机参数</summary><div class="vid-tools"><label>已知焦距（原视频 px） <input type="number" id="vid-focal" min="1" step="any" inputmode="decimal"></label><button id="vid-net">标记球网顶部中点</button><button id="vid-net-clear">清除球网标记</button><button id="vid-new-shot" title="清除已有观测，从当前帧开始标定另一个固定镜头。">清空并开始新镜头</button></div><p>固定机位和变焦。透视较弱时，可标记球网上沿或输入已知焦距。模型假设像素为正方形，主点位于画面中心。</p></details>
         <div class="vid-tools"><button id="vid-confirm" class="vid-primary">确认标定</button><output id="vid-cal"></output></div>
       </section>
       <section class="vid-card"><h2>球跟踪</h2>

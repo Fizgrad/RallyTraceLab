@@ -89,12 +89,8 @@
   // Refit the rigid camera directly against measured image points. A homography
   // passes exactly through all four clicks, and converting that noisy homography
   // to a rotation alone can amplify one-pixel errors on a distant edge.
-  function refineCamera(initial,refs,pixels,known) {
+  function refineCamera(initial,residual,known) {
     const dims=known ? 6 : 7;
-    const residual=camera=>refs.flatMap((p,i)=>{
-      const q=cameraProjection(camera,p);
-      return q ? minus(q,pixels[i]) : [1e6,1e6];
-    });
     const squared=r=>r.reduce((sum,x)=>sum+x*x,0);
     function move(camera,delta) {
       const omega=delta.slice(0,3), angle=length(omega);
@@ -169,16 +165,32 @@
       if (!point2(options.netTop)) return fail('camera-mismatch');
       refs.push([0,0,net]); pixels.push(options.netTop);
     }
-    // Fit f using the two metric constraints on the plane axes (orthogonality,
-    // equal length), measured after projection in pixels. The optional off-plane
-    // net observation adds an independent constraint. Search in log focal length.
-    const residuals = logF => {
-      const camera=makeCamera(plane,Math.exp(logF));
-      return refs.flatMap((p,i)=>{
+    let tape=null;
+    if (options.netLine!=null) {
+      const line=options.netLine;
+      if(!Array.isArray(line) || line.length!==2 || !line.every(point2)) return fail('camera-mismatch');
+      const [a,b]=line, dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+      if(len<5) return fail('camera-mismatch');
+      tape={a,n:[-dy/len,dx/len]};
+    }
+    const netEnds=[[0,W,net],[0,-W,net]];
+    function residual(camera) {
+      const points=refs.flatMap((p,i)=>{
         const uv=cameraProjection(camera,p);
         return uv ? minus(uv,pixels[i]) : [1e6,1e6];
       });
-    };
+      if(!tape) return points;
+      // The two clicks can be anywhere along the cord. Only use distance to
+      // its image line, since neither click identifies a particular world point.
+      return points.concat(netEnds.map(p=>{
+        const uv=cameraProjection(camera,p);
+        return uv ? (uv[0]-tape.a[0])*tape.n[0]+(uv[1]-tape.a[1])*tape.n[1] : 1e6;
+      }));
+    }
+    // Fit f using the two metric constraints on the plane axes (orthogonality,
+    // equal length), measured after projection in pixels. The optional off-plane
+    // net observation adds an independent constraint. Search in log focal length.
+    const residuals = logF => residual(makeCamera(plane,Math.exp(logF)));
     const cost=logF=>residuals(logF).reduce((s,r)=>s+r*r,0);
     let logF, focalSource;
     const known=options.focalPx!=null;
@@ -202,13 +214,11 @@
       logF=(a+b)/2;
       const sensitivity=distance(residuals(logF-.02),residuals(logF+.02))/.04;
       if(sensitivity<1e-3) return fail('weak-perspective');
-      focalSource=options.netTop?'table-and-net':'table';
+      focalSource=options.netTop || tape ? 'table-and-net' : 'table';
     }
-    const {camera,focalRelativeSigma}=refineCamera(makeCamera(plane,Math.exp(logF)),refs,pixels,known);
-    const errs=refs.map((p,i)=>{
-      const uv=cameraProjection(camera,p);
-      return uv ? distance(uv,pixels[i]) : Infinity;
-    });
+    const {camera,focalRelativeSigma}=refineCamera(makeCamera(plane,Math.exp(logF)),residual,known);
+    const errors=residual(camera);
+    const errs=refs.map((_,i)=>Math.hypot(errors[2*i],errors[2*i+1])).concat(errors.slice(2*refs.length).map(Math.abs));
     camera.rmsPx=Math.sqrt(errs.reduce((s,r)=>s+r*r,0)/errs.length);
     if(camera.center[2]<=0 || Math.max(...errs)>Math.max(4, size*.0045))
       return fail('camera-mismatch');

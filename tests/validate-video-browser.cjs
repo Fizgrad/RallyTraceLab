@@ -83,6 +83,33 @@ async function exercisePage() {
       points:parseInt(get('count').textContent,10),speed:parseFloat(get('speed').textContent),
       xyz:get('xyz').textContent.split('/').map(Number),rms:parseFloat(get('error').textContent)};
   }
+  async function checkTableDirection(camera,points) {
+    const geometry=window.RubberVideoGeometry,autocal=window.RubberVideoAutoCal;
+    get('corrections').open=true;
+    const overlay=get('overlay');
+    const tape=[-.6,.6].map(y=>geometry.project(camera.cal,[0,y,.1525]));
+    const original=autocal.fromMarkedTape;
+    let marked;
+    autocal.fromMarkedTape=(...args)=>(marked=original(...args));
+    try {
+      get('rotate').click();
+      if(parseInt(get('count').textContent,10)!==points || studio.dataset.analysis==='scanning')
+        throw Error('Changing the table orientation must preserve the tracked ball centres');
+      get('net-line').click();
+      const bounds=overlay.getBoundingClientRect();
+      for(const [u,v] of tape)overlay.dispatchEvent(new MouseEvent('click',{
+        clientX:bounds.x+bounds.width*u/overlay.width,clientY:bounds.y+bounds.height*v/overlay.height
+      }));
+      if(!marked?.cal.camera) throw Error('Two net clicks must recover the short edges: '+get('message').textContent);
+      await wait(()=>get('cal').textContent.includes('RMS') && studio.dataset.analysis==='complete','Recalculate flight after marking the net');
+      const fit=await readFit();
+      if(fit.points!==points || Math.abs(fit.xyz[2]-.894)>.08)
+        throw Error('The corrected orientation changed the tracked ball centres or recovered height');
+    } finally {
+      autocal.fromMarkedTape=original;
+      get('corrections').open=false;
+    }
+  }
   async function checkPreviewRates() {
     const player=get('player'), selector=get('rate');
     function changeRate(rate) {selector.value=String(rate);selector.dispatchEvent(new Event('change'));}
@@ -240,6 +267,16 @@ async function exercisePage() {
     const selector=get('detector'), initial=await requests();
     if(selector.value!=='ai' || initial.model || initial.table || initial.wasm)
       throw Error('A fresh workspace should select AI and wait for a video before loading it');
+    if([...selector.options].map(o=>o.textContent).join('|')!==
+        'BallNet 双头时序 CNN + TableNet|BallNet 单头时序 CNN + TableNet|帧差与圆斑 + 球台边线与颜色')
+      throw Error('The selector should identify all three algorithms in Chinese');
+    let camera;
+    const select=window.RubberVideoAutoCal.select;
+    window.RubberVideoAutoCal.select=(...args)=>{
+      const result=select(...args);
+      if(result.ok) camera=result;
+      return result;
+    };
     const partition=window.RubberVideoShots.partition;
     let partitionChecks=0;
     window.RubberVideoShots.partition=(probes,...args)=>{
@@ -310,6 +347,7 @@ async function exercisePage() {
     const file=await readFit();
     if(get('rate').value!=='0.5' || get('player').playbackRate!==.5)
       throw Error('Loading the next video lost the selected preview speed');
+    await checkTableDirection(camera,file.points);
     await checkSingleImport(file);
     const editedPoints=await checkPointEdits();
     await checkFailedFit(file.points,splitIntoThreeFlights);
@@ -318,8 +356,14 @@ async function exercisePage() {
     document.getElementById('language-switch').click();
     if(!get('rate').labels[0].textContent.includes('Playback speed')) throw Error('Missing English preview speed label');
     const flights=get('fit').textContent, ai=await checkAI(defaultLoads);
+    const algorithms=[...selector.options].map(o=>o.textContent);
+    selector.value='ai-original';
+    selector.dispatchEvent(new Event('change',{bubbles:true}));
+    await wait(()=>['complete','partial'].includes(studio.dataset.analysis),'Single-head BallNet finishes');
+    if(!(await requests()).original || status.dataset.mode!=='ai' || status.dataset.table!=='ai')
+      throw Error('Selecting the single-head model must request its own weights');
     if(!partitionChecks) throw Error('No calibration probe timestamps were checked');
-    const result={demo,file,editedPoints,ai,english:link.textContent,flights,englishAI:get('detector').selectedOptions[0].textContent};
+    const result={demo,file,editedPoints,ai,english:link.textContent,flights,algorithms};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }
 }
@@ -360,7 +404,7 @@ async function main(playbackOnly=false) {
   const dist=path.resolve(__dirname,'../dist'),profile=await mkdtemp(path.join(os.tmpdir(),'rtl-video-'));
   let finish,fail;
   const result=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
-  const aiRequests={model:0,table:0,wasm:0,blocked:0,blockedTable:0};
+  const aiRequests={model:0,original:0,table:0,wasm:0,blocked:0,blockedTable:0};
   let blockBall=false,blockTable=false;
   const server=http.createServer(async(req,res)=>{
     try {
@@ -381,6 +425,7 @@ async function main(playbackOnly=false) {
         if(blockBall) {aiRequests.blocked++;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
         aiRequests.model++;
       }
+      if(uri.endsWith('/ballnet-original.onnx')) aiRequests.original++;
       if(uri.endsWith('/tablenet.onnx')) {
         if(blockTable) {aiRequests.blockedTable++;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
         aiRequests.table++;
@@ -420,7 +465,8 @@ async function main(playbackOnly=false) {
     }
     assert.equal(r.file.name,'training-clip.mp4');
     assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 physics fit');
-    assert.match(r.englishAI,/AI/i);
+    assert.deepEqual(r.algorithms,['Dual-head temporal BallNet + TableNet','Single-head temporal BallNet + TableNet',
+      'Frame differencing + table edges/colour']);
     for(const fit of [r.demo,r.file]) {
       assert.match(fit.focal,/f = 11[0-9]{2} px/);
       assert.ok(fit.points>=15,JSON.stringify(fit));

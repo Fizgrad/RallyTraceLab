@@ -46,6 +46,23 @@ test('locates the baselines in sideline footage and rejects dominant blue or emp
   assert.equal(detectTable({width:20,height:20,data:[]}),null);
 });
 
+test('a quarter-turned perimeter is returned in the original portrait pixels',()=>{
+  const upright=court(nearView,[32,91,142]);
+  for(const clockwise of [true,false]){
+    const frame=image(upright.height,upright.width,(x,y)=>{
+      const u=clockwise?y:upright.width-1-y, v=clockwise?upright.height-1-x:x;
+      const i=4*(v*upright.width+u);
+      return upright.data.slice(i,i+3);
+    });
+    const found=detectTable(frame);
+    assert.ok(found?.perimeter);
+    for(const [u,v] of nearView){
+      const expected=clockwise?[upright.height-1-v,u]:[v,upright.width-1-u];
+      assert.ok(found.corners.some(q=>dist(expected,q)<3),JSON.stringify(found));
+    }
+  }
+});
+
 function lowResMask(inside, value=1) {
   const width=128, height=72;
   const data=Uint8Array.from({length:width*height},(_,j)=>{

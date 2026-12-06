@@ -4,14 +4,16 @@
   const $ = id => document.getElementById('vid-' + id);
   const player = $('player'), overlay = $('overlay'), geometry = window.RubberVideoGeometry;
   const detector = window.RubberVideoDetection;
+  const autocal = window.RubberVideoAutoCal;
   const replay = window.RubberVideoReplay.create($('scene'), view => { $('view').value = view; });
   const number = (x, digits = 2) => x.toFixed(digits);
   const work = document.createElement('canvas'), ctx = work.getContext('2d', {willReadFrequently:true});
   const marks = ['近左角','近右角','远右角','远左角'];
   const reasons = {
     'corners':'请按顺序重新标记四角。',
-    'weak-perspective':'透视太弱，可补标网高中点或输入已知焦距。',
-    'camera-mismatch':'相机与标记不一致，请检查四角顺序、焦距和网点。',
+    'weak-perspective':'透视太弱，可补标球网上沿或输入已知焦距。',
+    'ambiguous-baseline':'球桌长宽方向待确认，可在球网上沿标两点。',
+    'camera-mismatch':'相机与标记不一致，请检查四角顺序、焦距和球网标记。',
     'camera':'请先完成球台与相机标定。',
     'no-physical-flight':'没有找到能避开球台、球网和地面的飞行轨迹。请核对标定、球心和接触帧。',
     'solver-error':'三维求解失败。二维观测已保留，可编辑观测点或重新分析。',
@@ -22,7 +24,7 @@
     'split-flight':'请按击球和落台拆分选段。'
   };
   let sourceRequest = 0, url = '', objectURL = false, ready = false, clock = 0, lastPTS = null, snapshotAvailable = !!window.VideoFrame;
-  let corners = [], netTop = null, cal = null, points = [], fits = [], bounces = [];
+  let corners = [], netTop = null, netLine = null, cal = null, points = [], fits = [], bounces = [];
   let shotStart = 0, shotEnd = Infinity, zoomed = false;
   let mode = '', edge = null, scan = null, rafId = 0, frameCallback = 0, session = 0;
   const workspace=document.getElementById('video-workspace');
@@ -32,7 +34,7 @@
   const flightOptions=new Map();
   function state(value) {workspace.dataset.analysis=value;}
   function emptyShot(start,end) {
-    return {start,end,corners:[],cal:null,netTop:null,focal:'',points:[],fits:[],estimates:[],bounces:[],optical:[],
+    return {start,end,corners:[],cal:null,netTop:null,netLine:null,focal:'',points:[],fits:[],estimates:[],bounces:[],optical:[],
       events:new Map(),paths:[],excluded:new Set(),reason:'',manualCamera:false};
   }
   function lowerBound(list,t) {
@@ -63,8 +65,8 @@
     $('auto').disabled = !editing;
     $('detector').disabled = !!scan;
     $('stop').hidden = !scan;
-    for (const id of ['confirm','rotate','reverse']) $(id).disabled = !editing || corners.length !== 4;
-    $('net-clear').disabled = !editing || !netTop;
+    for (const id of ['confirm','rotate','reverse','net-line']) $(id).disabled = !editing || corners.length !== 4;
+    $('net-clear').disabled = !editing || !(netTop || netLine);
     $('prev').disabled = $('next').disabled = !editing || !points.length;
     for(const id of ['to-single','to-rally','replay-flight','flights']) $(id).disabled=!editing || !flightOptions.size;
   }
@@ -201,12 +203,14 @@
     if(cal?.camera) {
       const label=active?.manualCamera?'已标定':'自动标定';
       $('cal').textContent=label+' · f = '+number(cal.camera.focalPx,0)+' px · RMS '+number(cal.camera.rmsPx)+' px';
-    } else $('cal').textContent=cal?.ok?'仅台面映射':corners.length===4?'请核对四角并确认。':'等待四角';
+    } else $('cal').textContent=corners.length===4 && active?.cameraReason==='ambiguous-baseline'?reasons[active.cameraReason]:
+      cal?.ok?'仅台面映射':corners.length===4?'请核对四角并确认。':'等待四角';
   }
   function showShot(record) {
     const changed=active!==record;
     active=record;
-    ({corners,netTop,cal,points,fits,bounces}=record);
+    if(changed && mode) markMode('');
+    ({corners,netTop,netLine,cal,points,fits,bounces}=record);
     shotStart=record.start;shotEnd=record.end;
     $('focal').value=record.focal;
     if(changed) { $('from').value=number(shotStart,3);$('to').value=number(Math.min(sourceDuration||0,shotEnd),3); }
@@ -224,8 +228,8 @@
     button.hidden=!ready || !!scan || !active || !!active.fits.length;
     if(button.hidden) return;
     if(!cal?.camera) {
-      button.dataset.action=corners.length===4 && active.cameraReason==='weak-perspective'?'net':'corners';
-      button.textContent=button.dataset.action==='net'?'补标网点并重建':'补标台角并重建';
+      button.dataset.action=corners.length===4?'net-line':'corners';
+      button.textContent=button.dataset.action==='net-line'?'按球网上沿校正':'补标台角并重建';
     } else {
       button.dataset.action='bounce';button.textContent='补标一次落台';
     }
@@ -270,7 +274,7 @@
   }
   function fit() {
     if(!active) return;
-    Object.assign(active,{corners,netTop,cal,points,focal:$('focal').value});
+    Object.assign(active,{corners,netTop,netLine,cal,points,focal:$('focal').value});
     reconstruct(active);showShot(active);listFlights();paint();
     if(!scan && ready && ['complete','partial'].includes(workspace.dataset.analysis))
       state(fittedState());
@@ -325,10 +329,13 @@
       if(task.signal.aborted || scan || active!==record || player.currentTime!==time) return;
     }
     result=detector.detectTable(frame,mask);
-    corners=result?result.corners.map(([u,v])=>[u*sx,v*sy]):[];
-    netTop=null; invalidate();
+    const w=player.videoWidth,h=player.videoHeight,probe=autocal.observe(frame,result,player.currentTime,w,h);
+    const proposal=probe && autocal.select([probe],w,h,{preview:true});
+    corners=proposal?.corners?.length?proposal.corners:result?result.corners.map(([u,v])=>[u*sx,v*sy]):[];
+    active.cameraReason=proposal?.reason;
+    netTop=netLine=null;invalidate();
     if(failed) message(result?'AI 球台识别不可用，已使用常规方法识别四角。':'AI 球台识别不可用，请手动标四角。');
-    else message(result?'已识别四角，请核对编号；1–2 应位于同一条端线。':'未找到完整台面，请手动标四角。');
+    else message(result?'已识别四角。请确认橙线沿着球桌的两条短边。':'未找到完整台面，请手动标四角。');
   }
   function selected() {
     // A paused seek can be inside a frame. Prefer its actual presentation timestamp.
@@ -352,11 +359,23 @@
       list.forEach(([u,v],i)=>i?c.lineTo(u,v):c.moveTo(u,v));c.stroke();
     }
     trace(corners.length===4?[...corners,corners[0]]:corners,'#b9f36d',1.6*scale);
+    if(corners.length===4) {
+      trace(corners.slice(0,2),'#ffc165',2.4*scale);
+      trace(corners.slice(2,4),'#ffc165',2.4*scale);
+    }
+    if(cal?.camera) {
+      const {netHalf,net}=window.RubberPhysics.TABLE;
+      const ends=[-netHalf,netHalf].map(y=>geometry.project(cal,[0,y,net]));
+      if(ends.every(Boolean)) {
+        c.save();c.setLineDash([5*scale,3*scale]);trace(ends,'#ffc165',1.6*scale);c.restore();
+      }
+    }
     corners.forEach(([u,v],i)=>{
       dot(u,v,2.1*radius,'#254d35');c.fillStyle='white';c.textAlign='center';
       c.font='bold '+12*scale+'px sans-serif';c.fillText(String(i+1),u,v+4*scale);
     });
     if (netTop) dot(...netTop,radius,'#ffc165');
+    if (netLine) netLine.forEach(p=>dot(...p,radius,'#ffc165'));
     const t=lastPTS ?? clock,span=points.length>180?1:Infinity;
     c.strokeStyle='#60dbddbb';c.lineWidth=1.2*scale;c.beginPath();
     for(const group of active?.paths || []) {
@@ -450,6 +469,7 @@
     if(document.activeElement!==$('time')) $('time').value=number(t,3);
     $('event').disabled=$('delete').disabled=!o || !!scan || !ready || player.seeking;
     for(const id of ['diameter','center','corners','net']) $(id).disabled=!ready || !!scan || player.seeking;
+    $('net-line').disabled=!ready || !!scan || player.seeking || corners.length!==4;
     $('event').value=active?.events.get(o?.t)?.event || o?.event || 'flight';
     write('play',window.RubberI18n.t(player.paused?'播放':'暂停'));
     write('uv',o?number(o.u,1)+' / '+number(o.v,1)+' px':'—');
@@ -582,7 +602,7 @@
     if(objectURL) URL.revokeObjectURL(url);
     url=URL.createObjectURL(blob); sourceBlob=blob;objectURL=true;records=[];active=null;analyzed=0;autoOnLoad=true;
     durationProbe?.abort();durationProbe=null;sourceDuration=0;undoStack=[];redoStack=[];overrides=new Map();$('editor-panel').open=false;
-    corners=[];netTop=null;cal=null;points=[];fits=[];bounces=[];clock=0;lastPTS=null;flightEnd=null;firstPTS=0;
+    corners=[];netTop=netLine=null;cal=null;points=[];fits=[];bounces=[];clock=0;lastPTS=null;flightEnd=null;firstPTS=0;
     state('loading');$('corrections').open=false;$('auto').hidden=true;
     markMode('');zoomTo(null);listFlights();showShot(emptyShot(0,Infinity));replay.setTime(0);
     $('empty').hidden=false;$('name').textContent=label;message('正在打开视频…');
@@ -590,6 +610,7 @@
   }
   function seek(t) {
     cornerProbe?.abort();
+    if(mode==='net-line') edge=null;
     flightEnd=null;player.pause(); clock=Math.max(0,Math.min(sourceDuration,t)); lastPTS=null;
     player.currentTime=clock; paint();
   }
@@ -692,26 +713,35 @@
   };
   $('play').onclick=()=>{markMode(''); if(player.paused) player.play().catch(()=>message('无法播放视频。'));else player.pause();};
   $('find').onclick=detectCorners;
-  $('corners').onclick=()=>{corners=[];netTop=null;markMode('corners');invalidate();message('请点击 '+marks[0]);};
-  $('rotate').onclick=()=>{corners.push(corners.shift());markMode('');invalidate();};
+  $('corners').onclick=()=>{corners=[];netTop=netLine=null;markMode('corners');invalidate();message('请点击 '+marks[0]);};
+  $('rotate').onclick=()=>{corners=autocal.swapAxes(corners);confirmCamera();};
   $('reverse').onclick=()=>{corners=[corners[0],...corners.slice(1).reverse()];markMode('');invalidate();};
   $('net').onclick=()=>{markMode('net');message('请点击球网顶部中央，位于球台中心正上方。');};
-  $('net-clear').onclick=()=>{netTop=null;invalidate();};
+  $('net-clear').onclick=()=>{netTop=netLine=null;markMode('');invalidate();};
   $('focal').oninput=invalidate;
-  $('confirm').onclick=()=>{
+  function confirmCamera(fromTape=false) {
     markMode('');
-    const options={netTop};
+    const options={netTop,netLine};
     if($('focal').value) options.focalPx=$('focal').valueAsNumber;
-    active.manualCamera=true;cal=geometry.calibrate(corners,player.videoWidth,player.videoHeight,options);
+    const w=player.videoWidth,h=player.videoHeight;
+    const marked=fromTape && autocal.fromMarkedTape(corners,w,h,options);
+    if(marked) {corners=marked.corners;cal=marked.cal;}
+    else cal=fromTape?{ok:false,camera:null,reason:'ambiguous-baseline'}:geometry.calibrate(corners,w,h,options);
+    active.manualCamera=true;active.cameraReason=cal.reason;
     const text=cal.camera?'已标定 · f = '+number(cal.camera.focalPx,0)+' px · RMS '+number(cal.camera.rmsPx)+' px':
       (cal.ok?'仅台面映射 · ':'')+(reasons[cal.reason] || '请核对四角并确认。');
     fit();
     message(fits.length?'校正完成，已更新三维球路。':cal.camera?'已更新标定，可补标落台或量取球径。':text);
-  };
+  }
+  $('confirm').onclick=()=>confirmCamera();
+  function markNetLine() {
+    markMode('net-line');message('在同一帧的球网上沿点击两点，尽量拉开距离。');
+  }
+  $('net-line').onclick=markNetLine;
   $('assist').onclick=()=>{
     const task=$('assist').dataset.action;
-    if(task==='corners') {corners=[];netTop=null;invalidate();markMode('assist-corners');message('请点击 '+marks[0]);}
-    if(task==='net') {markMode('assist-net');message('请点击球网顶部中央，位于球台中心正上方。');}
+    if(task==='corners') {corners=[];netTop=netLine=null;invalidate();markMode('assist-corners');message('请点击 '+marks[0]);}
+    if(task==='net-line') markNetLine();
     if(task==='bounce') {markMode('assist-bounce');message('拖到真实落台的那一帧，点击球心即可重新拟合。');}
     $('frame').scrollIntoView({block:'center',behavior:'instant'});
   };
@@ -729,10 +759,14 @@
       if(corners.length<4) message('请点击 '+marks[corners.length]);
       else if(automatic) $('confirm').click();
       else {markMode('');message('请核对四角并确认。');}
-    } else if(mode==='net' || mode==='assist-net') {
-      const automatic=mode==='assist-net';
-      netTop=uv;markMode('');invalidate();
-      if(automatic) $('confirm').click();else message('请核对四角并确认。');
+    } else if(mode==='net') {
+      netTop=uv;netLine=null;markMode('');invalidate();message('请核对四角并确认。');
+    } else if(mode==='net-line') {
+      if(!edge) {edge=uv;paint();message('请点击球网上沿的另一点。');return;}
+      if(Math.hypot(uv[0]-edge[0],uv[1]-edge[1])<Math.max(6,6*overlay.width/r.width)) {
+        message('两个网点太近，请在球网上沿选更远的一点。');return;
+      }
+      netLine=[edge,uv];netTop=null;confirmCamera(true);
     } else {
       const t=lastPTS ?? clock;
       if(t<shotStart-.002 || t>=shotEnd) {message('该帧在当前镜头之外。请从新镜头开始标定。');return;}
@@ -799,7 +833,7 @@
         record.cameraReason=camera.reason;record.cameraTime=camera.t;
         const previous=previousRecords.find(p=>p.manualCamera && p.start<=r.start+.002 && p.end>=r.end-.002);
         if(previous) Object.assign(record,{corners:previous.corners,cal:previous.cal,manualCamera:true,
-          focal:previous.focal,netTop:previous.netTop});
+          focal:previous.focal,netTop:previous.netTop,netLine:previous.netLine,cameraReason:previous.cameraReason});
         record.points=applyOverrides(job.accepted.slice(lowerBound(job.accepted,r.start),lowerBound(job.accepted,r.end)),r.start,r.end);
         await reconstruct(record,job);if(scan!==job) return;
         rebuilt.push(record);
@@ -832,7 +866,7 @@
       message(job.auto?'自动重建完成，可拖动时间轴或回放一段球路。':'选段重建完成。');
     } else if(result==='complete') {
       state('partial');
-      message(!record.cal?.camera ? (record.points.length?
+      message(!record.cal?.camera ? (record.cameraReason==='ambiguous-baseline'?reasons[record.cameraReason]:record.points.length?
         '已跟踪球心。球台标定不足，展开手动校正补标台角或网点。':
         '未识别到可重建的球路，请核对台面和球是否清晰。') :
         record.estimates.length?'右侧玫红虚线为估计球路。选择一段可回放并查看深度依据。':

@@ -246,9 +246,29 @@
     return {corners:orderQuad(corners,frame.width,frame.height),confidence,surfaceMask:true};
   }
 
+  function turnedPerimeter(frame) {
+    const {width:w,height:h,data}=frame;
+    // The painted-rail detector starts with image rows. Portrait footage can
+    // contain a landscape camera image rolled a quarter-turn in either direction.
+    if(!paintedTable || h<=w) return null;
+    const rgba=new Uint8ClampedArray(data.length);
+    for(const clockwise of [false,true]) {
+      for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
+        const i=4*(y*w+x),j=4*(clockwise?x*h+(h-1-y):(w-1-x)*h+y);
+        rgba[j]=data[i];rgba[j+1]=data[i+1];rgba[j+2]=data[i+2];rgba[j+3]=data[i+3];
+      }
+      const proposal=paintedTable.detect({width:h,height:w,data:rgba});
+      if(proposal) {
+        const corners=proposal.corners.map(([u,v])=>clockwise?[v,h-1-u]:[w-1-v,u]);
+        return {...proposal,corners};
+      }
+    }
+    return null;
+  }
+
   function detectTable(frame,maskPrior=null) {
     if (!valid(frame)) return null;
-    const outlined = paintedTable?.detect(frame,maskPrior);
+    const outlined = paintedTable?.detect(frame,maskPrior) || turnedPerimeter(frame);
     if (outlined) return {...outlined,corners:orderQuad(outlined.corners,frame.width,frame.height)};
     const masked=maskPrior && tableFromMask(frame,maskPrior);
     if(masked) return masked;
