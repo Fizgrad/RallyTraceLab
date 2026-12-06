@@ -60,6 +60,12 @@ test('single and duplicate frames stay provisional, and two camera shots are not
   assert.equal(r.ok,false); assert.equal(r.reason,'camera-change');assert.equal(r.cal,null);
 });
 
+test('repeated reuse of the same outline cannot create an independent camera',()=>{
+  const copies=[0,.1,.2].map(t=>({...row(t,slant.corners),inherited:true}));
+  assert.equal(auto.select(copies,width,height).reason,'single-frame');
+  assert.ok(auto.select([row(0,slant.corners),...copies.slice(1)],width,height).ok);
+});
+
 for (const [name,cam] of [['side-on',side],['end-on',end]]) {
   test(name+' table uses the projected net to identify the physical baselines',()=>{
     const q=cam.corners,frame=renderNet(cam);

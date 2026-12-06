@@ -277,7 +277,7 @@
       });
       return {t,corners:corners.map(([u,v])=>[u*width/frame.width,v*height/frame.height]),
         confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,bandEvidence,
-        stripeEvidence,tapes,cornerError};
+        stripeEvidence,tapes,cornerError,inherited:!!detection.inherited};
     }
     const original=measure(q);
     // A measured four-line perimeter already supplies the outside of the markings.
@@ -379,7 +379,7 @@
     const pending=(reason, corners=consensus, plane=null)=>({...base,...timing,reason,corners,
       cal:plane ? {ok:true,reason,plane,camera:null} : null});
     if (other) return pending('camera-change');
-    if (support<2 && !preview) return pending('single-frame');
+    if (!preview && (support<2 || group.every(m=>m.sample.inherited))) return pending('single-frame');
     const confidence=median(group.map(m=>m.sample.confidence));
     const fits=[0,1].map(axis=>{
       // A partially occluded far edge can recur in several frames. Combine

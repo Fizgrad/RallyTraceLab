@@ -213,7 +213,34 @@ test('recognises a translated perimeter with one edge occluded using its other t
   for(let y=20;y<272;y++) for(let x=0;x<151;x++) moved.data.set([164,74,43,255],4*(y*moved.width+x));
   const tracked=lines.follow(moved,ref);
   assert.ok(tracked);
+  assert.equal(tracked.inherited,true);
   for(const p of nearView) assert.ok(tracked.corners.some(v=>dist([p[0]+3,p[1]-2],v)<3));
+});
+
+test('stationary off-table texture confirms a known corner when only two non-parallel rails remain',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const original=court(nearView,[39,82,144]),{width,height,data}=original;
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+    if(x>=48 && x<=391 && y>=65 && y<=263) continue;
+    const light=((Math.floor(x/5)+Math.floor(y/7)*3)%5)*39+31;
+    data.set([light,light,light,255],4*(y*width+x));
+  }
+  const ref=lines.reference(original,{corners:nearView,perimeter:true});
+  assert.ok(ref && lines.sameScene(original,ref));
+  const hidden={...original,data:data.slice()};
+  for(let y=68;y<223;y++)for(let x=55;x<279;x++)hidden.data.set([212,73,25,255],4*(y*width+x));
+  assert.equal(lines.follow(hidden,ref),null);
+  assert.equal(lines.occluded(hidden,ref),true);
+
+  const differentBackground={...hidden,data:hidden.data.slice()};
+  for(let y=0;y<height;y++) for(let x=0;x<width;x++){
+    if(x>=48 && x<=391 && y>=65 && y<=263) continue;
+    differentBackground.data.set([170,36,41,255],4*(y*width+x));
+  }
+  assert.equal(lines.occluded(differentBackground,ref),false);
+  const missing={...hidden,data:hidden.data.slice()};
+  for(let y=175;y<254;y++)for(let x=287;x<393;x++)missing.data.set([129,31,24,255],4*(y*width+x));
+  assert.equal(lines.occluded(missing,ref),false);
 });
 
 test('a distant table can occupy less than a fifth of the frame width with four measured boundaries',()=>{

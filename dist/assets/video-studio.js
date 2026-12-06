@@ -201,7 +201,7 @@
   }
   function showCalibration() {
     if(cal?.camera) {
-      const label=active?.manualCamera?'已标定':'自动标定';
+      const label=active?.manualCamera?'已标定':active?.occlusionConfirmed?'自动标定（跨帧校验遮挡）':'自动标定';
       $('cal').textContent=label+' · f = '+number(cal.camera.focalPx,0)+' px · RMS '+number(cal.camera.rmsPx)+' px';
     } else $('cal').textContent=corners.length===4 && active?.cameraReason==='ambiguous-baseline'?reasons[active.cameraReason]:
       cal?.ok?'仅台面映射':corners.length===4?'请核对四角并确认。':'等待四角';
@@ -819,7 +819,7 @@
     }
     if(job.auto) {
       const end=result==='complete'?sourceDuration:Math.max(0,job.lastTime+.00001);
-      const probes=job.probes.filter(p=>p.t<=end).sort((a,b)=>a.t-b.t);
+      const probes=job.probes.filter(p=>p.t<=end && !p.occludedByReference).sort((a,b)=>a.t-b.t);
       const ranges=window.RubberVideoShots.partition(probes,job.cuts,0,end,w,h,job.edgeChecks);
       const previousRecords=records, rebuilt=[];
       for(const r of ranges) {
@@ -831,6 +831,7 @@
         const camera=window.RubberVideoAutoCal.select(probes,w,h);
         record.corners=camera.corners;record.cal=camera.ok || camera.reason==='weak-perspective'?camera.cal:null;
         record.cameraReason=camera.reason;record.cameraTime=camera.t;
+        record.occlusionConfirmed=r.occlusionConfirmed;
         const previous=previousRecords.find(p=>p.manualCamera && p.start<=r.start+.002 && p.end>=r.end-.002);
         if(previous) Object.assign(record,{corners:previous.corners,cal:previous.cal,manualCamera:true,
           focal:previous.focal,netTop:previous.netTop,netLine:previous.netLine,cameraReason:previous.cameraReason});
@@ -867,7 +868,7 @@
     } else if(result==='complete') {
       state('partial');
       message(!record.cal?.camera ? (record.cameraReason==='ambiguous-baseline'?reasons[record.cameraReason]:record.points.length?
-        '已跟踪球心。球台标定不足，展开手动校正补标台角或网点。':
+        '已跟踪球心。请在同一机位中找一帧台角露出的画面，再手动补标。':
         '未识别到可重建的球路，请核对台面和球是否清晰。') :
         record.estimates.length?'右侧玫红虚线为估计球路。选择一段可回放并查看深度依据。':
         record.optical.length?'紫点显示由球径估计的三维位置。连续飞行轨迹的拟合证据不足。':record.points.length?'已跟踪球心，三维深度仍不确定。可量取清晰球径或补标落台帧。':'没有找到球，请检查画面或手动标记。');
@@ -899,6 +900,7 @@
       job.watchdog=setTimeout(()=>finish(job,'error','视频解码停滞，可缩短选段或使用手动标记。'),20000);
     };
     const preview=$('preview'), previewCtx=preview.getContext('2d');
+    const rails=window.RubberVideoTableLines;
     const recentTableFrames=[];
     let reviewReference=null,nextReview=Infinity;
     let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,railReference=null,seedIndex=0;
@@ -906,6 +908,12 @@
     function useClassic(text='AI 未能运行，本次分析已改用常规识别。') {
       job.tracker?.close();job.tracker=null;
       aiStatus('fallback','classic',text);
+    }
+    function checkOcclusion(frame,t,ref) {
+      if(!ref?.confirmed || !rails.occluded(frame,ref)) return false;
+      job.edgeChecks.push({t,sourceT:ref.t,occluded:true,corners:ref.proposal.corners.map(([u,v])=>
+        [u*player.videoWidth/frame.width,v*player.videoHeight/frame.height])});
+      return true;
     }
     async function inspect(source,t) {
       if(!current() || t<start-.00001 || t<=job.lastTime+.00001 || t>stop+.00001) return;
@@ -915,19 +923,19 @@
       const shots=window.RubberVideoShots, change=shots.change(job.signature,signature);
       function startShot() {
         if(!job.cuts.length || t-job.cuts.at(-1)>.08) job.cuts.push(t);
+        recentTableFrames.length=0;
         job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;railReference=null;reviewReference=null;nextReview=Infinity;
         job.tracker?.reset();job.newBallShot=true;
       }
-      if(change===2) {recentTableFrames.length=0;startShot();}
+      if(change===2) startShot();
       job.signature=signature;
       // Verify the current image while independent detector passes are spaced apart.
-      if(!change && t<nextCheck && reviewReference && t>=nextReview) {
+      if(!change && t<nextCheck && (reviewReference || railReference?.confirmed) && t>=nextReview) {
         nextReview=t+.12;
-        const tracked=window.RubberVideoTableLines.follow(img,reviewReference);
-        if(tracked) {
-          const measured=window.RubberVideoAutoCal.observe(img,tracked,t,player.videoWidth,player.videoHeight);
-          if(measured && Math.max(...measured.netEvidence)>.32) job.edgeChecks.push({t,sourceT:reviewReference.t,corners:measured.corners});
-        }
+        const tracked=rails.follow(img,reviewReference);
+        const measured=tracked && autocal.observe(img,tracked,t,player.videoWidth,player.videoHeight);
+        if(measured && Math.max(...measured.netEvidence)>.32) job.edgeChecks.push({t,sourceT:reviewReference.t,corners:measured.corners});
+        else checkOcclusion(img,t,railReference);
       }
       if(change || t>=nextCheck) {
         let proposal=null,mask=null;
@@ -943,25 +951,41 @@
           }
         }
         proposal=detector.detectTable(img,mask);
-        const rails=window.RubberVideoTableLines;
         // A partially covered end line can give way to an attractive but shorter
         // quadrilateral at the net. Check the last complete perimeter in this image.
-        let tracked=null;
-        if(railReference && (!proposal?.perimeter || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012))))
-          tracked=rails.follow(img,railReference);
+        const agreesWithRails=railReference && proposal?.perimeter &&
+          shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012));
+        let tracked=railReference && !agreesWithRails ? rails.follow(img,railReference) : null;
         // Three surviving edges can track a temporarily hidden table, but a
         // stronger independently observed perimeter can correct an older fit.
-        if(tracked && proposal?.perimeter && proposal.marking>(railReference.proposal.marking??1)+.10) tracked=null;
+        const stronger=railReference && proposal?.perimeter && proposal.marking>(railReference.proposal.marking??1)+.10;
+        if(stronger) tracked=null;
+        const held=railReference && !agreesWithRails && !tracked && !stronger && checkOcclusion(img,t,railReference);
         if(tracked) proposal=tracked;
-        const next=window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
+        const next=held ? null : autocal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
+        const moved=next && lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
+        if(change===1 && moved && t-lastProbe.t<.8) startShot();
         if(proposal?.perimeter && !tracked && next && Math.max(...next.netEvidence)>.32) {
           const changedPerimeter=!railReference || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012));
-          railReference=rails.reference(img,proposal);
+          const reference=rails.reference(img,proposal);
+          if(reference) {
+            reference.t=t;
+            reference.confirmed=!!railReference && (railReference.confirmed || t-railReference.t>=.065) &&
+              shots.sameTable(railReference.proposal,proposal,Math.max(2,Math.max(img.width,img.height)*.004)) &&
+              rails.sameScene(img,railReference);
+          }
+          if(reference || changedPerimeter) railReference=reference;
           const revisitable=recentTableFrames.filter(sample=>!sample.confirmed || changedPerimeter);
-          for(const {sample,found} of rails.lookBack(img,proposal,revisitable)) {
-            const measured=window.RubberVideoAutoCal.observe(sample.frame,found,sample.t,player.videoWidth,player.videoHeight);
+          for(const {sample,found,occluded} of rails.lookBack(img,proposal,revisitable,reference?.confirmed)) {
+            if(occluded) {
+              if(!sample.confirmed && sample.previous) sample.previous.occludedByReference=true;
+              job.edgeChecks.push({t:sample.t,sourceT:t,occluded:true,corners:found.corners.map(([u,v])=>
+                [u*player.videoWidth/sample.frame.width,v*player.videoHeight/sample.frame.height])});
+              continue;
+            }
+            const measured=autocal.observe(sample.frame,found,sample.t,player.videoWidth,player.videoHeight);
             if(!measured || (sample.confirmed && sample.previous && shots.sameTable(sample.previous,measured,Math.max(2,player.videoWidth*.006)))) continue;
-            if(sample.previous) Object.assign(sample.previous,measured);
+            if(sample.previous) Object.assign(sample.previous,measured,{occludedByReference:false});
             else {job.probes.push(measured);sample.previous=measured;}
             sample.confirmed=true;
           }
@@ -972,8 +996,6 @@
         recentTableFrames.push({t,frame:rails.thumbnail(img),previous:next,confirmed:!!(tracked || (proposal?.perimeter && next && Math.max(...next.netEvidence)>.32))});
         if(recentTableFrames.length>20) recentTableFrames.shift();
         if(next) {
-          const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
-          if(change===1 && moved && t-lastProbe.t<.8) startShot();
           if(!lastProbe || moved || t-lastProbe.t>1) warmUntil=t+.42;
           lastProbe=next;job.probes.push(next);
         }

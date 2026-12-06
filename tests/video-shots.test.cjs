@@ -51,4 +51,23 @@ test('new image checks only extend an existing perimeter into the immediately fo
     assert.deepEqual(partition([...accepted,...changed],[],0,1.6,640,360,checks),original);
   const cut=partition([...accepted,...changed],[.82],0,1.6,640,360,[check(.84,.8)]);
   assert.equal(cut[0].end,.82);
+  const hidden=[.99,1.20].map(t=>({...check(t,.8),occluded:true}));
+  const extended=partition([...accepted,...changed],[],0,1.6,640,360,hidden);
+  assert.ok(Math.abs(extended[0].end-1.201)<1e-9);
+  assert.equal(extended[0].occlusionConfirmed,true);
+});
+
+test('two-edge occlusion checks extend a later confirmed view backwards without creating a new camera',()=>{
+  const measured=t=>({...cue(t),perimeter:true,netEvidence:[.8,.1]});
+  const later=[measured(.93),measured(1.09)];
+  const hidden=[.71,.49,.27].map(t=>({...cue(t),sourceT:1.09,occluded:true}));
+  const ranges=partition(later,[],0,1.55,640,360,hidden);
+  assert.equal(ranges.length,2);
+  assert.equal(ranges[1].start,.27);
+  assert.equal(ranges[1].occlusionConfirmed,true);
+  assert.deepEqual(ranges[1].proposals,later);
+  const cut=partition(later,[.61],0,1.55,640,360,hidden);
+  assert.ok(cut.find(r=>r.proposals.length).start>=.61);
+  const copied=partition(later.map(p=>({...p,inherited:true})),[],0,1.55,640,360,hidden);
+  assert.equal(copied.find(r=>r.proposals.length).start,.93);
 });

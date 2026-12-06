@@ -59,24 +59,34 @@
       add(cursor,hi);
     }
     if(!edgeChecks.length) return ranges;
-    // A later frame can verify the preceding camera with its own rail patches
-    // and net direction. Use it only to bound a previously empty time range.
-    // These frames must not vote on the camera parameters or create a camera.
+    // Rail checks can extend either side of an already measured camera across
+    // an empty range. They do not add geometry votes or cross a camera cut.
+    const checks=edgeChecks.slice().sort((a,b)=>a.t-b.t);
     let index=0;
     const tolerance=Math.max(2.5,Math.min(5,Math.hypot(width,height)*.006));
-    for(let j=1;j<ranges.length;j++) {
-      const gap=ranges[j],left=ranges[j-1];
-      if(gap.proposals.length || left.proposals.length<2 || cuts.includes(gap.start)) continue;
-      const anchors=left.proposals.filter(p=>p.perimeter && p.netEvidence?.some(v=>v>.32));
-      if(anchors.length<2) continue;
-      while(index<edgeChecks.length && edgeChecks[index].t<gap.start) index++;
-      for(let k=index;k<edgeChecks.length && edgeChecks[k].t<gap.end;k++) {
-        const check=edgeChecks[k];
-        if(check.t-left.end>.18) break;
+    function extend(gap,range,sequence,before) {
+      const boundary=before?'end':'start',linked=before?'start':'end';
+      if(!range || cuts.includes(gap[boundary])) return;
+      const anchors=range.proposals.filter(p=>p.perimeter && p.netEvidence?.some(v=>v>.32));
+      if(anchors.length<2 || anchors.every(p=>p.inherited)) return;
+      const closest=before?anchors[0]:anchors.at(-1);
+      for(const check of sequence) {
+        if(Math.abs(check.t-range[linked])>(check.occluded?.26:.18)) break;
+        if((before && !check.occluded) || check.t<gap.start || check.t>=gap.end) continue;
         const source=anchors.find(p=>p.t===check.sourceT);
-        if(!source || !sameTable(source,check,tolerance) || !sameTable(anchors.at(-1),check,tolerance)) continue;
-        left.end=gap.start=Math.min(gap.end,check.t+.001);
+        if(!source || !sameTable(source,check,tolerance) || !sameTable(closest,check,tolerance)) continue;
+        gap[boundary]=range[linked]=before?check.t:Math.min(gap.end,check.t+.001);
+        if(check.occluded) range.occlusionConfirmed=true;
       }
+    }
+    for(let j=0;j<ranges.length;j++) {
+      const gap=ranges[j];
+      if(gap.proposals.length) continue;
+      while(index<checks.length && checks[index].t<gap.start) index++;
+      const items=[];
+      while(index<checks.length && checks[index].t<gap.end) items.push(checks[index++]);
+      extend(gap,ranges[j-1],items,false);
+      extend(gap,ranges[j+1],items.reverse(),true);
     }
     return ranges.filter(r=>r.end>r.start);
   }

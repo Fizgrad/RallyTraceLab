@@ -273,6 +273,29 @@
   }
   // Retain small image patches on each edge. A fixed camera can survive partial
   // occlusion; a pan, zoom or edit must invalidate the evidence at its old pixels.
+  function samplePatch(data,indices) {
+    return {indices,colors:indices.flatMap(k=>[data[k],data[k+1],data[k+2]])};
+  }
+
+  function scenePatches(frame,corners) {
+    const {width,height,data}=frame;
+    const xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1]);
+    const left=Math.min(...xs),right=Math.max(...xs),top=Math.min(...ys),bottom=Math.max(...ys);
+    const stride=Math.max(2,Math.round(Math.min(width,height)/120));
+    const centres=[[-stride,0],[0,-stride],[0,0],[0,stride],[stride,0]];
+    const patches=[];
+    for(let row=0;row<10;row++) for(let col=0;col<14;col++) {
+      const x=Math.floor((col+.5)*width/14),y=Math.floor((row+.5)*height/10);
+      if(x<stride || y<stride || x>=width-stride || y>=height-stride ||
+         x>left-stride && x<right+stride && y>top-stride && y<bottom+stride) continue;
+      const indices=centres.map(([u,v])=>4*((y+v)*width+x+u));
+      const levels=indices.map(i=>(data[i]+data[i+1]+data[i+2])/3);
+      if(Math.max(...levels)-Math.min(...levels)<25) continue;
+      patches.push({...samplePatch(data,indices),quadrant:(row>=5?2:0)+(col>=7?1:0)});
+    }
+    return patches;
+  }
+
   function reference(frame,proposal) {
     const {width,height,data}=frame;
     const step=Math.max(1,width/380);
@@ -287,28 +310,34 @@
           if(x>=0 && x<width && y>=0 && y<height) indices.push(4*(y*width+x));
         }
         if(indices.length!==5) continue;
-        const colors=indices.flatMap(k=>[data[k],data[k+1],data[k+2]]);
         const levels=indices.map(k=>(data[k]+data[k+1]+data[k+2])/3);
-        if(Math.max(...levels)-Math.min(...levels)>18) patches.push({indices,colors});
+        if(Math.max(...levels)-Math.min(...levels)>18) patches.push(samplePatch(data,indices));
       }
       return patches;
     });
-    return edges.every(p=>p.length>=5)?{width,height,edges,proposal}:null;
+    return edges.every(p=>p.length>=5)?{width,height,edges,proposal,scene:scenePatches(frame,proposal.corners)}:null;
   }
-  function edgeAgreement(frame,ref,dx,dy) {
+
+  function agrees(data,{indices,colors},offset,tolerance) {
+    let difference=0;
+    for(let j=0;j<indices.length;j++) {
+      const k=indices[j]+offset,base=3*j;
+      difference+=Math.abs(data[k]-colors[base])+Math.abs(data[k+1]-colors[base+1])+Math.abs(data[k+2]-colors[base+2]);
+    }
+    return difference<tolerance*colors.length;
+  }
+
+  function edgeMatches(frame,ref,dx,dy) {
     const offset=4*(dx+dy*frame.width),data=frame.data;
-    const scores=ref.edges.map(patches=>{
+    return ref.edges.map(patches=>{
       let matches=0;
-      for(const {indices,colors} of patches) {
-        let difference=0;
-        for(let j=0;j<indices.length;j++) {
-          const k=indices[j]+offset,base=3*j;
-          difference+=Math.abs(data[k]-colors[base])+Math.abs(data[k+1]-colors[base+1])+Math.abs(data[k+2]-colors[base+2]);
-        }
-        if(difference<15*colors.length) matches++;
-      }
+      for(const p of patches) if(agrees(data,p,offset,15)) matches++;
       return matches/patches.length;
-    }).sort((a,b)=>b-a);
+    });
+  }
+
+  function edgeAgreement(frame,ref,dx,dy) {
+    const scores=edgeMatches(frame,ref,dx,dy).sort((a,b)=>b-a);
     // A player may obscure a whole edge. Three supported edges constrain both
     // image axes; a logo and one long matching horizontal stripe cannot suffice.
     return scores[2]>=.36 && (scores[0]+scores[1]+scores[2])/3>=.55 ?
@@ -316,6 +345,29 @@
   }
   function stillVisible(frame,ref) {
     return !!ref && frame.width===ref.width && frame.height===ref.height && edgeAgreement(frame,ref,0,0)>0;
+  }
+
+  function sameScene(frame,ref) {
+    if(!ref || frame.width!==ref.width || frame.height!==ref.height) return false;
+    const matches=[0,0,0,0];
+    for(const p of ref.scene) if(agrees(frame.data,p,0,10)) matches[p.quadrant]++;
+    return matches.filter(n=>n>=2).length>=3 && matches.reduce((sum,n)=>sum+n,0)>=Math.max(10,.60*ref.scene.length);
+  }
+
+  // Two non-parallel rails and stationary texture away from the table can
+  // confirm that the old outline still applies while a player covers its corner.
+  // These matches support use of a known camera at this time only.
+  function occluded(frame,ref) {
+    if(!ref || frame.width!==ref.width || frame.height!==ref.height) return false;
+    const scores=edgeMatches(frame,ref,0,0);
+    const q=ref.proposal.corners;
+    const supported=scores.some((a,i)=>{
+      const j=(i+1)%4;
+      if(Math.min(a,scores[j])<.50 || a+scores[j]<1.40) return false;
+      const b=q[j],c=q[(i+2)%4],dx=b[0]-q[i][0],dy=b[1]-q[i][1],ex=c[0]-b[0],ey=c[1]-b[1];
+      return Math.abs(dx*ey-dy*ex)>.23*Math.hypot(dx,dy)*Math.hypot(ex,ey);
+    });
+    return supported && sameScene(frame,ref);
   }
   // Search a small image translation: a few pixels of pan can displace a thin
   // white marking entirely. Always compare to the last independently detected rails.
@@ -333,7 +385,7 @@
     if(!best) return null;
     const corners=ref.proposal.corners.map(([u,v])=>[u+x,v+y]);
     if(corners.some(([u,v])=>u<0 || u>=frame.width || v<0 || v>=frame.height))return null;
-    return {...ref.proposal,corners};
+    return {...ref.proposal,corners,inherited:true};
   }
   // Keep a bounded history of small colour images while a player obscures one
   // or more baselines. A later complete perimeter can be checked against each
@@ -354,7 +406,7 @@
     }
     return {width,height,data};
   }
-  function lookBack(frame,proposal,recent) {
+  function lookBack(frame,proposal,recent,allowPartial=false) {
     if(!recent.length) return [];
     const small=thumbnail(frame),sx=small.width/frame.width,sy=small.height/frame.height;
     const q={...proposal,corners:proposal.corners.map(([u,v])=>[(u+.5)*sx-.5,(v+.5)*sy-.5])};
@@ -364,10 +416,11 @@
     for(const sample of recent) {
       const found=follow(sample.frame,ref);
       if(found) matched.push({sample,found});
+      else if(allowPartial && occluded(sample.frame,ref)) matched.push({sample,found:q,occluded:true});
     }
     return matched;
   }
-  const api={detect,reference,stillVisible,follow,thumbnail,lookBack};
+  const api={detect,reference,stillVisible,sameScene,occluded,follow,thumbnail,lookBack};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(root) root.RubberVideoTableLines=api;
 })(typeof window!=='undefined'?window:null);
