@@ -623,6 +623,8 @@
   }
 
   const api={calibrate,tablePoint,project,atHeight,sizePosition,fitFlight,estimateFlight,alignFlightEstimates};
+  const physicalFit=typeof window==='undefined'?require('./video-physical-fit.js'):window.RubberVideoPhysicalFit;
+  if(physicalFit) api.fitPhysicalGroups=physicalFit(P,{...api,solve,normalEquations});
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberVideoGeometry=api;
 })();

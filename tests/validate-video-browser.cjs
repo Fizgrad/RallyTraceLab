@@ -127,16 +127,29 @@ async function exercisePage() {
     get('demo').click();
     await wait(()=>get('name').textContent!=='default-upload.mp4' && get('name').textContent.length>0,'Demo load');
     const demo=await readFit();
-    // Exercise replay when the physical fit rejects otherwise observed ball positions.
-    const fitFlight=window.RubberVideoGeometry.fitFlight;
+    // A two-exposure interval can support a physical candidate while leaving spin ambiguous.
+    const analyze=window.RubberVideoEvents.analyze;
+    const fitGroups=window.RubberVideoGeometry.fitPhysicalGroups;
     try {
-      window.RubberVideoGeometry.fitFlight=()=>({ok:false,reason:'weak-depth'});
+      window.RubberVideoEvents.analyze=(...args)=>{
+        const result=analyze(...args);
+        const longest=result.groups.reduce((a,b)=>a.length>=b.length?a:b,[]);
+        const groups=[0,Math.floor(longest.length/2),longest.length-2].map(i=>longest.slice(i,i+2));
+        return {...result,groups};
+      };
+      // The three intervals must run in the real worker, without a main-thread retry.
+      window.RubberVideoGeometry.fitPhysicalGroups=()=>{throw Error('Multi-flight fit did not run in the worker');};
       get('auto').click();
       await wait(()=>studio.dataset.analysis==='partial' && get('flights').options.length>0,'Estimated path replay');
       if(!get('flights').selectedOptions[0].textContent.includes('估计球路') || get('picks').hidden ||
          get('speed').textContent.includes('m/s') || get('error').textContent.includes('px'))
         throw Error('Estimated replay must expose a segment without reporting a physics fit');
-    } finally {window.RubberVideoGeometry.fitFlight=fitFlight;}
+      await wait(()=>!get('spin-panel').hidden && get('spin-trials').rows.length>1,'The selected flight exposes alternative spins');
+      if(!get('spin-summary').textContent.includes('不足以区分')) throw Error('Two exposures cannot identify spin');
+    } finally {
+      window.RubberVideoEvents.analyze=analyze;
+      window.RubberVideoGeometry.fitPhysicalGroups=fitGroups;
+    }
     upload(clip,'superseded.mp4');
     await wait(()=>get('name').textContent==='superseded.mp4' && studio.dataset.analysis==='scanning','File scan start');
     get('stop').click();

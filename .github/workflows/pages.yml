@@ -39,6 +39,7 @@ jobs:
           python3 tests/fetch-benchmarks.py "$RUNNER_TEMP/benchmarks"
           node tests/validate-contacts.cjs "$RUNNER_TEMP/benchmarks/rackets" --check
           node tests/validate-flight.cjs "$RUNNER_TEMP/benchmarks/flight" --check
+          node tests/validate-video-spin.cjs "$RUNNER_TEMP/benchmarks/flight" --check > "$RUNNER_TEMP/video-spin-validation.json"
           python3 model/extract-rally-cadence.py "$RUNNER_TEMP/benchmarks/cadence" --check
 
       - name: Configure Pages

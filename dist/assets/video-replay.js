@@ -71,15 +71,15 @@
       }
       const c=base.c,ctx=table.startFrame(canvas,base);
       const fitted=positionAt(segments,time);
-      const observed=fitted||sizePoint;
-      const ball=observed||positionAt(estimates,time);
+      const estimated=fitted?null:positionAt(estimates,time);
+      const ball=fitted||estimated||sizePoint;
       if(ball&&!c.hiddenBelowTop(ball)) {
         const [x,y,depth]=c.project(ball);
         if(c.ortho||c.distance+depth>c.distance*.12) {
           const radius=Math.max((fitted?2.6:3.4)*dpr/base.k,physics.R*c.s*(c.ortho?1:c.distance/(c.distance+depth)));
-          ctx.fillStyle=fitted?'#ffffef':sizePoint?opticalColor:'#572d42';
-          ctx.strokeStyle=fitted?'#367577':sizePoint?'#543277':estimateColor;
-          ctx.lineWidth=observed?1.2:2;
+          ctx.fillStyle=fitted?'#ffffef':estimated?'#572d42':opticalColor;
+          ctx.strokeStyle=fitted?'#367577':estimated?estimateColor:'#543277';
+          ctx.lineWidth=estimated?2:1.2;
           ctx.beginPath();ctx.arc(x,y,radius,0,2*Math.PI);ctx.fill();ctx.stroke();
         }
       }

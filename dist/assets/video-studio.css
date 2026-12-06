@@ -58,3 +58,11 @@
 .vid-aid{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .vid-aid output:not(:empty),.vid-aid button{margin-bottom:12px}
 .vid-aid output{font-size:13px;color:var(--muted)}
+
+.vid-caption label{display:inline-flex;align-items:center;gap:4px;margin-left:5px;cursor:pointer}
+.vid-spin-panel{margin:12px 0;border-top:1px solid var(--line);padding-top:10px}
+.vid-spin-panel summary{cursor:pointer;font-weight:600}
+.vid-spin-table{overflow-x:auto}
+.vid-spin-table table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.vid-spin-table th,.vid-spin-table td{padding:5px 7px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
+.vid-spin-table th:first-child,.vid-spin-table td:first-child{text-align:left}

@@ -47,7 +47,7 @@ scripts.insert(scripts.index("assets/video-reader.js"), "assets/video-media.js")
 payload = []
 for script in scripts:
     source = (STATIC / script).read_text(encoding="utf-8").replace("</script", "<\\/script")
-    payload.append("<script>\n" + source + "\n</script>")
+    payload.append('<script data-source="' + script + '">\n' + source + "\n</script>")
 html = html.replace("</body>", "\n".join(payload) + "\n</body>")
 # Keep existing offline shortcuts working alongside the new download name.
 for filename in ("RallyTrace-Lab.html", "RubberBox.html"):

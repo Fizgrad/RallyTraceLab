@@ -307,3 +307,163 @@ test('an estimate joins a compatible strict endpoint without modifying the physi
   const bad={...fit,samples:fit.samples.map(s=>({...s,p:add(s.p,[0,1,0])}))};
   assert.deepEqual(G.alignFlightEstimates(cam.cal,groups,[bad],[approx]),[approx]);
 });
+
+const P=require('../dist/assets/physics.js');
+
+// Truth is generated forward from prescribed launch states. The inverse solver
+// receives only camera measurements at the retained exposure times.
+function spinningFlight(cam,state,n=33,dt=.01) {
+  const truth=[];
+  let s=state;
+  for(let i=0;i<n;i++) {
+    const t=state.t+i*dt;
+    while(s.t<t-1e-10)s=P.advance(s,Math.min(.0005,t-s.t),P.defaults.air);
+    truth.push({t,p:s.p,uv:cam.pixel(s.p),silhouette:cam.sphere(s.p)});
+  }
+  return truth;
+}
+
+function checkSinglePhysicalFlight(fit) {
+  assert.ok(fit.ok,JSON.stringify({reason:fit.reason}));
+  assert.equal(fit.model,'gravity-drag-magnus');
+  let state=fit.samples[0];
+  for(const sample of fit.samples.slice(1)) {
+    while(state.t<sample.t-1e-10)state=P.advance(state,Math.min(.001,sample.t-state.t),P.defaults.air);
+    assert.ok(dist(state.p,sample.p)<.0003,'a continuous fit must replay directly by integrating its initial state');
+    assert.ok(dist(state.v,sample.v)<.004);
+    assert.deepEqual(sample.w,fit.samples[0].w);
+  }
+}
+
+test('spin search integrates a single free flight past erroneous observations and predicts withheld centres',()=>{
+  const cam=realCamera(),state={p:[-.95,-.12,.62],v:[7.2,0,1.7],t:.18,w:[0,35*2*Math.PI,22*2*Math.PI]};
+  const truth=spinningFlight(cam,state),input=[],held=[];
+  for(const [i,s] of truth.entries()) {
+    if(i%4===2){held.push(s);continue;}
+    const o={t:s.t,u:s.uv[0]+.2*Math.sin(i),v:s.uv[1]+.2*Math.cos(i),confidence:.97};
+    if(i%4===0) Object.assign(o,{diameterPx:s.silhouette.diameterPx,diameterSigmaPx:.5,manual:true});
+    if(i===9 || i===13) {o.u+=31;o.v-=18;o.confidence=.15;}
+    input.push(o);
+  }
+  const [fit]=G.fitPhysicalGroups(cam.cal,[input]);
+  checkSinglePhysicalFlight(fit);
+  const search=fit.spinSearch;
+  assert.ok(search.candidates.some(c=>c.topRps===0&&c.sideRps===0));
+  assert.ok(search.candidates.length>2);
+  const zero=search.candidates.find(c=>c.topRps===0&&c.sideRps===0);
+  let start=zero.initial;
+  const selected=[],control=[];
+  for(const target of held){
+    while(start.t<target.t-1e-10)start=P.advance(start,Math.min(.001,target.t-start.t),P.defaults.air);
+    selected.push(dist(cam.pixel(P.atTime(fit.samples,target.t).p),target.uv));
+    control.push(dist(cam.pixel(start.p),target.uv));
+  }
+  const rms=a=>Math.sqrt(a.reduce((s,v)=>s+v*v,0)/a.length);
+  assert.ok(rms(selected)<1.5,'withheld centres should agree with physically generated flight');
+  assert.ok(rms(selected)<rms(control)*.75,'unknown spin must earn its cost on unused observations');
+  assert.ok(Math.abs(search.best.topRps)>1 || Math.abs(search.best.sideRps)>1);
+});
+
+test('four nearly collinear observations cannot distinguish a spin magnitude',()=>{
+  const cam=realCamera(),source=spinningFlight(cam,{p:[-.4,0,.4],v:[4,.1,1],w:[0,200,0],t:0},4,.008);
+  const input=source.map(s=>({t:s.t,u:s.uv[0],v:s.uv[1],confidence:.95}));
+  const [fit]=G.fitPhysicalGroups(cam.cal,[input]);
+  checkSinglePhysicalFlight(fit);
+  assert.equal(fit.accepted,false);
+  assert.equal(fit.assumedDepth,true);
+  assert.equal(fit.spinSearch.identifiable,false);
+});
+
+for(const [label,top,side] of [['backspin',-35,0],['sidespin',0,40]]) {
+  test('a known '+label+' flight curves in the measured direction under the camera projection',()=>{
+    const cam=realCamera(),state={p:[-.95,-.12,.62],v:[7.2,0,1.7],w:[0,top*2*Math.PI,side*2*Math.PI],t:0};
+    const source=spinningFlight(cam,state),held=source.filter((s,i)=>i%4===2);
+    const input=source.filter((s,i)=>i%4!==2).map(s=>({...s.silhouette,t:s.t,manual:true}));
+    const [fit]=G.fitPhysicalGroups(cam.cal,[input]);
+    checkSinglePhysicalFlight(fit);
+    const best=fit.spinSearch.best,c=side?best.sideRps:best.topRps;
+    assert.equal(Math.sign(c),Math.sign(side||top));
+    const errors=held.map(s=>dist(cam.pixel(P.atTime(fit.samples,s.t).p),s.uv));
+    assert.ok(Math.max(...errors)<.5);
+  });
+}
+
+test('adjoining physical arcs at the same observed bounce share position and allow the velocity impulse',()=>{
+  const cam=realCamera();
+  const contact={t:1,p:[-.85,.04,P.R],v:[5,.3,-2],w:[0,12*2*Math.PI,0]};
+  let pre=contact;
+  for(let k=0;k<80;k++)pre=P.advance(pre,-.0015,P.defaults.air);
+  const forward=spinningFlight(cam,pre,13,.01);
+  const rebound=P.tableRebound(contact,[0,0,1],P.defaults);
+  const after=spinningFlight(cam,rebound,13,.01);
+  const input=arr=>arr.map(s=>({...s.silhouette,t:s.t,manual:true}));
+  const a=input(forward),b=input(after);
+  a[a.length-1]=b[0]={...b[0],t:1,event:'bounce'};
+  const [f,g]=G.fitPhysicalGroups(cam.cal,[a,b]);
+  checkSinglePhysicalFlight(f);checkSinglePhysicalFlight(g);
+  const last=f.samples.at(-1),first=g.samples[0];
+  near(last.p[2],P.R,.002);near(first.p[2],P.R,.002);
+  assert.ok(dist(last.p,first.p)<.002);
+  assert.ok(last.v[2]<0 && first.v[2]>0);
+  assert.equal(g.incomingBounce.plausible,true);
+  assert.deepEqual(f.outgoingBounce,g.incomingBounce);
+
+  // A passive horizontal table cannot more than double the normal rebound
+  // speed. Each of these two arcs is individually consistent with free flight.
+  const overpowered=input(spinningFlight(cam,{...rebound,v:[...rebound.v.slice(0,2),4.5]},13,.01));
+  overpowered[0]=a.at(-1);
+  const [incoming,outgoing]=G.fitPhysicalGroups(cam.cal,[a,overpowered]);
+  assert.ok(!incoming.accepted && !outgoing.accepted);
+  if(incoming.ok && outgoing.ok)assert.equal(outgoing.incomingBounce.plausible,false);
+});
+
+test('dense silhouettes below the regulation net cannot earn an accepted crossing flight',()=>{
+  const cam=realCamera(),state={p:[-.25,.04,P.R],v:[5,.3,1.8],w:[0,75,0],t:0};
+  const obs=spinningFlight(cam,state,13,.01).map(s=>({...s.silhouette,t:s.t,manual:true}));
+  obs[0].event='bounce';
+  const [fit]=G.fitPhysicalGroups(cam.cal,[obs]);
+  assert.ok(!fit.accepted,'the synthetic path hits the net about 50 ms after the bounce');
+  if(!fit.ok)return;
+  for(let i=1;i<fit.samples.length;i++){
+    const a=fit.samples[i-1].p,b=fit.samples[i].p;
+    if(a[0]*b[0]>0)continue;
+    const frac=-a[0]/(b[0]-a[0]);
+    const y=a[1]+frac*(b[1]-a[1]),z=a[2]+frac*(b[2]-a[2]);
+    assert.ok(Math.abs(y)>P.TABLE.netHalf || z>=P.TABLE.net+P.R-.001);
+  }
+});
+
+test('a ball moving away from the net must clear the mesh by its own radius at the first exposure',()=>{
+  const cam=realCamera();
+  function launch(x){
+    const state={p:[x,.04,P.R],v:[5,.3,1.8],w:[0,75,0],t:0};
+    const input=spinningFlight(cam,state,13,.01).map(s=>({...s.silhouette,t:s.t,manual:true}));
+    input[0].event='bounce';
+    return G.fitPhysicalGroups(cam.cal,[input])[0];
+  }
+  assert.ok(!launch(.005).accepted,'the sphere overlaps the mesh by 15 mm');
+  assert.ok(launch(.025).accepted,'this rebound clears the net by 5 mm');
+});
+
+test('a true zero-spin flight retains the zero candidate and stays within exposure precision',()=>{
+  const cam=realCamera(),source=spinningFlight(cam,{p:[-.8,.1,.5],v:[6,-.2,2.1],w:[0,0,0],t:0},31,.012);
+  const input=source.filter((_,i)=>i%5!==3).map(s=>({...s.silhouette,t:s.t,manual:true}));
+  const [fit]=G.fitPhysicalGroups(cam.cal,[input]);
+  checkSinglePhysicalFlight(fit);
+  const zero=fit.spinSearch.candidates.find(c=>!c.topRps && !c.sideRps);
+  assert.ok(zero);
+  const errors=source.filter((_,i)=>i%5===3).map(s=>dist(cam.pixel(P.atTime(fit.samples,s.t).p),s.uv));
+  assert.ok(Math.max(...errors)<1);
+  assert.ok(!fit.spinSearch.identifiable || Math.hypot(fit.spinSearch.best.topRps,fit.spinSearch.best.sideRps)<5,
+    'a resolvable nonzero spin cannot be inferred from zero-spin observations');
+});
+
+test('high-quality anchors retain priority against a more numerous offset track of weak peaks',()=>{
+  const cam=realCamera(),source=spinningFlight(cam,{p:[-.95,-.15,.6],v:[6.5,.4,1.75],w:[0,0,0],t:0},25,.012);
+  const input=source.map((s,i)=>i%3===0 ? {...s.silhouette,t:s.t,manual:true,confidence:.98} :
+    {t:s.t,u:s.uv[0]+14,v:s.uv[1]-9,confidence:.08});
+  const [fit]=G.fitPhysicalGroups(cam.cal,[input]);
+  checkSinglePhysicalFlight(fit);
+  const anchorErrors=source.filter((s,i)=>i%3===0).map(s=>dist(cam.pixel(P.atTime(fit.samples,s.t).p),s.uv));
+  assert.ok(Math.max(...anchorErrors)<2.5,'consistent manual centres must outweigh offset low-confidence peaks');
+});

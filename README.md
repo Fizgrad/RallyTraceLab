@@ -10,13 +10,15 @@ RallyTrace Lab is a browser-based table tennis simulator. Compare rubbers with t
 
 导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video)
 
-Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. The solver uses usable 40 mm ball outlines, gravity and drag with a zero-spin assumption. Metric accuracy depends on the camera, footage and flight model. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
+Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. A clear 40 mm ball outline or a tabletop contact can constrain depth. Metric accuracy depends on the camera calibration and which constraints are visible. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
 
 默认的「AI 辅助识别」使用 34 KB 的三帧球心网络，以及 125 KB 的球台分割网络。球台经过可见边线和多个时刻的检查。低帧率录像还会结合运动轮廓、跨帧位移和重复曝光来筛选球心。可切换「原版球心网络」比较漏检与误报，也可选「常规识别」。模型按需加载，在本机浏览器运行。[球心模型对照与实拍结果](model/ball-tracking/experiment.md)
 
-右侧三维回放以青色实线显示通过物理拟合的轨迹。严格拟合失败时，只要同一机位已有相机标定和连续球心，玫红虚线就沿球心视线画出估计路径。深度由可用的 40 毫米球径、落台位置约束，完全缺少深度观测时采用台心参考深度。选段菜单列出深度依据。紫点表示单帧球径估计。速度和拟合误差仅来自通过检查的物理轨迹。
+每段三维球路从初始位置、速度和旋转出发，用实验室的重力、空气阻力、马格努斯力与旋转衰减模型积分。求解器优先匹配人工球心、轮廓清晰可量径的球心，以及检测与外观一致的高置信球心。其余观测仍参与拟合，偏差很大的点影响受限。相邻两段若共享落台，会一起比较落台前后的速度与球台反弹模型。自动落台的时刻可在相邻曝光之间细化。人工标记的落台时刻保持固定。
 
-AI-assisted detection runs locally in a Web Worker using single-threaded WebAssembly. Choose the original ball network for a second pass or select standard detection. In the 3D replay, solid cyan paths show accepted physics fits. Dashed pink paths give a separate single-view estimate from image rays, apparent ball size and bounce evidence. Segments without depth anchors assume the depth of the table centre. Only accepted physics fits supply speed. [Ball weights and data](dist/assets/ballnet-NOTICE.txt) · [Table weights and data](dist/assets/tablenet-NOTICE.txt)
+选择一段，再展开「本段旋转候选」，可比较零旋、上旋、下旋、侧旋及混合旋转的每秒转数（r/s）、可靠球心的重投影误差和拟合代价。上下旋相对该段水平行进方向定义，侧旋绕台面竖直轴，沿水平行进方向的旋转分量假设为零。几组旋转都能解释画面时，界面会标明无法区分。原片上的金线显示模型投影，青色观测点保留在原位置。三维回放中，证据充分的球路显示为青色实线，证据较弱的物理候选显示为玫红虚线。紫点表示由球径独立估计的位置。缺少可靠深度时，选段会标出参考深度假设，球速仅对通过检查的球路显示。
+
+Each replay integrates the lab’s gravity, aerodynamic drag, Magnus lift and spin decay model. The fit prioritizes manually marked or corroborated ball centres and usable diameters, limits the influence of outliers, and checks adjacent flights against the table rebound model at a shared bounce. Expand **Spin candidates for this flight** to compare fitted rates in rev/s, trusted-centre reprojection errors and scores. Multiple spins can fit a single camera view. The replay marks that ambiguity and assumes zero spin about the horizontal direction of travel. Gold shows the model projected onto the original footage. The 3D view shows accepted flights in solid cyan, provisional physical fits in dashed pink and independent diameter observations in purple. Only accepted fits supply speed. Both detection models run locally. [Ball weights and data](dist/assets/ballnet-NOTICE.txt) · [Table weights and data](dist/assets/tablenet-NOTICE.txt)
 
 在 OpenTTGames 的两个固定机位测试片段各抽取 24 张有台面标注的画面，与标注对照，台面区域的平均交并比（IoU）分别为 95.6% 和 96.4%（上一版为 94.2% 和 93.4%）。在 107 张视角、颜色和遮挡变化更大的有台合成图上，平均交并比为 70.7%（上一版为 54.5%）。面积重合度和四角位置应分别核对。单目录像中的球速、深度与旋转仍受标定和可观测性限制。[OpenTTGames 数据和标注说明](https://lab.osai.ai/)
 
@@ -25,6 +27,10 @@ On 24 sampled frames of the 1920 × 1080 recording `test_2`, the four corners fr
 在版本 `7a956dd` 将 30 秒的 `test_2` 整段导入桌面 Chrome，在 773 个有球标注帧上，AI 与常规识别分别有 745 帧和 426 帧的球心误差在 10 个原图像素以内。6 个无球标注帧中，两者分别有 4 帧和 1 帧误报。AI 模式得到 3.62 秒通过检查的三维球路。这段录像提供的是二维球心与事件标注。浏览器只能读取间隔画面时，仍可用 AI 识别台面，球心改用常规识别。
 
 The local sequential reader uses WebCodecs with Mediabunny 1.66.5. Other browser-supported codecs fall back to the native media element. The bundled reader includes the Input, BlobSource, CanvasSink, MP4, QTFF, WEBM and MATROSKA exports. [Corresponding Mediabunny source](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz) · [MPL 2.0 licence](dist/assets/Mediabunny-LICENSE.txt)
+
+三维留出检验使用 SpinDOE 实测轨迹。用已知参数的虚拟相机把球心投到画面，提供稀疏的理想球径，从每四个内部采样中留出一个。求解器只看其余帧，分别估计零旋转和自由旋转候选的起点与初速，再预测留出时刻的三维位置。这个检验衡量已知标定条件下的轨迹反演。真实视频还包含球心检测、轮廓和相机标定误差。[实测数据](https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories) · [校验脚本](tests/validate-video-spin.cjs)
+
+在预先筛选的 113 段中，73 段通过物理与观测检查。其中 65 段也有可行的零旋转解，可以在同一批 463 个留出点上比较。允许搜索旋转后，三维位置误差中位数从 24.82 mm 降至 7.15 mm，第 90 百分位从 80.01 mm 降至 27.78 mm。73 段均有转速歧义。与标记球的独立测量对照，采用候选的横向角速度矢量偏差中位数仍达 45.06 r/s。
 
 Run the end-to-end synthetic check with Chrome installed. To reproduce the real-video holdout, download the test_2 annotation archive and provide its ball markup file. The holdout compares six image positions against a fit using seven other frames. [OpenTTGames data and annotations](https://lab.osai.ai/)
 
@@ -73,6 +79,7 @@ Reproduce the release checks against the immutable source data with the followin
 python3 tests/fetch-benchmarks.py /tmp/rallytrace-benchmarks
 node tests/validate-contacts.cjs /tmp/rallytrace-benchmarks/rackets --check
 node tests/validate-flight.cjs /tmp/rallytrace-benchmarks/flight --check
+node tests/validate-video-spin.cjs /tmp/rallytrace-benchmarks/flight --check
 python3 model/extract-rally-cadence.py /tmp/rallytrace-benchmarks/cadence --check
 ```
 

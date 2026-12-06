@@ -65,14 +65,16 @@ assert.equal(balls.at(-1).stroke,traces[0].color);
 drag(10,0);
 assert.equal(balls.at(-1).x,21); // same video instant, rotated camera
 replay.setTime(.75,[-1,3,.4]);
-assert.equal(balls.at(-1).y,3);
-assert.equal(balls.at(-1).fill,'#cd9dff');
+assert.equal(balls.at(-1).y,1); // The animated ball stays on the model curve at a noisy size reading.
+assert.equal(balls.at(-1).stroke,traces[0].color);
 replay.setTime(1.5,[-1,3,.4]);
 assert.equal(balls.at(-1).y,.1); // accepted fit takes precedence
 const count=balls.length;
 replay.setTime(2.75);
 assert.equal(balls.length,count); // a gap in both paths
+replay.setTime(2.75,[-1,3,.4]);
+assert.equal(balls.at(-1).fill,'#cd9dff'); // independent measured size in a gap
 replay.setTime(3.5);
 assert.equal(balls.at(-1).y,2);
 replay.setData({segments:flights});
-assert.equal(balls.length,count+1); // previous shot's estimates were discarded
+assert.equal(balls.length,count+2); // previous shot's estimates were discarded

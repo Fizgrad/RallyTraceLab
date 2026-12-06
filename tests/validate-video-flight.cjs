@@ -45,7 +45,7 @@ for (let frame = first; frame <= last; frame++) {
   ((frame-first)%2===0 ? train : holdout).push(observation);
 }
 
-const fit = geometry.fitFlight(cal,train);
+const [fit] = geometry.fitPhysicalGroups(cal,[train]);
 assert.ok(fit.ok, 'Published clip failed reconstruction ('+fit.reason+')');
 const holdoutErrors = holdout.map(point => {
   const projected = geometry.project(cal,physics.atTime(fit.samples,point.t).p);
@@ -60,8 +60,9 @@ const report = {
   frames:{width,height,fps,train:train.map(o=>o.frame),holdout:holdout.map(o=>o.frame),
     bounce:first,durationSeconds:(last-first)/fps},
   calibration:{cornersPixels:corners,focalPx:cal.camera.focalPx,rmsPx:cal.camera.rmsPx},
-  fit:{model:fit.model,bounceCenterHeightM:physics.R,diameterObservations:fit.sizeCount,
-    inliers:fit.inliers,rmsPx:fit.rmsPx},
+  fit:{model:fit.model,accepted:fit.accepted,bounceCenterHeightM:physics.R,diameterObservations:fit.opticalAnchors,
+    inliers:fit.inliers,rmsPx:fit.rmsPx,distinguishesSpin:fit.spinSearch.identifiable,
+    equivalentCandidates:fit.spinSearch.equivalentCount},
   holdout:{errorsPx:holdoutErrors,rmsPx:holdoutRmsPx,maxPx:holdoutMaxPx},
   modelEstimates:{startSpeedMps:Math.hypot(...fit.samples[0].v),
     endSpeedMps:Math.hypot(...fit.samples.at(-1).v)},
@@ -70,6 +71,8 @@ const report = {
 console.log(JSON.stringify(report,null,2));
 if (process.argv.includes('--check')) {
   assert.equal(fit.inliers,7);
+  assert.equal(fit.accepted,true);
+  assert.equal(fit.spinSearch.identifiable,false,'0.10 s of 2D centres does not establish an independent spin measurement');
   assert.ok(cal.camera.rmsPx<2 && fit.rmsPx<1 && holdoutRmsPx<1 && holdoutMaxPx<1.6,
     'OpenTTGames test_2 image-plane regression tolerance exceeded');
 }
