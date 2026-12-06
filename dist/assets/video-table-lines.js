@@ -2,10 +2,21 @@
 (function (root) {
   'use strict';
   function detect(frame,mask=null) {
+    return trace(frame,mask,false) || trace(frame,mask,true);
+  }
+  function trace(frame,mask,allowNeutral) {
     const {width:w,height:h,data}=frame;
     if(w<80 || h<60 || data.length!==w*h*4) return null;
     const rowStep=Math.max(1,Math.round(h/180)), dx=Math.max(2,Math.round(w*.012));
     const points=[[],[]];
+    // A dark neutral surface is also used in competition. When its hue does
+    // not distinguish it from the court, measure the contrast across the rail.
+    function playingSide(i,j) {
+      const r=data[i],g=data[i+1],b=data[i+2],hi=Math.max(r,g,b),lo=Math.min(r,g,b);
+      if(Math.max(g,b)-r>6) return true;
+      return allowNeutral && hi<126 && hi-lo<Math.max(27,hi*.22) &&
+        Math.max(Math.abs(r-data[j]),Math.abs(g-data[j+1]),Math.abs(b-data[j+2]))>12;
+    }
     // Accumulate centres of painted stripes with blue or green surface on the inside.
     for(let y=rowStep;y<h-rowStep;y+=rowStep) {
       for(let side=0;side<2;side++) {
@@ -14,10 +25,10 @@
         for(let x=dx;x<w-dx;x++) {
           const i=4*(y*w+x), j=i+4*offset;
           const light=Math.min(data[i],data[i+1],data[i+2]);
-          const cool=Math.max(data[j+1],data[j+2])-data[j];
+
           const rise=light-Math.min(data[j],data[j+1],data[j+2]);
           const stripe=light>93 && Math.max(data[i],data[i+1],data[i+2])-light<Math.max(48,light*.56) &&
-            cool>6 && rise>30;
+            playingSide(j,i-4*offset) && rise>30;
           if(stripe) {
             if(!weight) start=x;
             weight+=rise;
@@ -70,6 +81,8 @@
         let xy=0,yy=0;
         for(const [x,y] of best){xy+=(x-xm)*(y-ym);yy+=(y-ym)**2;}
         const slope=xy/yy,c=xm-slope*(ym-mid);
+        if(out.some(l=>Math.abs(l.slope-slope)<.09 && Math.abs(l.c-c)<bin*1.5 &&
+             Math.min(l.high,high)-Math.max(l.low,low)>.7*Math.min(l.span,span))) continue;
         out.push({slope,c,low,high,span});
         if(out.length===12) break;
       }
@@ -134,29 +147,35 @@
       const reach=Math.max(2,w*.003),flank=Math.max(4,w*.006);
       const intensity=i=>Math.min(data[i],data[i+1],data[i+2]);
       const pixel=(x,y)=>4*(Math.round(y)*w+Math.round(x));
-      let supported=0;
+      let supported=0,minScore=1,total=0;
       for(let side=0;side<4;side++) {
         const a=corners[side],b=corners[(side+1)%4],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
         // corners are clockwise in mathematical coordinates, so the playing
         // surface lies to the right of the oriented segment.
         const nx=dy/len,ny=-dx/len;
-        let hits=0;
+        let hits=0,border=0;
         for(let j=1;j<=28;j++) {
           const x=a[0]+dx*j/29,y=a[1]+dy*j/29;
           if(x<2*flank || y<2*flank || x>w-1-2*flank || y>h-1-2*flank) continue;
           for(let offset=-reach;offset<=reach;offset++) {
             const px=x+offset*nx,py=y+offset*ny;
             const i=pixel(px,py),inside=pixel(px+flank*nx,py+flank*ny),outside=pixel(px-flank*nx,py-flank*ny);
-            const light=intensity(i),cool=Math.max(data[inside+1],data[inside+2])-data[inside];
-            if(light>83 && cool>5 && light-intensity(inside)>17 && light-intensity(outside)>9 &&
+            const light=intensity(i);
+            if(light>83 && playingSide(inside,outside) && light-intensity(inside)>17 && light-intensity(outside)>9 &&
                Math.max(data[i+1],data[i+2])-data[i]<Math.max(42,.41*light)) {
-              hits++;break;
+              hits++;
+              if(Math.hypot(data[outside]-data[inside],data[outside+1]-data[inside+1],data[outside+2]-data[inside+2])>36) border++;
+              break;
             }
           }
         }
+        if(hits<6 || (side%2 && border<7)) return 0;
+        const edgeScore=(hits+.45*border)/(28*1.45);
+        minScore=Math.min(minScore,edgeScore);
+        total+=edgeScore;
         if(hits>=14) supported++;
       }
-      return supported>=3;
+      return supported>=3 ? minScore*.6+total*.1 : 0;
     }
     let best=null;
     for(const a of left) for(const b of right) {
@@ -165,8 +184,9 @@
       if(overlap<minSpan || overlap<Math.max(a.span,b.span)*.65) continue;
       // Independently measure both end lines. A net can make a bright horizontal
       // ridge inside the surface, but the sidelines extend beyond it.
-      function endLine(near, reference) {
+      function endLine(near,reference,level=null) {
         let ay=near?a.high:a.low,by=near?b.high:b.low;
+        if(level!==null) ay=by=level;
         let ax=xAt(a,ay),bx=xAt(b,by);
         // If one rail disappears behind a player, its supported samples can end
         // early. Start at the more distant visible tip using the near end's roll.
@@ -191,7 +211,7 @@
             const bright=Math.min(data[i],data[i+1],data[i+2]);
             const inner=Math.min(data[j],data[j+1],data[j+2]);
             const outer=Math.min(data[l],data[l+1],data[l+2]);
-            if(Math.max(data[j+1],data[j+2])-data[j]<6 || bright<85) continue;
+            if(!playingSide(j,l) || bright<85) continue;
             const contrast=bright-inner;
             const rank=contrast*.7+Math.min(contrast,bright-outer)*.3-3*Math.abs(y-y0);
             if(contrast>16 && rank>strength) {strength=rank;pick=y;}
@@ -232,19 +252,23 @@
         }
         return {ends:[intersect(a),intersect(b)],support:inliers.length/24};
       }
-      const near=endLine(true);
-      const far=near && endLine(false,near);
+      // A jersey or post can extend one fitted sideline beyond the baseline.
+      // Use either visible tip to seed a second straight-line measurement.
+      const near=endLine(true) || endLine(true,null,Math.min(a.high,b.high));
+      const far=near && (endLine(false,near) || endLine(false,null,Math.max(a.low,b.low)));
       if(!near || !far) continue;
       const [nl,nr]=near.ends,[fl,fr]=far.ends;
       const nw=nr[0]-nl[0],fw=fr[0]-fl[0];
-      if(fw<=0 || nw<w*.20 || nw>fw*5 || nw<fw*1.035) continue;
+      if(fw<=0 || nw<Math.max(45,w*.12) || nw>fw*5 || nw<fw*1.035) continue;
       const corners=[nl,nr,fr,fl];
       if(corners.some(([x,y])=>!(x>1 && x<w-2 && y>1 && y<h-2))) continue;
-      if(!consistentCentre(corners) || !markedPerimeter(corners)) continue;
-      const rank=(near.support+far.support)*.5*Math.sqrt(nw*overlap)*(1+.3*maskContrast(corners));
-      if(!best || rank>best.rank) best={rank,corners,confidence:.64+.26*Math.min(near.support,far.support)};
+      if(!consistentCentre(corners)) continue;
+      const marking=markedPerimeter(corners);
+      if(!marking) continue;
+      const rank=(near.support+far.support)*.5*Math.sqrt(nw*overlap)*(1+.3*maskContrast(corners))*marking;
+      if(!best || rank>best.rank) best={rank,marking,corners,confidence:.64+.26*Math.min(near.support,far.support)};
     }
-    if(best) return {corners:best.corners,confidence:best.confidence,perimeter:true};
+    if(best) return {corners:best.corners,confidence:best.confidence,perimeter:true,marking:best.marking};
     return null;
   }
   // Retain small image patches on each edge. A fixed camera can survive partial
@@ -339,7 +363,7 @@
     const matched=[];
     for(const sample of recent) {
       const found=follow(sample.frame,ref);
-      if(found)matched.push({...sample,found});
+      if(found) matched.push({sample,found});
     }
     return matched;
   }

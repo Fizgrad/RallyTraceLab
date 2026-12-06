@@ -113,7 +113,7 @@
         const d=data[i],p=states[i].p,v=states[i].v;
         if(!p.every(Number.isFinite)||length(v)>maxSpeed*1.25) return null;
         const relative=minus(p,camera.center), depth=dot(cameraRows[2],relative);
-        if(depth<.10 || depth>35) return null;
+        if(depth<.10 || !G.withinCourtRange(p)) return null;
         const u=dot(cameraRows[0],relative)/depth, vv=dot(cameraRows[1],relative)/depth;
         const dx=(camera.cx+camera.focalPx*u-d.o.u)/d.sigma,dy=(camera.cy+camera.focalPx*vv-d.o.v)/d.sigma;
         const err=Math.hypot(dx,dy),weight=xyWeight(d),loss=(warm?huber:robust)(err);
@@ -129,6 +129,12 @@
           const sw=warm?Math.min(1,2/(Math.abs(e)||1)):1/(1+.25*e*e);
           cost+=(warm?huber:robust)(Math.abs(e));sizeErrors.push(e);
           row(scale(relative,1/(range*d.size.sigmaRange)),i,e,sw);
+        }
+        const hidden=G.tableOcclusion(cal,p);
+        if(hidden) {
+          const e=hidden.depth/.008;
+          physicalPenalty+=e*e;
+          row(scale(hidden.axis,125),i,e,2);
         }
         const floor=onTable(p)?P.R:P.R-height;
         if(p[2]<floor-.0005) {
@@ -192,6 +198,10 @@
       evaluated.add(key);
       const w=spinVector(top,side),result=optimize(starting,w);
       if(!result) return;
+      // A flight may pass behind the table between exposures. A consistent
+      // observed centre must leave at least part of the ball visible.
+      if(result.states.some((s,i)=>result.errors[i]<=3*data[i].sigma &&
+          (G.tableOcclusion(cal,s.p)?.depth||0)>.001)) return;
       // Check the entire simulated flight, including between sparse image points.
       const count=Math.ceil(duration*90);
       const dense=integrate(state(result.params,w),Array.from({length:count+1},(_,i)=>t0+delta*i/count));
@@ -341,10 +351,10 @@
       let best=null;
       const seen=new Set(),profile=[];
       function trial(range) {
-        if(!Number.isFinite(range) || range<.20 || range>25 || seen.has(range.toFixed(5))) return;
+        if(!Number.isFinite(range) || range<.20 || seen.has(range.toFixed(5))) return;
         seen.add(range.toFixed(5));
         const p=plus(origin,scale(axis,range));
-        if(p[2]<(onTable(p)?P.R:P.R-height)-.00001) return;
+        if(!G.withinCourtRange(p) || p[2]<(onTable(p)?P.R:P.R-height)-.00001) return;
         const left=solveSegment(cal,{...a,end:p},true);
         if(!left.ok) return;
         const right=solveSegment(cal,{...b,start:p},true);

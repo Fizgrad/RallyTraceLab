@@ -160,6 +160,71 @@
     return colours.filter(p=>Math.hypot(p[0]-paint[0],p[1]-paint[1],p[2]-paint[2])<.10).length>=colours.length*.58;
   }
 
+  // Without a focal length the tabletop homography still locates the net on
+  // the table. Estimate a search strip above it from the local pixels per metre.
+  // Only the observed bright cord contributes evidence to the baseline choice.
+  function netBand(frame,q) {
+    const {width,height,data}=frame;
+    const delta=(a,b)=>[a[0]-b[0],a[1]-b[1]], cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+    const xAxis=delta(q[1],q[2]),yAxis=delta(q[3],q[2]);
+    const warp=delta(delta(q[0],q[1]),delta(q[3],q[2]));
+    const det=cross(xAxis,yAxis);
+    if(Math.abs(det)<1) return 0;
+    const gu=cross(warp,yAxis)/det,gv=cross(xAxis,warp)/det;
+    function project(u,v,axis) {
+      return (q[0][axis]+u*(q[1][axis]*(1+gu)-q[0][axis])+v*(q[3][axis]*(1+gv)-q[0][axis]))/(1+gu*u+gv*v);
+    }
+    const probes=Array.from({length:32},(_,i)=>{
+      const u=(i+1)/33,x=project(u,.5,0),y=project(u,.5,1);
+      const du=(project(u+.001,.5,0)-x)/(.002*P.TABLE.halfWidth);
+      const dv=(project(u,.501,0)-x)/(.002*P.TABLE.halfLength);
+      return {x,y,rise:Math.hypot(du,dv)*P.TABLE.net};
+    });
+    if(!probes.every(p=>Number.isFinite(p.rise)&&p.rise>=3)) return 0;
+    const grey=(x,y)=>{const k=4*(y*width+x);return Math.min(data[k],data[k+1],data[k+2]);};
+    const flank=Math.max(2,Math.round(height/165));
+    let best=0;
+    for(let scale=.70;scale<=1.24;scale+=.045) for(let roll=-.12;roll<.13;roll+=.04) {
+      let score=0,hit=0;
+      const sections=[0,0,0,0];
+      for(let i=0;i<probes.length;i++) {
+        const p=probes[i],x=Math.round(p.x),y=Math.round(p.y-p.rise*(scale+roll*(i/31-.5)));
+        if(x<0 || x>=width || y-flank<0 || y+flank>=height) continue;
+        const upper=grey(x,y-flank),lower=grey(x,y+flank),band=grey(x,y);
+        const strength=Math.min(70,band-lower,.45*(2*band-upper-lower));
+        if(strength>14 && band>105) {score+=strength;hit++;sections[i>>3]++;}
+      }
+      if(hit>=21 && Math.min(...sections)>=3 && score/32>=31)
+        best=Math.max(best,score/(32*70));
+    }
+    return best;
+  }
+
+  // A shirt or side curtain joined to a colour mask can produce a quadrilateral
+  // with a real net running through it. Check the three finite boundaries needed
+  // to separate its playing surface from the surrounding image.
+  function visibleBoundary(frame,q) {
+    const {width,height,data}=frame,flank=Math.max(3,Math.round(width*.006));
+    const at=(x,y)=>4*(Math.round(y)*width+Math.round(x));
+    let good=0;
+    for(let k=0;k<4;k++) {
+      const a=q[k],b=q[(k+1)%4],dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+      const nx=dy/len,ny=-dx/len;
+      let support=0;
+      for(let j=1;j<=24;j++) {
+        const x=a[0]+dx*j/25,y=a[1]+dy*j/25;
+        if(x<flank+2 || y<flank+2 || x>=width-flank-2 || y>=height-flank-2) continue;
+        const inside=at(x+flank*nx,y+flank*ny),outside=at(x-flank*nx,y-flank*ny);
+        const contrast=Math.hypot(data[inside]-data[outside],data[inside+1]-data[outside+1],data[inside+2]-data[outside+2]);
+        if(contrast>40) {support++;continue;}
+        const light=i=>Math.min(data[i],data[i+1],data[i+2]),background=Math.max(light(inside),light(outside));
+        for(let d=-2;d<=2;d++) if(light(at(x+d*nx,y+d*ny))>background+24) {support++;break;}
+      }
+      if(support>=12) good++;
+    }
+    return good>=3;
+  }
+
   // Convert one thumbnail detection to native-pixel evidence. Retain no frame buffers.
   function observe(frame,detection,t,width,height) {
     if (!frame || !frame.data || frame.data.length!==frame.width*frame.height*4 || !detection) return null;
@@ -167,14 +232,16 @@
     if (!q || !Number.isFinite(t) || !(width>0 && height>0)) return null;
     if(!detection.perimeter && !coherentPaint(frame,q)) return null;
     function measure(corners) {
-      const cornerError=[];
+      const cornerError=[],bandEvidence=[];
       const evidence=[0,1].map(k=>{
-        const cal=G.calibrate(rotate(corners,k),frame.width,frame.height);
+        const q=rotate(corners,k),cal=G.calibrate(q,frame.width,frame.height);
         cornerError.push(cal.camera ? cal.camera.rmsPx/Math.max(frame.width,frame.height) : null);
-        return cal.camera ? netEvidence(frame,cal) : 0;
+        const band=detection.perimeter ? netBand(frame,q) : 0;
+        bandEvidence.push(band);
+        return Math.max(band,cal.camera ? netEvidence(frame,cal) : 0);
       });
       return {t,corners:corners.map(([u,v])=>[u*width/frame.width,v*height/frame.height]),
-        confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,cornerError};
+        confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,bandEvidence,cornerError};
     }
     const original=measure(q);
     // A measured four-line perimeter already supplies the outside of the markings.
@@ -183,9 +250,10 @@
     const refined=extendVisibleEnds(frame,q);
     if(refined) {
       const alternative=measure(refined);
-      if(Math.max(...alternative.netEvidence)>=Math.max(.32,Math.max(...original.netEvidence)-.06)) return alternative;
+      if(Math.max(...alternative.netEvidence)>=Math.max(.32,Math.max(...original.netEvidence)-.06) &&
+         (!detection.surfaceMask || visibleBoundary(frame,refined))) return alternative;
     }
-    return original;
+    return !detection.surfaceMask || visibleBoundary(frame,q) ? original : null;
   }
 
   // Normalize the inherent 180-degree ambiguity. Choose the closer-looking end
@@ -259,13 +327,17 @@
         [0,1].map(j=>median(sharp.map(m=>m.q[i][j])))) : consensus;
       const corners=chooseEnd(rotate(q,axis));
       const cal=G.calibrate(corners,width,height);
+      const bands=group.map(m=>m.sample.bandEvidence?.[(axis+m.shift)%2]).filter(Number.isFinite);
       // A short-axis swap changes which predicted net was tested on each frame.
       const evidence=group.map(m=>m.sample.netEvidence?.[(axis+m.shift)%2]).filter(Number.isFinite);
       const net=evidence.length?median(evidence):null;
-      return {corners,cal,net};
+      return {corners,cal,net,band:bands.length>=2 ? median(bands) : 0};
     });
     const possible=fits.filter(f=>f.cal.camera);
-    if(!possible.length) return pending(fits[0].cal.reason || 'camera-mismatch',fits[0].corners,fits[0].cal.plane);
+    if(!possible.length) {
+      const choice=fits[1].band>fits[0].band ? fits[1] : fits[0];
+      return pending(choice.cal.reason || 'camera-mismatch',choice.corners,choice.cal.plane);
+    }
     possible.sort((a,b)=>(b.net ?? 0)-(a.net ?? 0));
     const best=possible[0],otherFit=possible[1];
     if(otherFit && (best.net===null || best.net<.35 || best.net-(otherFit.net ?? 0)<.15))

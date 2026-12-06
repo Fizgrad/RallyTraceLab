@@ -198,3 +198,29 @@ test('recognises a translated perimeter with one edge occluded using its other t
   assert.ok(tracked);
   for(const p of nearView) assert.ok(tracked.corners.some(v=>dist([p[0]+3,p[1]-2],v)<3));
 });
+
+test('a distant table can occupy less than a fifth of the frame width with four measured boundaries',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const quad=[[178,211],[262,211],[256,155],[184,155]];
+  for(const pigment of [[35,76,131],[34,30,34]]) {
+    const frame=court(quad,pigment);
+    const found=lines.detect(frame);
+    assert.ok(found,JSON.stringify(pigment));
+    for(const p of quad) assert.ok(found.corners.some(c=>dist(p,c)<3),JSON.stringify(found.corners));
+  }
+});
+
+test('revisiting a thumbnail returns the same history record on every perimeter confirmation',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const frame=court(nearView,[32,91,142]),proposal=lines.detect(frame);
+  const sample={t:.08,frame:lines.thumbnail(frame),previous:null,confirmed:false};
+  const history=[sample];
+  const [first]=lines.lookBack(frame,proposal,history);
+  assert.strictEqual(first.sample,sample);
+  first.sample.previous={t:sample.t,corners:first.found.corners};
+  first.sample.confirmed=true;
+  const [second]=lines.lookBack(frame,proposal,history);
+  assert.strictEqual(second.sample.previous,first.sample.previous);
+  assert.equal(second.sample.confirmed,true);
+  assert.equal(lines.lookBack(frame,proposal,history.filter(s=>!s.confirmed)).length,0);
+});

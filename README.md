@@ -14,7 +14,7 @@ After the last stroke, the rally follows the ball through floor bounces, sliding
 
 ## 视频重建 / Video reconstruction
 
-导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video) [实拍球心与台角验证](model/ball-tracking/broadcast-validation.md)
+导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video) [百个 B 站来源的实拍回归](model/ball-tracking/hundred/validation.md) · [王皓与朱世赫等比赛片段的逐帧验证](model/ball-tracking/broadcast-validation.md)
 
 Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. A clear 40 mm ball outline or a tabletop contact can constrain depth. Metric accuracy depends on the camera calibration and which constraints are visible. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video)
 

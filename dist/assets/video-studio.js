@@ -154,7 +154,7 @@
     if(cal?.camera) for(const point of included) {
       if(point.duplicateExposure || record.excluded.has(point) || !point.diameterPx) continue;
       const sample=geometry.sizePosition(cal,point);
-      if(sample.ok) record.optical.push({t:point.t,p:sample.p});
+      if(sample.ok && !geometry.tableOcclusion(cal,sample.p)) record.optical.push({t:point.t,p:sample.p});
     }
     if(cal?.plane) for(const o of record.events.values()) {
       if(o.event!=='bounce') continue;
@@ -457,6 +457,7 @@
     const excluded=o && active?.excluded.has(o);
     const range=o && !excluded && geometry.sizePosition(cal,o);
     write('range',range?.ok?number(range.range)+' m ('+number(range.rangeMin)+'–'+number(range.rangeMax)+')':'—');
+    const optical=range?.ok && !geometry.tableOcclusion(cal,range.p)?range.p:null;
     const visibleFlight=flightAt(t),f=visibleFlight?.accepted?visibleFlight:null;
     showSpin(visibleFlight);
     if(visibleFlight && flightEnd===null && $('flights').options.length && document.activeElement!==$('flights'))
@@ -471,12 +472,12 @@
         s={p:lerp(a.p,s.p),v:lerp(a.v,s.v)};
       }
     }
-    const position=s?.p || (range?.ok ? range.p : null);
+    const position=s?.p || optical;
     write('xyz',position?position.map(x=>number(x)).join(' / '):'—');
-    write('method',window.RubberI18n.t(s?'飞行拟合':range?.ok?'单帧球径估计':excluded?'已排除':''));
+    write('method',window.RubberI18n.t(s?'飞行拟合':optical?'单帧球径估计':excluded?'已排除':''));
     write('speed',s?number(Math.hypot(...s.v))+' m/s':'—');
     write('error',f?number(f.rmsPx)+' px':'—');
-    drawOverlay(); replay.setTime(t,range?.ok?range.p:null);
+    drawOverlay(); replay.setTime(t,optical);
     if($('editor-panel').open && !scan) editor?.setTime(t);
   }
   function refreshEditor() {
@@ -904,21 +905,25 @@
         let tracked=null;
         if(railReference && (!proposal?.perimeter || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012))))
           tracked=rails.follow(img,railReference);
+        // Three surviving edges can track a temporarily hidden table, but a
+        // stronger independently observed perimeter can correct an older fit.
+        if(tracked && proposal?.perimeter && proposal.marking>(railReference.proposal.marking??1)+.10) tracked=null;
         if(tracked) proposal=tracked;
         const next=window.RubberVideoAutoCal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
         if(proposal?.perimeter && !tracked && next && Math.max(...next.netEvidence)>.32) {
+          const changedPerimeter=!railReference || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012));
           railReference=rails.reference(img,proposal);
-          for(const sample of rails.lookBack(img,proposal,recentTableFrames)) {
-            const measured=window.RubberVideoAutoCal.observe(sample.frame,sample.found,sample.t,player.videoWidth,player.videoHeight);
-            if(!measured) continue;
+          const revisitable=recentTableFrames.filter(sample=>!sample.confirmed || changedPerimeter);
+          for(const {sample,found} of rails.lookBack(img,proposal,revisitable)) {
+            const measured=window.RubberVideoAutoCal.observe(sample.frame,found,sample.t,player.videoWidth,player.videoHeight);
+            if(!measured || (sample.confirmed && sample.previous && shots.sameTable(sample.previous,measured,Math.max(2,player.videoWidth*.006)))) continue;
             if(sample.previous) Object.assign(sample.previous,measured);
-            else job.probes.push(measured);
+            else {job.probes.push(measured);sample.previous=measured;}
+            sample.confirmed=true;
           }
-          recentTableFrames.length=0;
-        } else if(!tracked) {
-          recentTableFrames.push({t,frame:rails.thumbnail(img),previous:next});
-          if(recentTableFrames.length>20) recentTableFrames.shift();
         }
+        recentTableFrames.push({t,frame:rails.thumbnail(img),previous:next,confirmed:!!(tracked || (proposal?.perimeter && next && Math.max(...next.netEvidence)>.32))});
+        if(recentTableFrames.length>20) recentTableFrames.shift();
         if(next) {
           const moved=lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
           if(change===1 && moved && t-lastProbe.t<.8) startShot();

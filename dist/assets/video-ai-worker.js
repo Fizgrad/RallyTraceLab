@@ -195,12 +195,13 @@
         }
       }
       const bw=maxX-minX+1,bh=maxY-minY+1;
-      if(size<3 || size>430 || peak<24 || !minX || !minY || maxX===width-1 || maxY===height-1 ||
-         Math.max(bw,bh)>29 || Math.min(bw,bh)<2)continue;
+      const extended=size>430 || Math.max(bw,bh)>29;
+      if(size<3 || size>850 || peak<24 || !minX || !minY || maxX===width-1 || maxY===height-1 ||
+         Math.max(bw,bh)>65 || Math.min(bw,bh)<2)continue;
       const x=mx/mass,y=my/mass,vx=xx/mass-x*x,vy=yy/mass-y*y,cov=xy/mass-x*y;
       const disc=Math.hypot(vx-vy,2*cov);
       const minor=Math.sqrt(1/12+(vx+vy-disc)/2),major=Math.sqrt(1/12+(vx+vy+disc)/2);
-      if(major/minor>10 || minor<.42)continue;
+      if(major/minor>16 || minor<.42 || (extended && major<2.4*minor))continue;
       const r=Math.max(4.5,major*2.4,minor*4);
       let motion=0,outsideLight=0,active=0,count=0;
       for(const radius of [r+1,r*1.7,r*2.5])for(const [cos,sin] of ringDirections) {
@@ -212,7 +213,10 @@
       const gain=mass/size,noise=backgroundChange/size,contrast=light/size-outsideLight/count;
       const score=(gain*.55+peak*.20+Math.min(50,contrast)*.36)*Math.min(1,size/7)*Math.min(1,minor/.65)/
         (1+noise*.06+motion/count*.13+active/count*3);
-      if(score<=6)continue;
+      // Long exposure streaks are acceptable when the flanking frames show
+      // the same background under the ball. A moving sleeve usually fails
+      // this check even if its bright edge forms an elongated component.
+      if(score<=6 || ((extended || major>10*minor) && (noise>gain*.40 || score<10)))continue;
       const pulse={x,y,score,radius:2*minor,ratio:major/minor,angle:.5*Math.atan2(2*cov,vx-vy),clean:noise<gain*.40};
       candidates.push({x:(x+.5)*srcW/width-.5,y:(y+.5)*srcH/height-.5,
         radius:pulse.radius*Math.sqrt(srcW*srcH/plane),pulse});

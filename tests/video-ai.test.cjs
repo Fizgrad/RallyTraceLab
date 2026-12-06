@@ -157,7 +157,11 @@ test('three independent exposures localise a travelling streak and reject a brig
       const shoeX=80+frameIndex*3;
       for(let y=124;y<157;y++)for(let x=shoeX-18;x<shoeX+18;x++)
         paint(x,y,Math.abs(x-shoeX)<2 && Math.abs(y-141)<13?230:45);
-      if(includeBall) {
+      if(includeBall==='long' && frameIndex<8) {
+        const cx=55+52*frameIndex,cy=92;
+        for(let dy=-2;dy<=2;dy++)for(let dx=-21;dx<=21;dx++)
+          if((dx/21)**2+(dy/2.4)**2<=1)paint(cx+dx,cy+dy,170);
+      } else if(includeBall===true) {
         const cx=200+frameIndex*7,cy=95+Math.round(.13*(frameIndex-5)**2);
         for(let dy=-2;dy<=2;dy++)for(let dx=-5;dx<=5;dx++)
           if((dx/5)**2+(dy/2.2)**2<=1)paint(cx+dx,cy+dy,155);
@@ -184,6 +188,12 @@ test('three independent exposures localise a travelling streak and reject a brig
     assert.equal(p.diameterPx,null);
   }
   assert.deepEqual(await measure(false),[]);
+  const long=await measure('long');
+  assert.ok(long.length>=5);
+  for(const p of long) {
+    assert.ok(Math.abs(p.x-(55+52*Math.round(p.t*30)))<1 && Math.abs(p.y-92)<1);
+    assert.ok(!p.diameterPx);
+  }
 });
 
 test('foreshortened motion can continue on measured discs only while a compact centre remains visible',()=>{
@@ -198,4 +208,23 @@ test('foreshortened motion can continue on measured discs only while a compact c
   const path=resolve(rows,480);
   assert.deepEqual(path.map(p=>p.x),positions.slice(0,9));
   assert.ok(path.slice(5).every(p=>!p.diameterPx && !p.confidence));
+});
+
+
+test('cross-modal recovery requires high network scores on three independent exposures',()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  function sample(scores) {
+    const positions=[[320,128],[314,136],[307,150]];
+    return Array.from({length:8},(_,i)=>{
+      const candidates=[];
+      if(i>=2 && i<=4) {
+        const [x,y]=positions[i-2];
+        candidates.push({x,y,radius:3,pulse:{x,y,radius:3,ratio:i===2?1.2:2,score:20,angle:0,clean:true}},
+          {x,y,confidence:scores[i-2]});
+      }
+      return {t:i/30,centered:true,candidates};
+    });
+  }
+  assert.equal(resolve(sample([.82,.91,.86]),480).length,3);
+  assert.equal(resolve(sample([.82,.91,.31]),480).length,0);
 });

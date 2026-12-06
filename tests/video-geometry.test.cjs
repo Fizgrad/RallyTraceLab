@@ -153,6 +153,26 @@ test('table contact at departure or arrival constrains a centre-only track',()=>
   assert.ok(dist(fit.samples[0].p,reversed[0].p)<.1);
 });
 
+test('a telephoto camera beyond 35 metres can reconstruct a flight over the table',()=>{
+  const cam=realCamera([-38.2,-1.3,12.2],[0,0,0],6400);
+  const cal=G.calibrate(cam.corners,width,height,{focalPx:cam.f});
+  const path=track(cam,[-1.15,-.2,.02],[5,.6,2.2],.01,55);
+  const landing=path.findIndex((s,i)=>i>0 && s.p[2]<=.02);
+  const a=path[landing-1],b=path[landing];
+  const frac=(.02-a.p[2])/(b.p[2]-a.p[2]);
+  const p=add(a.p,mul(sub(b.p,a.p),frac)),t=a.t+(b.t-a.t)*frac;
+  path.splice(landing,path.length-landing,{t,p,...cam.sphere(p)});
+  const points=path.map(({t,u,v})=>({t,u,v,manual:true}));
+  points[0].bounce=points.at(-1).bounce=true;
+  const noSpin=G.fitFlight(cal,points);
+  const [physical]=G.fitPhysicalGroups(cal,[points]);
+  for(const fit of [noSpin,physical]) {
+    assert.ok(fit.ok,fit.reason);
+    near(fit.samples[0].p[2],.02,1e-7);
+    assert.ok(dist(fit.samples.at(-1).p,path.at(-1).p)<.14);
+  }
+});
+
 test('bad event segmentation, missing time, incompatible diameter or out-of-table anchor',()=>{
   const cam=realCamera(),obs=track(cam,[-.9,-.32,.02],[6.2,1.2,2.2],.01,22);
   assert.equal(G.fitFlight(cam.cal,obs.map((o,i)=>({...o,bounce:i===10}))).reason,'split-flight');
@@ -511,4 +531,27 @@ test('high-quality anchors retain priority against a more numerous offset track 
   checkSinglePhysicalFlight(fit);
   const anchorErrors=source.filter((s,i)=>i%3===0).map(s=>dist(cam.pixel(P.atTime(fit.samples,s.t).p),s.uv));
   assert.ok(Math.max(...anchorErrors)<2.5,'consistent manual centres must outweigh offset low-confidence peaks');
+});
+
+test('a telephoto camera retains the shared racket contact of two fitted flights',()=>{
+  const cam=realCamera([-38.2,-1.3,12.2],[0,0,0],6400);
+  const cal=G.calibrate(cam.corners,width,height,{focalPx:cam.f});
+  const incoming=track(cam,[-.9,-.05,.43],[6.5,.5,.9],.012,12);
+  const contact=incoming.at(-1);
+  const outgoing=track(cam,contact.p,[-5,-.8,2.5],.012,12);
+  function observation(p,t) { return {t,...cam.sphere(p),manual:true}; }
+  const [before,after]=G.fitPhysicalGroups(cal,[
+    incoming.map(s=>observation(s.p,s.t)),
+    outgoing.map(s=>observation(s.p,contact.t+(s.t-outgoing[0].t)))
+  ]);
+  for(const fit of [before,after]) {
+    assert.ok(fit.ok,fit.reason);
+    assert.equal(fit.junctionDepthProfiles.length,1);
+    const profile=fit.junctionDepthProfiles[0];
+    near(profile.observedT,contact.t,1e-9);
+    near(profile.rangeM,dist(cam.pos,contact.p),.10);
+  }
+  const entry=before.samples.at(-1).p,exit=after.samples[0].p;
+  assert.ok(dist(entry,exit)<.001);
+  assert.ok(dist(entry,contact.p)<.10);
 });

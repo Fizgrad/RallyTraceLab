@@ -122,3 +122,9 @@ test('a disconnected mixture of court, apron and crowd colours cannot establish 
   }
   assert.equal(auto.observe(frame,{corners:slant.corners,confidence:.86},0,width,height),null);
 });
+
+test('a colour mask intersecting a real net needs finite image boundaries before fixing a camera',()=>{
+  const frame=renderNet(slant,true);
+  const result=auto.observe(frame,{corners:slant.corners,confidence:.62,surfaceMask:true},0,width,height);
+  assert.equal(result,null);
+});

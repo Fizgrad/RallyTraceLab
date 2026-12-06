@@ -243,7 +243,7 @@
     if (support.filter(v=>v>0).length<3) return null;
     const strength=support.reduce((a,b)=>a+b,0)/4;
     const confidence=Math.min(.96,.40+.27*Math.min(fill,1/fill)+.30*strength);
-    return {corners:orderQuad(corners,frame.width,frame.height),confidence};
+    return {corners:orderQuad(corners,frame.width,frame.height),confidence,surfaceMask:true};
   }
 
   function detectTable(frame,maskPrior=null) {
@@ -362,7 +362,7 @@
         if (!best || rank > best.rank) best = {rank,confidence,corners:q.map(([x,y]) => [x*step,y*step])};
       }
     }
-    return best ? {corners:orderQuad(refineCorners(frame,best.corners,step),frame.width,frame.height), confidence:best.confidence} : null;
+    return best ? {corners:orderQuad(refineCorners(frame,best.corners,step),frame.width,frame.height), confidence:best.confidence,surfaceMask:true} : null;
   }
 
   function colour(data, i, whiteFloor) {

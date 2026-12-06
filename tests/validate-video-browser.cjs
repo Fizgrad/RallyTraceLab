@@ -240,6 +240,14 @@ async function exercisePage() {
     const selector=get('detector'), initial=await requests();
     if(selector.value!=='ai' || initial.model || initial.table || initial.wasm)
       throw Error('A fresh workspace should select AI and wait for a video before loading it');
+    const partition=window.RubberVideoShots.partition;
+    let partitionChecks=0;
+    window.RubberVideoShots.partition=(probes,...args)=>{
+      if(new Set(probes.map(p=>p.t)).size!==probes.length)
+        throw Error('Repeated calibration timestamp counted as independent evidence');
+      partitionChecks++;
+      return partition(probes,...args);
+    };
     const response=await fetch('videos/video-calibration.mp4');
     if(!response.ok) throw Error('Reference file could not be loaded');
     const clip=await response.blob();
@@ -310,6 +318,7 @@ async function exercisePage() {
     document.getElementById('language-switch').click();
     if(!get('rate').labels[0].textContent.includes('Playback speed')) throw Error('Missing English preview speed label');
     const flights=get('fit').textContent, ai=await checkAI(defaultLoads);
+    if(!partitionChecks) throw Error('No calibration probe timestamps were checked');
     const result={demo,file,editedPoints,ai,english:link.textContent,flights,englishAI:get('detector').selectedOptions[0].textContent};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
   } catch(e) { await fetch('/result',{method:'POST',body:JSON.stringify({error:String(e)})}); }

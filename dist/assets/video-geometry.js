@@ -6,6 +6,9 @@
   const {plus, minus, scale, dot, cross, unit, length} = P.vec;
   const {halfLength: L, halfWidth: W, net} = P.TABLE;
   const cornersWorld = [[-L,W,0],[-L,-W,0],[L,-W,0],[L,W,0]];
+  // Numerical search volume in metres around the table origin, including run-out.
+  // Its size is independent of the distance to a telephoto camera in the stands.
+  const withinCourtRange = p => length(p) <= 35;
   const finite = Number.isFinite;
   const point2 = p => Array.isArray(p) && p.length >= 2 && finite(p[0]) && finite(p[1]);
   const distance = (a,b) => Math.hypot(...a.map((v,i) => v-b[i]));
@@ -226,6 +229,32 @@
     return finite(t)&&t>0 ? plus(c,scale(r,t)) : null;
   }
 
+  const tableSilhouettes=new WeakMap();
+  // Below the table plane, the four planes through the eye and the table edges
+  // bound the solid region hidden by the opaque top. Erode it by one ball
+  // radius so a silhouette still peeking around an edge remains observable.
+  function tableOcclusion(cal,p) {
+    const camera=cal?.camera;
+    if(!camera || p[2]>=-P.R) return null;
+    let planes=tableSilhouettes.get(camera);
+    if(!planes) {
+      planes=cornersWorld.map((a,i)=>{
+        const b=cornersWorld[(i+1)%4];
+        const normal=unit(cross(minus(a,camera.center),minus(b,camera.center)));
+        const axis=dot(normal,a)>0?scale(normal,-1):normal;
+        return {axis,offset:dot(axis,a)};
+      });
+      tableSilhouettes.set(camera,planes);
+    }
+    let depth=-p[2]-P.R,axis=[0,0,-1];
+    for(const plane of planes) {
+      const d=dot(plane.axis,p)-plane.offset-P.R;
+      if(d<=0) return null;
+      if(d<depth) {depth=d;axis=plane.axis;}
+    }
+    return {depth,axis};
+  }
+
   function sizePosition(cal,obs) {
     if (!cal?.camera) return failure('camera');
     const d=obs?.diameterPx, rawSigma=obs?.diameterSigmaPx ?? 1;
@@ -336,7 +365,7 @@
     const evalParams=(params)=>{
       if(!params || !params.every(finite)) return null;
       const p=anchor||params.slice(0,3), v=scale(params.slice(-3),1/duration);
-      if(length(v)>40 || distance(center,p)>35) return null;
+      if(length(v)>40 || !withinCourtRange(p)) return null;
       const states=simulate({p,v,t:t0,w:[0,0,0]},times);
       if(!states) return null;
       const residual=[],xy=[],diameterZ=[];
@@ -409,7 +438,8 @@
       return {...failure('poor-fit'),...fitStats};
     if(endAnchor && Math.abs(current.states[n-1].p[2]-P.R)>.045)
       return {...failure('bounce-anchor'),...fitStats};
-    const unsafe=current.states.some(s=>length(s.v)>30 || s.p[2]<-P.TABLE.height-P.R ||
+    const unsafe=current.states.some((s,i)=>length(s.v)>30 || s.p[2]<-P.TABLE.height-P.R ||
+      (good[i] && (tableOcclusion(cal,s.p)?.depth||0)>.001) ||
       (Math.abs(s.p[0])<L && Math.abs(s.p[1])<W && s.p[2]<P.R-.035));
     if(unsafe) return {...failure('poor-fit'),...fitStats};
 
@@ -630,9 +660,9 @@
     return estimates.map(e=>replacements.get(e)||e);
   }
 
-  const api={calibrate,tablePoint,project,atHeight,sizePosition,fitFlight,estimateFlight,alignFlightEstimates};
+  const api={calibrate,tablePoint,project,atHeight,tableOcclusion,sizePosition,fitFlight,estimateFlight,alignFlightEstimates};
   const physicalFit=typeof window==='undefined'?require('./video-physical-fit.js'):window.RubberVideoPhysicalFit;
-  if(physicalFit) api.fitPhysicalGroups=physicalFit(P,{...api,solve,normalEquations,simulate});
+  if(physicalFit) api.fitPhysicalGroups=physicalFit(P,{...api,solve,normalEquations,simulate,withinCourtRange});
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberVideoGeometry=api;
 })();

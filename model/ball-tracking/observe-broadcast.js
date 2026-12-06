@@ -16,7 +16,8 @@
       qa.fits.push({
         accepted: fit.accepted, depth: fit.depthSource,
         unresolvedJunction: !!fit.unresolvedJunction, rmsPx: fit.rmsPx,
-        samples: fit.samples.map(s => [s.t, ...RubberVideoGeometry.project(camera, s.p)])
+        samples: fit.samples.filter((s, i, a) => i === 0 || i === a.length - 1 ||
+          s.t - a[i - 1].t >= .008 || i % 3 === 0).map(s => [s.t, ...RubberVideoGeometry.project(camera, s.p)])
       });
     }
   }
@@ -33,7 +34,7 @@
     qa.ranges = ranges.map(r => ({from: r.start, to: r.end}));
   });
   observe(RubberVideoAutoCal, 'select', camera => {
-    qa.cameras.push({ok: camera.ok, corners: camera.corners, reason: camera.reason});
+    qa.cameras.push({ok: camera.ok, corners: camera.corners, reason: camera.reason, plane: !!camera.cal?.plane});
   });
   observe(RubberVideoEvents, 'analyze', (result, [observations]) => {
     for (const p of observations) {

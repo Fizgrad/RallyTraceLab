@@ -78,6 +78,8 @@
     if(chain.length<3)return 0;
     if(chain.some(h=>h.point.pulse.wide) &&
       chain.filter(h=>!h.point.pulse.wide && h.point.pulse.clean && h.point.pulse.score>16).length<2)return 0;
+    const supported=chain.every(h=>h.point.support>=.30);
+    if(supported && chain.filter(h=>h.point.support>=.65).length<3)return 0;
     let aligned=0,crosswise=0,isolated=0,span=0;
     const scores=[],start=chain[0].point.pulse;
     for(let i=0;i<chain.length;i++) {
@@ -86,6 +88,9 @@
       if(!d)return 0;
       const alignment=Math.abs(dx*Math.cos(p.angle)+dy*Math.sin(p.angle))/d;
       const step=d/(i>0 && i<chain.length-1?2:1);
+      // A long smear comes from motion during a single exposure. A thin
+      // sleeve edge can be much longer than its centre moves between frames.
+      if(p.ratio>=6 && p.radius*p.ratio>7 && 2*p.radius*p.ratio>4+1.8*step)return 0;
       if(p.ratio>1.6 && alignment<.69)crosswise++;
       if(p.ratio>1.45 && alignment>.82)aligned++;
       if(p.clean && p.score>16 && (p.ratio<1.7 || alignment>.78) && p.radius*p.ratio<2+2.2*step)isolated++;
@@ -93,6 +98,8 @@
     }
     scores.sort((a,b)=>a-b);
     const middle=chain.length>>1,median=scores[middle];
+    if(supported && isolated>=1 && span>Math.max(6,2.5*chain[middle].point.pulse.radius) && median>=10)
+      return median+3*chain.length+4;
     if(span<Math.max(7,4*chain[middle].point.pulse.radius) || crosswise>chain.length*.27 ||
        isolated<Math.min(3,Math.ceil(chain.length*.46)) || median<13 || (chain.length===3 && median<27))return 0;
     return median+2.2*chain.length+1.5*Math.min(4,aligned);
@@ -116,7 +123,10 @@
             const err=Math.hypot(dx-h.vx*dt,dy-h.vy*dt),clear=Math.min(a.score,b.score)>22;
             // A rapidly approaching ball can have appreciable perspective
             // acceleration between consecutive exposures.
-            const gate=1.15+780*dt*(dt+h.dt)+(clear?.46:.14)*d;
+            // A close ball can traverse and accelerate across more pixels. Its
+            // measured radius sets a projection scale when the network agrees.
+            const scale=point.support && before.support ? Math.min(a.radius,b.radius) : 0;
+            const gate=1.15+(780+480*scale)*dt*(dt+h.dt)+((clear || scale) ? .46 : .14)*d;
             if(err>gate)continue;
             const merit=Math.min(6,h.chain.length)+Math.min(1,h.average/28)-err/gate;
             if(merit>score){best=h;score=merit;}
@@ -303,6 +313,17 @@
     const hasWide=centered && frames.some(f=>f.pulses.some(p=>p.pulse.wide));
     const narrow=hasWide?centeredTracks(frames.map(f=>({...f,pulses:f.pulses.filter(p=>!p.pulse.wide)}))):centered;
     const corroborated=centered?corroboratedTrack(frames,chosen,narrow,width):null;
+    // When the regular track has a gap, three independent model peaks and
+    // clean temporal centres can corroborate a short, accelerating passage.
+    const supported=centered?centeredTracks(frames.map(f=>{
+      const peaks=f.choices.filter(p=>p.confidence>=.30),pulses=[];
+      for(const p of f.pulses) {
+        if(!p.pulse.clean || p.pulse.wide)continue;
+        const q=peaks.find(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(width*.003,p.radius*.85));
+        if(q)pulses.push({...p,support:q.confidence});
+      }
+      return {t:f.t,pulses};
+    })):null;
     const measured=centered?measuredDiscs(frames,width):null;
     const extended=centered?extendTracks(frames,centered.map((p,i)=>p || corroborated[i] || measured[i]),width):null;
     const path=[];
@@ -329,7 +350,8 @@
       if(centered && lowRate && fastCopies<Math.ceil((last-first)*.27) && frames.slice(first,last).some(f=>f.centered)) {
         if(corroborated[i] && !narrow[i])p=corroborated[i];
         else if(centered[i])p=withMatchingMeasurement(centered[i],frame.choices,width);
-        else p=corroborated[i] || measured[i] || extended[i];
+        else p=corroborated[i] || measured[i] || extended[i] ||
+          (supported[i] && withMatchingMeasurement(supported[i],frame.choices,width));
         if(!p)continue;
       } else {
         if(!p || (!p.primary && !(p.appearance>=22) && !(p.confidence>=.46)))continue;
