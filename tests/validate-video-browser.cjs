@@ -407,10 +407,26 @@ async function exercisePage() {
     if(!get('environment-status').textContent.includes('kg/m³')) throw Error('Missing shot conditions');
     get('environment-clear').click();
     if(!get('environment-clear').disabled) throw Error('Conditions were not reset');
-    const overlay=get('overlay');
-    for(const t of [.04,.18,.32]) {
-      get('player').currentTime=t;
-      await wait(()=>!get('player').seeking && !get('reference').disabled,'Seek to stationary reference');
+    // MediaRecorder timestamps depend on the runner's rendering cadence.
+    // Sample three distinct decoded exposures, even on a variable-rate WebM.
+    const overlay=get('overlay'), player=get('player'), times=[];
+    const duration=Number(get('timeline').max);
+    await window.RubberVideoReader.read(multiple,player,0,0,duration,new AbortController().signal,
+      (_,t)=>{if(!times.length || t-times.at(-1)>.002)times.push(t);});
+    // A WebM without a final frame duration can end exactly at its last
+    // timestamp. The shot is a half-open interval, so stay inside it.
+    times.pop();
+    if(times.length<3)throw Error('Too few stationary reference frames '+JSON.stringify(times));
+    const shown=new Set();
+    for(const i of [0,Math.floor(times.length/2),times.length-1]) {
+      const next=times[i+1] ?? duration;
+      let settled=false;
+      player.addEventListener('seeked',()=>{settled=true;},{once:true});
+      player.currentTime=times[i]+Math.min(.002,Math.max(0,next-times[i])/2);
+      await wait(()=>settled && !player.seeking && !get('reference').disabled,'Seek to stationary reference');
+      const stamp=get('clock').textContent;
+      if(shown.has(stamp))throw Error('Repeated reference exposure '+stamp+' in '+JSON.stringify(times));
+      shown.add(stamp);
       get('reference').click();
       const bounds=overlay.getBoundingClientRect();
       overlay.dispatchEvent(new MouseEvent('click',{clientX:bounds.x+bounds.width*446/960,
