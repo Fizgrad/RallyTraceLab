@@ -62,7 +62,7 @@ async function exercisePage() {
     canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d'),stream=canvas.captureStream(0);
     const track=stream.getVideoTracks()[0],chunks=[];
-    const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
+    const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:8000000});
     recorder.ondataavailable=e=>chunks.push(e.data);
     const stopped=new Promise(resolve=>{recorder.onstop=resolve;});
     recorder.start();
@@ -417,23 +417,30 @@ async function exercisePage() {
     // timestamp. The shot is a half-open interval, so stay inside it.
     times.pop();
     if(times.length<3)throw Error('Too few stationary reference frames '+JSON.stringify(times));
-    const shown=new Set();
-    for(const i of [0,Math.floor(times.length/2),times.length-1]) {
+    const observations=new Map();
+    for(const [i,t] of times.entries()) {
       const next=times[i+1] ?? duration;
       let settled=false;
       player.addEventListener('seeked',()=>{settled=true;},{once:true});
-      player.currentTime=times[i]+Math.min(.002,Math.max(0,next-times[i])/2);
+      player.currentTime=t+Math.min(.002,Math.max(0,next-t)/2);
       await wait(()=>settled && !player.seeking && !get('reference').disabled,'Seek to stationary reference');
       const stamp=get('clock').textContent;
-      if(shown.has(stamp))throw Error('Repeated reference exposure '+stamp+' in '+JSON.stringify(times));
-      shown.add(stamp);
+      if(observations.has(stamp))throw Error('Repeated reference exposure '+stamp+' in '+JSON.stringify(times));
       get('reference').click();
       const bounds=overlay.getBoundingClientRect();
-      overlay.dispatchEvent(new MouseEvent('click',{clientX:bounds.x+bounds.width*446/960,
-        clientY:bounds.y+bounds.height*346/540}));
+      // MouseEvent truncates coordinates to CSS pixels. On a narrow phone
+      // one CSS pixel can be three source pixels on a nine-pixel ball.
+      overlay.dispatchEvent(new MouseEvent('click',{clientX:Math.round(bounds.x+bounds.width*446/960),
+        clientY:Math.round(bounds.y+bounds.height*346/540)}));
+      const status=get('reference-status').textContent, notice=get('message').textContent;
+      observations.set(stamp,{status,notice});
+      if(status.includes('px'))break;
+      // VP8 may blur a small circle on an individual frame. Only advance
+      // past an accepted sample or an explicit rejection of its contour.
+      if(!notice.includes('已采样') && !notice.includes('轮廓清晰'))break;
     }
-    if(!get('reference-status').textContent.includes('px'))
-      throw Error('Missing diameter calibration '+get('reference-status').textContent+' '+get('message').textContent);
+    if(observations.size<3 || !get('reference-status').textContent.includes('px'))
+      throw Error('Missing diameter calibration '+JSON.stringify([...observations]));
     get('reference-clear').click();
     if(!get('reference-clear').disabled) throw Error('Reference samples were not cleared');
 
