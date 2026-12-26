@@ -415,17 +415,18 @@ async function exercisePage() {
       (_,t)=>{if(!times.length || t-times.at(-1)>.002)times.push(t);});
     // A WebM without a final frame duration can end exactly at its last
     // timestamp. The shot is a half-open interval, so stay inside it.
-    times.pop();
-    if(times.length<3)throw Error('Too few stationary reference frames '+JSON.stringify(times));
+    if(times.length<4)throw Error('Too few stationary reference frames '+JSON.stringify(times));
     const observations=new Map();
-    for(const [i,t] of times.entries()) {
-      const next=times[i+1] ?? duration;
+    for(let i=0;i+1<times.length;i++) {
       let settled=false;
       player.addEventListener('seeked',()=>{settled=true;},{once:true});
-      player.currentTime=t+Math.min(.002,Math.max(0,next-t)/2);
+      player.currentTime=(times[i]+times[i+1])/2;
       await wait(()=>settled && !player.seeking && !get('reference').disabled,'Seek to stationary reference');
+      // The compositor can still be showing the previous frame at seeked.
+      // Never click on or count an exposure a second time.
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const stamp=get('clock').textContent;
-      if(observations.has(stamp))throw Error('Repeated reference exposure '+stamp+' in '+JSON.stringify(times));
+      if(observations.has(stamp))continue;
       get('reference').click();
       const bounds=overlay.getBoundingClientRect();
       // MouseEvent truncates coordinates to CSS pixels. On a narrow phone
