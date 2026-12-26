@@ -14,11 +14,28 @@ After the last stroke, the rally follows the ball through floor bounces, sliding
 
 ## 视频重建 / Video reconstruction
 
+**多球台选择**　自动分析和「识别四角」都从可确认边界的球台中，选择四角围成的图像面积最大的一张。检测到其他球台时，会排除只落在其他台面内的自动球心候选。球在台外或高处时仍可跟踪。切镜后重新选择，手动标定优先。相邻台面粘连、严重遮挡或多个球在空中交错时仍需核对。[物理模型、三维精度与改进顺序](model/physics-reconstruction-audit.md)
+
+**Multiple tables**　Automatic analysis and single-frame detection select the largest detected playing surface by the area of its four projected corners. Automatic ball candidates on other tables are filtered out. Shots are evaluated separately and manual calibration takes priority. Check merged outlines, heavy occlusion and overlapping ball paths manually.
+
+**遮挡处理**　台角被挡住时，程序沿可见的白边推算交点。自动分析还会合并同一机位的几帧画面，再回到原帧核对台边和球网。若有一整条边始终不可见，建议在同一机位中挑选遮挡较少的画面手动标定。球短时消失后，程序依据前后运动筛选重新出现的球心。没有观测证据的帧保持空白。[遮挡测试与局限](model/occlusion-validation.md)
+
+**Occlusion**　Visible rail segments can locate a hidden corner. Automatic analysis also combines short sequences from one camera and verifies the edges and net in the original frames. After a brief interruption, measured ball candidates are checked against motion on both sides of the gap. Frames without evidence stay empty.
+
 导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video) [新增 200 个 B 站来源的逐片实测](model/ball-tracking/two-hundred/validation.md) · [百个 B 站来源的实拍回归](model/ball-tracking/hundred/validation.md) · [王皓与朱世赫等比赛片段的逐帧验证](model/ball-tracking/broadcast-validation.md)
 
 Choose a local recording to analyse the full video. The browser estimates a camera from recurring table and net features, separates camera shots, tracks the ball and fits individual flights. Review inferred contacts or select observations on the source image to correct them in batches. A clear 40 mm ball outline or a tabletop contact can constrain depth. Metric accuracy depends on the camera calibration and which constraints are visible. [Open video reconstruction](https://fizgrad.github.io/RallyTraceLab/?lang=en#video) · [200-source browser validation](model/ball-tracking/two-hundred/validation.md)
 
 视频标定结合球网和台面中线判断长宽，适用于正拍与侧拍。原片叠加的橙线应沿球员身后的两条短边，橙色虚线显示球网的模型投影。方向不对时，在「手动校正与选段」内点「交换球桌长宽方向」，也可在同一帧的球网上沿标两点。重新标定会保留原有球心观测。球员短暂挡住台角时，浏览器会用同一机位的可见台边和台外背景核对原有球桌位置。如果疑似外边的白线两侧还有同一片台面，程序会检查延伸的端线和另一侧外边，避免把双打中线当成台边。录制时可在回合前后留一小段四角可见的画面，方便自动或手动校正。
+
+**提高当前镜头的精度**
+
+1. 自动标定会用多帧白边和网带细化相机。已知焦距时，可在「手动校正与选段 → 相机参数」输入原图焦距、主点和一阶径向畸变 k₁，再确认标定。本机每种分辨率保存一组镜头参数，换镜头、变焦或裁切后要重新核对。
+2. 若视频里有静放在台面上的 40 mm 球，展开「本镜头的球径与场地校正」。在至少三帧分别点「采样静置球」和球心。选清晰、不过曝的图像，尽量覆盖几个台面位置。校正只影响当前镜头的自动球径。没有静置球时，可在不同帧手动量取清晰球径或补标真实落台。
+3. 有实测三维 CSV 和碰台前自旋时，可用「实测球路对照 → 导入自己的球路」估计球台恢复系数和动摩擦系数。检查结果后应用到单球实验，再在视频中点「读取单球场地参数」。这会复制空气密度和台面参数，拟合、试打和末段预测沿用同一组值。
+4. 「本段旋转候选」会列出位置分歧和未通过核验的原因。通过核验且有相近解时，导入单球实验后可在「来球」里切换候选，比较同一球拍动作的回球变化。
+
+**Calibration and uncertainty**　For a fixed shot, enter known intrinsics under **Camera parameters**. Use **Sample stationary ball** in at least three frames of a sharp 40 mm ball resting on the table to estimate automatic diameter bias. Copy air density and table properties from the single-shot lab if they match the recording. When several spins fit an accepted flight, the lab can replay alternative incoming states with their corresponding positions and velocities.
 
 在「跳到球路」里选择一段。「将本段导入单球实验」用这段重建的来球试打，可以在「来球」页改变击球时刻和接球技术，也可以调整拍面、挥速和套胶，再算回球。「将本镜头导入双人回合」带入同一机位的各段球路、原片时间和接触事件，缺少观测的区间保留空缺。选段中有可接球的位置时，点击「模拟接球」可从该处的球速和自旋接着打一个模拟回合。导入保留轨迹的拟合等级和旋转估计状态。原片下方的速度选择器可按 0.25× 到 2× 同步播放视频及三维预览。
 
@@ -28,11 +45,11 @@ Select a flight to use its reconstructed incoming state in the single-shot lab o
 
 默认的「AI 辅助识别」使用约 52 KB 的双输出三帧球心网络，以及 125 KB 的球台分割网络。球台经过可见边线和多个时刻的检查。低帧率录像还会结合运动轮廓、跨帧位移和重复曝光来筛选球心。可切换「原版球心网络」比较漏检与误报，也可选「常规识别」。模型按需加载，在本机浏览器运行。[球心模型对照与实拍结果](model/ball-tracking/temporal/README.md)
 
-每段三维球路从初始位置、速度和旋转出发，用实验室的重力、空气阻力、马格努斯力与旋转衰减模型积分。求解器优先匹配人工球心、轮廓清晰可量径的球心，以及检测与外观一致的高置信球心。其余观测仍参与拟合，偏差很大的点影响受限。相邻两段若共享落台，会一起比较落台前后的速度与球台反弹模型。自动落台的时刻可在相邻曝光之间细化。人工标记的落台时刻保持固定。
+每段三维球路从初始位置、速度和旋转出发，按重力、空气阻力和马格努斯力积分。每段自由飞行内自旋保持不变，触拍和落台可改变自旋。求解器优先匹配人工球心、轮廓清晰可量径的球心，以及检测与外观一致的高置信球心。其余观测仍参与拟合，偏差很大的点影响受限。相邻两段若共享落台，会一起比较落台前后的速度与球台反弹模型。自动落台的时刻可在相邻曝光之间细化。人工标记的落台时刻保持固定。
 
 选择一段，再展开「本段旋转候选」，可比较零旋、上旋、下旋、侧旋及混合旋转的每秒转数（r/s）、可靠球心的重投影误差和拟合代价。上下旋相对该段水平行进方向定义，侧旋绕台面竖直轴，沿水平行进方向的旋转分量假设为零。几组旋转都能解释画面时，界面会标明无法区分。原片上的金线显示模型投影，青色观测点保留在原位置。三维回放中，证据充分的球路显示为青色实线，证据较弱的物理候选显示为玫红虚线。紫点表示由球径独立估计的位置。缺少可靠深度时，选段会标出参考深度假设，球速仅对通过检查的球路显示。
 
-Each replay integrates the lab’s gravity, aerodynamic drag, Magnus lift and spin decay model. The fit prioritizes manually marked or corroborated ball centres and usable diameters, limits the influence of outliers, and checks adjacent flights against the table rebound model at a shared bounce. Expand **Spin candidates for this flight** to compare fitted rates in rev/s, trusted-centre reprojection errors and scores. Multiple spins can fit a single camera view. The replay marks that ambiguity and assumes zero spin about the horizontal direction of travel. Gold shows the model projected onto the original footage. The 3D view shows accepted flights in solid cyan, provisional physical fits in dashed pink and independent diameter observations in purple. Only accepted fits supply speed. Both detection models run locally. [Ball weights and data](dist/assets/ballnet-NOTICE.txt) · [Table weights and data](dist/assets/tablenet-NOTICE.txt)
+Each replay integrates gravity, aerodynamic drag and Magnus lift. Spin stays constant during each free flight and can change at contact. The fit prioritizes manually marked or corroborated ball centres and usable diameters, limits the influence of outliers, and checks adjacent flights against the table rebound model at a shared bounce. Expand **Spin candidates for this flight** to compare fitted rates in rev/s, trusted-centre reprojection errors and scores. Multiple spins can fit a single camera view. The replay marks that ambiguity and assumes zero spin about the horizontal direction of travel. Gold shows the model projected onto the original footage. The 3D view shows accepted flights in solid cyan, provisional physical fits in dashed pink and independent diameter observations in purple. Only accepted fits supply speed. Both detection models run locally. [Ball weights and data](dist/assets/ballnet-NOTICE.txt) · [Table weights and data](dist/assets/tablenet-NOTICE.txt)
 
 在 OpenTTGames 的两个固定机位测试片段各抽取 24 张有台面标注的画面，与标注对照，台面区域的平均交并比（IoU）分别为 95.6% 和 96.4%（上一版为 94.2% 和 93.4%）。在 107 张视角、颜色和遮挡变化更大的有台合成图上，平均交并比为 70.7%（上一版为 54.5%）。面积重合度和四角位置应分别核对。单目录像中的球速、深度与旋转仍受标定和可观测性限制。[OpenTTGames 数据和标注说明](https://lab.osai.ai/)
 
@@ -44,7 +61,9 @@ The local sequential reader uses WebCodecs with Mediabunny 1.66.5. Other browser
 
 三维留出检验使用 SpinDOE 实测轨迹。用已知参数的虚拟相机把球心投到画面，提供稀疏的理想球径，从每四个内部采样中留出一个。求解器只看其余帧，分别估计零旋转和自由旋转候选的起点与初速，再预测留出时刻的三维位置。这个检验衡量已知标定条件下的轨迹反演。真实视频还包含球心检测、轮廓和相机标定误差。[实测数据](https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories) · [校验脚本](tests/validate-video-spin.cjs)
 
-在预先筛选的 113 段中，73 段通过物理与观测检查。其中 65 段也有可行的零旋转解，可以在同一批 463 个留出点上比较。允许搜索旋转后，三维位置误差中位数从 24.82 mm 降至 7.15 mm，第 90 百分位从 80.01 mm 降至 27.78 mm。73 段均有转速歧义。与标记球的独立测量对照，采用候选的横向角速度矢量偏差中位数仍达 45.06 r/s。
+113 段中，新旧求解器通过了相同的 73 段。519 个留出点的三维位置误差中位数从 7.93 mm 降到 6.59 mm，P90 从 30.01 mm 降到 28.97 mm。新求解器中有 65 段也存在可行的零旋解。在这 463 个共同留出点上，零旋解与搜索旋转解的误差中位数分别为 25.27 mm、6.18 mm，P90 为 77.56 mm、25.97 mm。73 段中 71 段仍有旋转歧义。采用候选与标记球独立测量的横向角速度矢量偏差中位数为 42.13 r/s。
+
+另一次受控试验给每个可用球径都增加 0.5 px。用五个独立静置球投影估计共同偏差后，未穿过虚拟网且两次均通过的 67 段、482 个留出点上，位置误差中位数由 171.90 mm 降到 6.37 mm。没有落台且只保留零个或一个球径时，两组都没有放行球速。实际轮廓还受压缩、拖影和曝光影响。[对照口径与局限](model/physics-reconstruction-audit.md)
 
 Run the end-to-end synthetic check with Chrome installed. To reproduce the real-video holdout, download the test_2 annotation archive and provide its ball markup file. The holdout compares six image positions against a fit using seven other frames. [OpenTTGames data and annotations](https://lab.osai.ai/)
 
@@ -92,8 +111,10 @@ Reproduce the release checks against the immutable source data with the followin
 ```sh
 python3 tests/fetch-benchmarks.py /tmp/rallytrace-benchmarks
 node tests/validate-contacts.cjs /tmp/rallytrace-benchmarks/rackets --check
-node tests/validate-flight.cjs /tmp/rallytrace-benchmarks/flight --check
+node tests/validate-flight.cjs /tmp/rallytrace-benchmarks/flight --check --compare-launch
 node tests/validate-video-spin.cjs /tmp/rallytrace-benchmarks/flight --check
+node tests/validate-video-sensitivity.cjs /tmp/rallytrace-benchmarks/flight --check
+node tests/validate-video-diameter.cjs
 python3 model/extract-rally-cadence.py /tmp/rallytrace-benchmarks/cadence --check
 ```
 

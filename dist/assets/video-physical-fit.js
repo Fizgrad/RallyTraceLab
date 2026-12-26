@@ -11,6 +11,13 @@
   const median=a=>a.length?a.slice().sort((x,y)=>x-y)[Math.floor(a.length/2)]:0;
   const xyz=(a,b)=>length(minus(a,b));
   const onTable=p=>Math.abs(p[0])<=halfLength+P.R && Math.abs(p[1])<=halfWidth+P.R;
+  // The centre clears a rounded table edge at a height below R. Expanding
+  // the rectangle by R in both axes incorrectly blocks those trajectories.
+  function clearanceHeight(p) {
+    const dx=Math.max(0,Math.abs(p[0])-halfLength),dy=Math.max(0,Math.abs(p[1])-halfWidth);
+    const r2=P.R*P.R-dx*dx-dy*dy;
+    return r2>0?Math.sqrt(r2):P.R-height;
+  }
   const isBounce=o=>o.bounce || o.event==='bounce';
   const isContact=o=>isBounce(o) || o.event==='hit';
   const endpoints=(samples)=>[samples[0],samples[samples.length-1]];
@@ -18,8 +25,29 @@
   const huber=x=>x<=2?.5*x*x:2*x-2;
   const robust=x=>2*Math.log1p(x*x/4);  // bounded influence for isolated bad detections
 
-  function integrate(start,times) {
-    return G.simulate(start,times,maxSpeed*1.25);
+
+  // First-order sensitivity of an independent scale anchor to the fitted
+  // rotation, translation and log focal length. The viewing ray varies with
+  // focal length. A table point must also remain on the contact plane.
+  function cameraNoise(camera,p,contact) {
+    const cov=camera.poseCovariance;
+    if(!cov) return null;
+    const {axes,translation}=camera;
+    const q=translation.map((t,i)=>t+dot(axes.map(axis=>axis[i]),p));
+    const [x,y,z]=minus(q,translation),relative=minus(p,camera.center);
+    const changes=[[0,z,-y],[-z,0,x],[y,-x,0],[-1,0,0],[0,-1,0],[0,0,-1]];
+    if(cov.length===7) {
+      // At fixed outline area, differentiate f (|q|²-R²)^.25 / (Z²-R²)^.75.
+      const r2=dot(q,q),z2=q[2]*q[2],r=1/(r2-P.R*P.R);
+      const dz=contact?0:(1-.5*(r2-z2)*r)/(1.5*z2/(z2-P.R*P.R)-.5*r2*r);
+      changes.push([q[0]*(dz-1),q[1]*(dz-1),q[2]*dz]);
+    }
+    const world=changes.map(change=>{
+      const dp=axes.map(axis=>dot(axis,change));
+      return contact?minus(dp,scale(relative,dp[2]/relative[2])):dp;
+    });
+    const variance=cov.reduce((s,col,i)=>s+col.reduce((v,a,j)=>v+a*dot(world[i],world[j]),0),0);
+    return Math.sqrt(Math.max(0,variance));
   }
 
   function observations(cal,group) {
@@ -61,6 +89,7 @@
 
   function solveSegment(cal,segment,preview=false) {
     const {guess,start,end}=segment, camera=cal.camera;
+    const integrate=(s,times)=>G.simulate(s,times,maxSpeed*1.25,cal.environment?.air);
     const tStart=segment.startTime ?? segment.obs[0].t,tEnd=segment.endTime ?? segment.obs.at(-1).t;
     const obs=segment.obs.filter(d=>d.t>=tStart-1e-9 && d.t<=tEnd+1e-9);
     const n=obs.length,duration=tEnd-tStart;
@@ -97,17 +126,20 @@
     const cameraRows=[0,1,2].map(k=>camera.axes.map(axis=>axis[k]));
     // Solve for small initial-position and velocity corrections by linearizing
     // the camera, then re-integrate the full nonlinear flight after every update.
-    function evaluate(params,w,linear=false,warm=false) {
+    function evaluate(params,w,linear=false,warm=false,derivatives=null) {
       const s0=state(params,w);
       if(!s0.p.every(Number.isFinite)||!s0.v.every(Number.isFinite)||length(s0.v)>maxSpeed*1.25) return null;
-      const states=integrate(s0,times), residuals=[],rows=[],weights=[],errors=[],sizeErrors=[];
+      const states=integrate(s0,times), residuals=[],rows=[],weights=[],errors=[],sizeErrors=[],sizeRows=[];
       if(!states) return null;
       let cost=0, trustedCost=0,physicalPenalty=0;
       function row(axis,i,err,weight) {
         if(!linear) return;
-        const tau=(times[i]-t0)/delta;
-        const jv=scale(axis,tau);
-        rows.push(fixed?jv:[...axis,...jv]);residuals.push(err);weights.push(weight);
+        if(derivatives) rows.push(derivatives.map(path=>dot(axis,path[i])));
+        else {
+          const jv=scale(axis,(times[i]-t0)/delta);
+          rows.push(fixed?jv:[...axis,...jv]);
+        }
+        residuals.push(err);weights.push(weight);
       }
       for(let i=0;i<n;i++) {
         const d=data[i],p=states[i].p,v=states[i].v;
@@ -125,10 +157,17 @@
           row(scale(minus(cameraRows[1],scale(cameraRows[2],vv)),factor),i,dy,weight*sw);
         }
         if(d.size.ok) {
-          const range=length(relative),e=(range-d.size.range)/d.size.sigmaRange;
+          // Standardize in the measured domain. Converting diameter noise to a
+          // symmetric range error systematically overweights large silhouettes.
+          const den=depth*depth-P.R*P.R,radial=dot(relative,relative)-P.R*P.R;
+          const diameter=2*camera.focalPx*P.R*(radial/den)**.25/Math.sqrt(den);
+          const sigma=d.size.diameterSigmaPx,e=(diameter-d.size.diameterPx)/sigma;
           const sw=warm?Math.min(1,2/(Math.abs(e)||1)):1/(1+.25*e*e);
           cost+=(warm?huber:robust)(Math.abs(e));sizeErrors.push(e);
-          row(scale(relative,1/(range*d.size.sigmaRange)),i,e,sw);
+          if(linear) {
+            sizeRows.push({index:rows.length,sigma});
+            row(scale(minus(scale(relative,1/radial),scale(cameraRows[2],3*depth/den)),diameter/(2*sigma)),i,e,sw);
+          }
         }
         const hidden=G.tableOcclusion(cal,p);
         if(hidden) {
@@ -136,11 +175,12 @@
           physicalPenalty+=e*e;
           row(scale(hidden.axis,125),i,e,2);
         }
-        const floor=onTable(p)?P.R:P.R-height;
+        const floor=clearanceHeight(p);
         if(p[2]<floor-.0005) {
           const e=(p[2]-floor)/.008;
           physicalPenalty+=e*e;
-          row([0,0,125],i,e,2);
+          const overflow=(x,half)=>Math.sign(x)*Math.max(0,Math.abs(x)-half);
+          row(floor>0?[125*overflow(p[0],halfLength)/floor,125*overflow(p[1],halfWidth)/floor,125]:[0,0,125],i,e,2);
         }
       }
       if(assumedDepth) {
@@ -148,7 +188,24 @@
         const e=dot(cameraRows[2],minus(states[0].p,pSeed))/sigma;
         cost+=e*e*.5;row(scale(cameraRows[2],1/sigma),0,e,1);
       }
-      return {params,states,errors,sizeErrors,cost:cost+physicalPenalty,trustedCost,residuals,rows,weights};
+      return {params,states,errors,sizeErrors,cost:cost+physicalPenalty,trustedCost,residuals,rows,weights,sizeRows};
+    }
+
+    // Differentiate the integrated positions for the final solve. The cheap
+    // constant-velocity Jacobian above is used only to search the coarse grid.
+    function linearize(candidate,withSpin) {
+      const {result,axisRadS,topRps,sideRps}=candidate;
+      const {params,states}=result,derivatives=[];
+      for(let j=0;j<dim+(withSpin?2:0);j++) {
+        const dp=params.slice(),eps=j<dim?1e-5:.01;
+        if(j<dim) dp[j]+=eps;
+        const w=j<dim?axisRadS:spinVector(topRps+(j===dim?eps:0),sideRps+(j===dim?0:eps));
+        const shifted=integrate(state(dp,w),times);
+        if(!shifted) return null;
+        derivatives.push(shifted.map((s,i)=>scale(minus(s.p,states[i].p),1/eps)));
+      }
+      const {rows,residuals,weights,sizeRows}=evaluate(params,axisRadS,true,false,derivatives);
+      return {...G.normalEquations(rows,scale(residuals,-1),weights),derivatives,rows,weights,sizeRows};
     }
 
     // Both shared endpoints are fixed by the same camera record. Shoot with
@@ -192,11 +249,11 @@
       return !best || (final && final.cost<best.cost)?final:best;
     }
     const runList=[],evaluated=new Set();
-    function trySpin(top,side,starting) {
+    function trySpin(top,side,starting,refined=false) {
       const key=top+','+side;
       if(evaluated.has(key)||Math.hypot(top,side)>maxRps+.01) return;
       evaluated.add(key);
-      const w=spinVector(top,side),result=optimize(starting,w);
+      const w=spinVector(top,side),result=refined?evaluate(starting,w):optimize(starting,w);
       if(!result) return;
       // A flight may pass behind the table between exposures. A consistent
       // observed centre must leave at least part of the ball visible.
@@ -209,8 +266,16 @@
       let feasible=true;
       for(let i=0;i<dense.length;i++) {
         const s=dense[i],p=s.p;
-        const zMin=onTable(p)?P.R:P.R-height;
+        const zMin=clearanceHeight(p);
         if(length(s.v)>maxSpeed || p[2]<zMin-.001) {feasible=false;break;}
+        // Above R minus the same 1 mm integration/fit tolerance used for
+        // samples, no point of a straight chord can penetrate the rim further.
+        if(i && Math.min(p[2],dense[i-1].p[2])<P.R-.001) {
+          // Reuse the forward model's swept sphere to catch a thin rim that
+          // falls entirely between samples. Endpoint contacts are permitted.
+          const hit=P.sweepBox(dense[i-1].p,p,P.tableBox);
+          if(hit && hit.fraction<1-1e-5) {feasible=false;break;}
+        }
         const netDistance=Math.hypot(p[0],Math.max(0,Math.abs(p[1])-netHalf),Math.max(0,-p[2],p[2]-net));
         if(netDistance<P.R-1e-7 || (i && P.sweepBox(dense[i-1].p,p,netBounds))) {feasible=false;break;}
       }
@@ -247,16 +312,41 @@
         trySpin(best.topRps+dt*step,best.sideRps+ds*step,best.result.params);
     }
     if(!runList.length) return bad('no-physical-flight');
+    // Use a damped joint step in launch state and spin to resolve the spaces
+    // between grid points. Each trial must still pass the full collision tests.
+    if(!preview && !target) {
+      for(let it=0;it<5;it++) {
+        const limit=trustedLimit(),best=runList.filter(c=>c.trustedCost<=limit).sort(byCost)[0];
+        const system=linearize(best,true);
+        if(!system) break;
+        const {matrix,rhs}=system;
+        for(let j=0;j<matrix.length;j++) matrix[j][j]+=1e-6*matrix[j][j]+(j<dim?1e-8:1e-5);
+        const step=G.solve(matrix,rhs);
+        if(!step || length(step)<1e-4) break;
+        let improved=false;
+        for(let h=Math.min(1,20/length(step.slice(dim)));h>=.005;h/=2) {
+          const params=plus(best.result.params,scale(step.slice(0,dim),h));
+          const count=runList.length;
+          trySpin(best.topRps+step[dim]*h,best.sideRps+step[dim+1]*h,params,true);
+          if(runList.length>count && runList.at(-1).trustedCost<=limit && runList.at(-1).cost<best.cost-1e-6) {
+            improved=true;break;
+          }
+        }
+        if(!improved) break;
+      }
+    }
     const trustedCostLimit=trustedLimit();
     for(const row of runList) row.trustedEligible=row.trustedCost<=trustedCostLimit;
     const byPriority=(a,b)=>Number(b.trustedEligible)-Number(a.trustedEligible) || byCost(a,b);
     runList.sort(byPriority);
-    if(preview) return {ok:true,cost:runList[0].cost};
-    function describe(best,boundaryCosts) {
+    if(preview) return {ok:true,cost:runList[0].cost,options:runList.filter(row=>row.trustedEligible)};
+    function describe(best,boundaryCosts,compatible=()=>true) {
       const r=best.result;
       // Profile across refitted initial states, not spins at a fixed launch. This
       // is an ambiguity diagnostic on the searched grid, not a confidence interval.
-      const equivalents=runList.filter(row=>row.trustedEligible && row.cost<=best.cost+3);
+      const profile=runList.map((row,i)=>row.cost+boundaryCosts[i]);
+      const minimum=profile[runList.indexOf(best)];
+      const equivalents=runList.filter((row,i)=>row.trustedEligible && profile[i]<=minimum+3);
       const spread=Math.max(...equivalents.map(row=>Math.hypot(row.topRps-best.topRps,row.sideRps-best.sideRps)));
       const noSpin=runList.find(row=>!row.topRps&&!row.sideRps);
       const sizeCount=opt.length;
@@ -264,39 +354,79 @@
         (sizeCount<3 || best.sizeInliers>=.65*sizeCount) && median(r.errors)<=2*baselineSigma();
       function baselineSigma(){return median(data.map(d=>d.sigma));}
       const identifiable=!!(useful && duration>=.16 && n>=8 && !assumedDepth && spread<25 &&
-        noSpin && noSpin.cost>best.cost+6 && Math.hypot(best.topRps,best.sideRps)<maxRps-5);
+        noSpin && profile[runList.indexOf(noSpin)]>minimum+6 && Math.hypot(best.topRps,best.sideRps)<maxRps-5);
       const effectiveRange=equivalents.map(row=>[row.topRps,row.sideRps]);
       const summaries=runList.map(({result,samples,...summary},i)=>({...summary,
-        flightCost:summary.cost,boundaryCost:boundaryCosts[i],cost:summary.cost+boundaryCosts[i]
+        flightCost:summary.cost,boundaryCost:boundaryCosts[i],cost:profile[i],
+        equivalent:summary.trustedEligible && profile[i]<=minimum+3,
+        compatible:compatible(i)
       })).sort(byPriority);
       const selected=summaries.find(c=>c.topRps===best.topRps && c.sideRps===best.sideRps);
       const observedErrors=trusted.length?r.errors.filter((_,i)=>data[i].trusted):r.errors;
       if(median(observedErrors)>Math.max(cal.plane.size*.018,8*baselineSigma())) return bad('poor-fit');
       const zeroInit=noSpin?.initial;
-      const positionSigma=positionUncertainty();
+      // Conditional position noise, and the separate influence of a common
+      // half-pixel diameter error (which does not average away with more frames).
       function positionUncertainty() {
-        // Fit covariance is conditional on calibration. Both fixed endpoints still
-        // inherit camera and reading errors; report candidate spread independently.
-        if(target) return null;
-        const solveAt=evaluate(r.params,best.axisRadS,true);
-        const {matrix}=G.normalEquations(solveAt.rows,solveAt.residuals,solveAt.weights);
-        const diag=matrix.map((_,i)=>G.solve(matrix,Array.from({length:dim},(_,k)=>Number(k===i))));
-        if(diag.some(c=>!c)) return null;
-        const variance=[0,1,2].reduce((s,i)=>s+(fixed?diag[i][i]:diag[i][i]+2*diag[i][i+3]+diag[i+3][i+3]),0);
-        return Math.sqrt(Math.max(0,variance))*Math.max(1,median(r.errors)/baselineSigma());
+        if(target) return {positionSigma:null,halfPixelShiftM:0};
+        const system=linearize(best,false);
+        if(!system) return {};
+        const {matrix,rows,weights,sizeRows,derivatives}=system;
+        const cov=matrix.map((_,i)=>G.solve(matrix,Array.from({length:dim},(_,k)=>Number(k===i))));
+        if(cov.some(c=>!c)) return {};
+        const force=Array(dim).fill(0);
+        for(const {index,sigma} of sizeRows)
+          rows[index].forEach((a,j)=>force[j]+=.5*a*weights[index]/sigma);
+        const inner=(x,y)=>x.reduce((s,a,j)=>s+a*y[j],0);
+        const shift=cov.map(c=>inner(c,force));
+        let variance=0,halfPixelShiftM=0;
+        for(let i=0;i<n;i++) {
+          const jac=[0,1,2].map(k=>derivatives.map(path=>path[i][k]));
+          const local=jac.reduce((s,j)=>s+inner(j,cov.map(c=>inner(c,j))),0);
+          variance=Math.max(variance,local);
+          halfPixelShiftM=Math.max(halfPixelShiftM,length(jac.map(j=>inner(j,shift))));
+        }
+        return {positionSigma:Math.sqrt(variance)*Math.max(1,median(r.errors)/baselineSigma()),halfPixelShiftM};
       }
+      const {positionSigma=null,halfPixelShiftM=null}=positionUncertainty();
+      let positionSpreadM=0,speedSpreadMps=0;
+      for(const row of equivalents) for(const [i,s] of row.samples.entries()) {
+        positionSpreadM=Math.max(positionSpreadM,xyz(s.p,best.samples[i].p));
+        speedSpreadMps=Math.max(speedSpreadMps,Math.abs(length(s.v)-length(best.samples[i].v)));
+      }
+      // A shallow ray through the observed contact amplifies marking error.
+      // Evaluate ±1 reading sigma on the table plane, including fixed-end fits.
+      let contactShiftM=0;
+      for(const d of segment.obs.filter(d=>d.contact)) for(const [x,y] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const other=G.atHeight(cal,[d.o.u+x*d.sigma,d.o.v+y*d.sigma],P.R);
+        contactShiftM=Math.max(contactShiftM,other?xyz(other,d.contact):Infinity);
+      }
+      const timingShiftM=Math.max(segment.startTiming?.shiftM || 0,segment.endTiming?.shiftM || 0);
+      const anchors=segment.obs.filter(d=>d.contact || d.size.ok);
+      const cameraSigmaM=camera.poseCovariance && anchors.length?Math.max(...anchors.map(d=>
+        cameraNoise(camera,d.contact || d.size.p,!!d.contact))):null;
+      const uncertainty={positionSpreadM,speedSpreadMps,halfPixelShiftM,contactShiftM,timingShiftM,cameraSigmaM};
       // Shared non-contact range is estimated jointly; a flat range profile is
       // visible even when both endpoints make a local covariance undefined.
       const junctionDepthProfiles=[segment.startDepthProfile,segment.endDepthProfile].filter(Boolean);
       const uncertainJunction=junctionDepthProfiles.some(p=>p.gridMaxM-p.gridMinM>.6);
-      const accepted=!uncertainJunction && useful && n>=4 && duration>=.045 && !assumedDepth &&
-        (target || (positionSigma!=null && positionSigma<.30)) &&
-        (opt.length>=2 || contactCount>0 || strict?.ok);
+      const qualityIssues=[];
+      if(!useful || n<4 || duration<.045) qualityIssues.push('weak-observations');
+      // A gravity-only fit can seed a preview. Its curvature is not a second
+      // independent measurement of scale when spin is unknown.
+      if(assumedDepth || (!contactCount && best.sizeInliers<2)) qualityIssues.push('no-scale');
+      if(uncertainJunction || (!target && !(positionSigma!=null && positionSigma<.30)) ||
+         Math.max(contactShiftM,timingShiftM,halfPixelShiftM)>=.30 ||
+         Math.hypot(cameraSigmaM,positionSigma)>=.30) qualityIssues.push('unstable-depth');
+      const speed=median(best.samples.map(s=>length(s.v)));
+      if(positionSpreadM>=.30 || speedSpreadMps>Math.max(1,.35*speed)) qualityIssues.push('ambiguous-motion');
+      const accepted=qualityIssues.length===0;
       return {ok:true,accepted:!!accepted,model:'gravity-drag-magnus',samples:best.samples,
         rmsPx:best.rmsPx,trustedRmsPx:best.trustedRmsPx,trustedCount:trusted.length,
         inliers:best.inliers,total:n,duration,depthSource:guess.depthSource,assumedDepth,junctionDepthProfiles,
         inferredContacts:guess.inferredContacts,contactAnchors:contactCount,opticalAnchors:sizeCount,positionSigma,
-        spinSearch:{best:selected,candidates:summaries,equivalentCount:equivalents.length,identifiable,
+        uncertainty,qualityIssues,
+        spinSearch:{best:selected,candidates:summaries,equivalentCount:equivalents.length,identifiable:accepted && identifiable,
           trustedCostLimit,trustedEligibleCount:runList.filter(c=>c.trustedEligible).length,
           referenceDirection:direction,referenceTime:t0,maxRps,searchedCount:evaluated.size,effectiveRange,zeroInitial:zeroInit||null}};
     }
@@ -309,32 +439,63 @@
     return l.t===r.t && l.o.u===r.o.u && l.o.v===r.o.v?l:null;
   }
 
-  // An automatic bounce marks the nearest sampled image. Profile contact time
-  // between the surrounding exposure midpoints. Its missing contact pixel is
-  // extrapolated from the incoming or outgoing observed motion on that side.
+  // Search within the actual exposure midpoints, including irregular cadence.
+  // Refit BOTH arms and their shared impact location for each trial. Only the
+  // automatic timestamp may move. A sampled centre belongs to just one arm
+  // after a sub-frame shift, never to a fictitious frame at the new instant.
   function refineBounceTimes(cal,segments) {
     for(let i=1;i<segments.length;i++) {
       const a=segments[i-1],b=segments[i],mark=sharedPoint(a,b);
-      if(!mark?.contact || !mark.o.inferred || mark.o.manual || a.obs.length<4 || b.obs.length<4) continue;
-      const prev=a.obs.at(-2),next=b.obs[1];
+      if(!mark?.contact || !mark.o.inferred || mark.o.manual || mark.o.eventOverride ||
+         a.obs.length<4 || b.obs.length<4) continue;
+      const prev=a.obs.at(-2),next=b.obs[1],profile=[],seen=new Set();
       let best=null;
-      for(const fraction of [0,-.25,.25,-.5,.5]) {
-        const span=fraction>0 ? next.t-mark.t : mark.t-prev.t;
-        const dt=fraction*span,t=mark.t+dt;
-        // If contact occurs later, the marked centre is still incoming; if
-        // earlier it is already outgoing. Extrapolate on the corresponding arm.
-        const side=dt>=0?prev:next;
-        const k=dt/(mark.t-side.t);
-        const uv=[mark.o.u+k*(mark.o.u-side.o.u),mark.o.v+k*(mark.o.v-side.o.v)];
+      function trial(fraction,dx=0,dy=0) {
+        const key=[fraction,dx,dy].join('/');
+        if(Math.abs(fraction)>.5 || seen.has(key)) return;
+        seen.add(key);
+        const dt=fraction*(fraction>0?next.t-mark.t:mark.t-prev.t),t=mark.t+dt;
+        const side=dt>=0?prev:next,k=dt/(mark.t-side.t);
+        const uv=[mark.o.u+k*(mark.o.u-side.o.u)+dx,mark.o.v+k*(mark.o.v-side.o.v)+dy];
         const p=G.atHeight(cal,uv,P.R);
-        if(!p || !onTable(p)) continue;
-        const left=solveSegment(cal,{...a,end:p,endTime:t},true),right=solveSegment(cal,{...b,start:p,startTime:t},true);
-        if(!left.ok || !right.ok) continue;
-        // A small timing prior makes a shift earn its cost against both arms.
-        const cost=left.cost+right.cost+2*fraction*fraction;
-        if(!best || cost<best.cost) best={p,t,cost};
+        if(!p || !onTable(p)) return;
+        const left=solveSegment(cal,{...a,end:p,endTime:t},true);
+        if(!left.ok) return;
+        const right=solveSegment(cal,{...b,start:p,startTime:t},true);
+        if(!right.ok) return;
+        let cost=Infinity;
+        for(const incoming of left.options) {
+          const before=incoming.samples.at(-1);
+          if(before.v[2]>=-.02) continue;
+          const rebound=P.tableRebound(before,[0,0,1],cal.environment || P.defaults);
+          for(const outgoing of right.options) {
+            if(outgoing.initial.v[2]<=0) continue;
+            const dv=minus(outgoing.initial.v,rebound.v);
+            const normal=dv[2]/(.12+.12*Math.abs(before.v[2]));
+            const lateral=Math.hypot(dv[0],dv[1])/(.5+.25*Math.abs(before.v[2]));
+            cost=Math.min(cost,incoming.cost+outgoing.cost+huber(Math.abs(normal))+.5*robust(lateral));
+          }
+        }
+        if(!Number.isFinite(cost)) return;
+        cost+=.5*(fraction*fraction+(dx*dx+dy*dy)/(mark.sigma*mark.sigma));
+        const entry={p,t,cost,fraction,dx,dy};
+        profile.push(entry);
+        if(!best || cost<best.cost) best=entry;
       }
-      if(best) {a.end=b.start=best.p;a.endTime=b.startTime=best.t;}
+      for(const f of [0,-.25,.25,-.5,.5]) trial(f);
+      if(!best) continue;
+      for(const step of [.125,.0625,.03125,.015625]) {
+        const {fraction,dx,dy}=best;
+        trial(fraction-step,dx,dy);trial(fraction+step,dx,dy);
+        if(step===.0625 || step===.015625) {
+          const d=mark.sigma*(step===.0625?.5:.2);
+          for(const [u,v] of [[d,0],[-d,0],[0,d],[0,-d]]) trial(best.fraction,dx+u,dy+v);
+        }
+      }
+      a.end=b.start=best.p;a.endTime=b.startTime=best.t;
+      const near=profile.filter(x=>x.cost<=best.cost+3);
+      a.endTiming=b.startTiming={minT:Math.min(...near.map(x=>x.t)),maxT:Math.max(...near.map(x=>x.t)),
+        shiftM:Math.max(...near.map(x=>xyz(best.p,x.p)))};
     }
   }
 
@@ -354,7 +515,7 @@
         if(!Number.isFinite(range) || range<.20 || seen.has(range.toFixed(5))) return;
         seen.add(range.toFixed(5));
         const p=plus(origin,scale(axis,range));
-        if(!G.withinCourtRange(p) || p[2]<(onTable(p)?P.R:P.R-height)-.00001) return;
+        if(!G.withinCourtRange(p) || p[2]<clearanceHeight(p)-.00001) return;
         const left=solveSegment(cal,{...a,end:p},true);
         if(!left.ok) return;
         const right=solveSegment(cal,{...b,start:p},true);
@@ -385,6 +546,7 @@
   return function fitPhysicalGroups(cal,groups) {
     if(!Array.isArray(groups)) return [];
     if(!cal?.camera) return groups.map(()=>bad('camera'));
+    if(cal.environment) cal={...cal,environment:P.videoEnvironment(cal.environment)};
     const rows=groups.map(g=>observations(cal,g)),segments=prepare(cal,rows);
     refineBounceTimes(cal,segments);
     refineJunctions(cal,segments);
@@ -392,7 +554,7 @@
     const choices=solved.map(s=>s.ok?s.runList:[]);
     const link=(i,j,k)=>{
       const before=choices[i-1][j].samples.at(-1),after=choices[i][k].initial;
-      const reference=P.tableRebound(before,[0,0,1],P.defaults);
+      const reference=P.tableRebound(before,[0,0,1],cal.environment || P.defaults);
       const predicted=reference.v,vin=before.v[2],vout=after.v[2],ratio=vin<-.02?vout/-vin:null;
       const normalPlausible=ratio!=null && vout>0 && ratio>=.5 && ratio<=1.001;
       // Compare the velocity and spin impulses in world coordinates. The
@@ -444,19 +606,36 @@
       if(picked[i]==null) picked[i]=costs[i].indexOf(Math.min(...costs[i]));
       if(links[i]) picked[i-1]=parents[i][picked[i]];
     }
+    // Min-marginals over the whole connected chain. A different spin can
+    // require different neighbours. Holding those fixed understates ambiguity.
+    const future=[];
+    for(let i=solved.length-1;i>=0;i--) {
+      future[i]=choices[i].map((_,j)=>!links[i+1]?0:Math.min(...choices[i+1].map((c,k)=>
+        c.trustedEligible?links[i+1][j][k].penalty+c.cost+future[i+1][k]:Infinity)));
+    }
     const fits=solved.map((s,i)=>{
       if(!s.ok) return s;
-      const boundaryCosts=choices[i].map((_,j)=>(links[i]?.[picked[i-1]]?.[j]?.penalty || 0)+
-        (links[i+1]?.[j]?.[picked[i+1]]?.penalty || 0));
-      return s.describe(choices[i][picked[i]],boundaryCosts);
+      const boundaryCosts=choices[i].map((c,j)=>{
+        const past=links[i]?Math.min(...choices[i-1].map((_,k)=>costs[i-1][k]+links[i][k][j].penalty)):0;
+        return past+future[i][j];
+      });
+      // Only transfer a single alternative into the receiving lab if it is
+      // compatible with the ACTUAL neighbouring arcs retained in the snapshot.
+      function compatible(j) {
+        const incoming=links[i]?.[picked[i-1]]?.[j],outgoing=links[i+1]?.[j]?.[picked[i+1]];
+        return (!incoming || incoming.plausible) && (!outgoing || outgoing.plausible);
+      }
+      return s.describe(choices[i][picked[i]],boundaryCosts,compatible);
     });
     for(let i=1;i<fits.length;i++) {
       if(!links[i] || !fits[i-1].ok || !fits[i].ok) continue;
       const mark=sharedPoint(segments[i-1],segments[i]), check=links[i][picked[i-1]][picked[i]];
       const contact=fits[i].samples[0],checked={observedT:mark.t,t:contact.t,p:contact.p,inferred:!!mark.o.inferred,
-        ...check};
+        ...check,timingProfile:segments[i].startTiming || null};
       fits[i-1].outgoingBounce=fits[i].incomingBounce=checked;
-      if(!check.plausible) {fits[i-1].accepted=false;fits[i].accepted=false;}
+      if(!check.plausible) for(const fit of [fits[i-1],fits[i]]) {
+        fit.accepted=false;fit.spinSearch.identifiable=false;fit.qualityIssues.push('bounce-impulse');
+      }
     }
     // A change of image velocity can separate two flights without measuring
     // the distance at their junction. If those shared depths force an arc away
@@ -503,6 +682,7 @@
       result.accepted=false;
       result.spinSearch.identifiable=false;
       result.unresolvedJunction=true;
+      result.qualityIssues.push('unresolved-junction');
       fits[i]=result;
     }
     return fits;

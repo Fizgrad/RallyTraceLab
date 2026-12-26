@@ -8,13 +8,13 @@
   const vector=a=>Array.isArray(a) && a.length===3 && a.every(Number.isFinite);
   function create(input) {
     if(!Array.isArray(input?.flights)) return null;
-    const flights=[];
+    const flights=[],environment=P.videoEnvironment(input.environment);
     for(const f of input.flights) {
       if(!Array.isArray(f?.samples) || f.samples.length<2 ||
         f.samples.some((s,i)=>!Number.isFinite(s?.t) || ![s.p,s.v,s.w].every(vector) ||
           (i>0 && s.t<=f.samples[i-1].t))) continue;
       const samples=f.samples.map(s=>({t:s.t,p:s.p.slice(),v:s.v.slice(),w:s.w.slice()}));
-      flights.push({samples,start:samples[0].t,end:samples.at(-1).t,accepted:f.accepted===true,
+      flights.push({samples,environment,start:samples[0].t,end:samples.at(-1).t,accepted:f.accepted===true,
         spinIdentifiable:f.spinIdentifiable===true || f.spinSearch?.identifiable===true,
         rmsPx:f.rmsPx,assumedDepth:f.assumedDepth===true});
     }
@@ -36,7 +36,7 @@
     events.sort((a,b)=>a.t-b.t);
     const selected=flights.find(f=>Number.isFinite(input.startTime) && Math.abs(f.start-input.startTime)<=eps) ||
       flights[input.selectedIndex]||flights[0];
-    return {sourceName:String(input.sourceName||''),flights,events,start,end,duration:end-start,selected};
+    return {sourceName:String(input.sourceName||''),flights,environment,events,start,end,duration:end-start,selected};
   }
   function flightAt(video,t) {
     // At a shared contact, use the outgoing state. Never bridge a missed interval.
@@ -70,7 +70,7 @@
       const stance=R.playerAt(s.p,side);
       if(stance.outsideReach || stance.placementIssue) continue;
       if(events.some(e=>e.type==='bounce' && Math.abs(e.t-s.t)<=eps)) continue;
-      return {side,t:s.t,state:{...s,t:0}};
+      return {side,t:s.t,state:{...s,t:0},environment:flight.environment};
     }
     return null;
   }

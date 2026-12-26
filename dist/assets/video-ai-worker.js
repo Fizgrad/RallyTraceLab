@@ -196,7 +196,7 @@
       }
       const bw=maxX-minX+1,bh=maxY-minY+1;
       const extended=size>430 || Math.max(bw,bh)>29;
-      if(size<3 || size>850 || peak<24 || !minX || !minY || maxX===width-1 || maxY===height-1 ||
+      if(size<3 || size>850 || peak<16 || !minX || !minY || maxX===width-1 || maxY===height-1 ||
          Math.max(bw,bh)>65 || Math.min(bw,bh)<2)continue;
       const x=mx/mass,y=my/mass,vx=xx/mass-x*x,vy=yy/mass-y*y,cov=xy/mass-x*y;
       const disc=Math.hypot(vx-vy,2*cov);
@@ -211,6 +211,12 @@
         motion+=Math.min(70,delta);active+=Number(delta>15);outsideLight+=mid[k];count++;
       }
       const gain=mass/size,noise=backgroundChange/size,contrast=light/size-outsideLight/count;
+      // A dim ball can cross a nearly uniform background without a strong
+      // absolute peak. Pass these only as compact, isolated temporal evidence.
+      // The path solver separately requires sustained motion across exposures.
+      const weak=peak<24;
+      if(weak && (size<6 || size>72 || major>2.4*minor || noise>gain*.20 ||
+         motion/count>4 || active/count>.08 || contrast<12)) continue;
       const score=(gain*.55+peak*.20+Math.min(50,contrast)*.36)*Math.min(1,size/7)*Math.min(1,minor/.65)/
         (1+noise*.06+motion/count*.13+active/count*3);
       // Long exposure streaks are acceptable when the flanking frames show
@@ -218,10 +224,12 @@
       // this check even if its bright edge forms an elongated component.
       if(score<=6 || ((extended || major>10*minor) && (noise>gain*.40 || score<10)))continue;
       const pulse={x,y,score,radius:2*minor,ratio:major/minor,angle:.5*Math.atan2(2*cov,vx-vy),clean:noise<gain*.40};
+      if(weak) pulse.weak=true;
       candidates.push({x:(x+.5)*srcW/width-.5,y:(y+.5)*srcH/height-.5,
         radius:pulse.radius*Math.sqrt(srcW*srcH/plane),pulse});
     }
-    return candidates.sort((a,b)=>b.pulse.score-a.pulse.score).slice(0,20);
+    return candidates.sort((a,b)=>Number(!!a.pulse.weak)-Number(!!b.pulse.weak) ||
+      b.pulse.score-a.pulse.score).slice(0,20);
   }
 
   // Isolate compact bright centres with evidence of motion across a longer

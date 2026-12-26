@@ -55,8 +55,81 @@
     return xy && [...xy,0];
   }
 
+  // The supplied focal length and principal point are in source pixels.
+  // For k1<0, r+k1*r^3 turns at r=1/sqrt(-3*k1). The increasing branch
+  // must cover the entire sensor, including the farthest *distorted* corner.
+  function validLens(lens,focalPx,width,height) {
+    if(!lens || ![lens.cx,lens.cy,lens.k1,focalPx,width,height].every(finite) ||
+       !(focalPx>0 && lens.cx>=0 && lens.cx<width && lens.cy>=0 && lens.cy<height))return false;
+    const rd=Math.hypot(Math.max(lens.cx,width-lens.cx),Math.max(lens.cy,height-lens.cy))/focalPx;
+    const c=lens.k1*rd*rd;
+    return finite(c) && c> -4/27;
+  }
+
+  // All solvers operate on one centred, undistorted pinhole view. Invert the
+  // radial law on its monotone branch, solving for the scale ru / rd.
+  function undistortPixel(cal,uv) {
+    if(!point2(uv))return null;
+    const lens=cal?.plane?.lens;
+    if(!lens)return uv;
+    const x=uv[0]-lens.cx,y=uv[1]-lens.cy;
+    const c=lens.k1*((x/lens.focalPx)**2+(y/lens.focalPx)**2);
+    if(!finite(c) || c<= -4/27)return null;
+    let s=1;
+    if(c!==0) {
+      let lo=c>0?0:1,hi=c>0?Math.min(1,Math.cbrt(1/c)):1.5;
+      for(let i=0;i<44;i++) {
+        s=(lo+hi)/2;
+        if(s*(1+c*s*s)<1)lo=s;else hi=s;
+      }
+    }
+    return [cal.plane.width/2+x*s,cal.plane.height/2+y*s];
+  }
+
+  function sensorPixel(lens,x,y) {
+    const k=lens.k1*((x/lens.focalPx)**2+(y/lens.focalPx)**2);
+    if(!finite(k) || 1+3*k<=0)return null;
+    return [lens.cx+x*(1+k),lens.cy+y*(1+k)];
+  }
+
+  // Tangential and radial stretches of the distortion map. The equivalent
+  // diameter of a small disc scales with the square root of the determinant.
+  const diameterScale=k=>Math.sqrt((1+k)*(1+3*k));
+
+  function pinhole(cal) {
+    const {lens,...plane}=cal.plane;
+    const camera={...cal.camera,cx:plane.width/2,cy:plane.height/2,k1:0};
+    return {...cal,plane,camera,diameterCalibration:null};
+  }
+
+  function rectifyObservation(cal,o) {
+    const uv=o && undistortPixel(cal,[o.u,o.v]);
+    if(!uv)return null;
+    const [u,v]=uv,p={...o,u,v};
+    if(!finite(o.diameterPx))return p;
+    const {width,height,lens}=cal.plane;
+    const k=lens.k1*(((u-width/2)/lens.focalPx)**2+((v-height/2)/lens.focalPx)**2);
+    const scale=diameterScale(k);
+    // Detector bias is additive in native pixels. Subtract before changing
+    // scale and clear it in pinhole() so nested fits cannot apply it twice.
+    const d=correctedDiameter(cal,o);
+    const sigma=o.diameterSigmaPx ?? 1;
+    if(d<4 || !finite(sigma) || !(sigma>0 && scale>0))return {...p,diameterPx:null};
+    p.diameterPx=d/scale;
+    // A hand-picked diameter has no recorded direction. Account for the
+    // difference between the two local stretches in its uncertainty.
+    const angular=o.diameterKind==='area'?0:d*Math.abs(k)/scale;
+    p.diameterSigmaPx=Math.hypot(sigma,angular)/scale;
+    return p;
+  }
+
+  function rectifyGroup(cal,group) {
+    return Array.isArray(group)?group.map(o=>rectifyObservation(cal,o)):group;
+  }
+
   function tablePoint(cal, uv) {
-    return cal?.plane && point2(uv) ? imageToTable(cal.plane,uv) : null;
+    const pixel=cal?.plane && undistortPixel(cal,uv);
+    return pixel ? imageToTable(cal.plane,pixel) : null;
   }
 
   function cameraProjection(camera,p) {
@@ -67,11 +140,16 @@
 
   function project(cal,p) {
     if (!cal?.plane || !Array.isArray(p) || p.length!==3 || !p.every(finite)) return null;
-    if (cal.camera) return cameraProjection(cal.camera,p);
+    const lens=cal.plane.lens;
+    if (cal.camera) {
+      const uv=cameraProjection(cal.camera,p);
+      return lens && uv?sensorPixel(lens,uv[0]-lens.cx,uv[1]-lens.cy):uv;
+    }
     if (p[2]!==0) return null;
     const {h,width,height,size}=cal.plane, [x,y]=p, d=h[6]*x+h[7]*y+1;
-    return Math.abs(d)>1e-10 ? [width/2+size*(h[0]*x+h[1]*y+h[2])/d,
-      height/2+size*(h[3]*x+h[4]*y+h[5])/d] : null;
+    if(!(Math.abs(d)>1e-10))return null;
+    const u=size*(h[0]*x+h[1]*y+h[2])/d,v=size*(h[3]*x+h[4]*y+h[5])/d;
+    return lens?sensorPixel(lens,u,v):[width/2+u,height/2+v];
   }
 
   function makeCamera(plane, f) {
@@ -127,13 +205,13 @@
         if(damping>1e6) break;
       }
     }
-    let focalRelativeSigma=0;
-    if(!known) {
-      const {matrix}=normalEquations(derivatives(),errors);
-      const col=solve(matrix,[0,0,0,0,0,0,1]);
-      const noise=Math.max(1,Math.sqrt(cost/Math.max(1,errors.length-dims)));
-      focalRelativeSigma=col && col[6]>0 ? noise*Math.sqrt(col[6]) : Infinity;
-    }
+    const {matrix}=normalEquations(derivatives(),errors);
+    const noise2=Math.max(1,cost/Math.max(1,errors.length-dims));
+    // The log-focal and pose terms are strongly correlated. Preserve the
+    // off-diagonals so a shift of the camera centre is not counted twice.
+    const cov=matrix.map((_,i)=>solve(matrix,matrix.map((_,j)=>i===j?noise2:0)));
+    camera.poseCovariance=cov.every(Boolean)?cov:null;
+    const focalRelativeSigma=known?0:cov[6]?.[6]>0?Math.sqrt(cov[6][6]):Infinity;
     return {camera,focalRelativeSigma};
   }
 
@@ -141,6 +219,19 @@
     const invalid={ok:false,reason:'corners',plane:null,camera:null};
     if (!(finite(width)&&finite(height)&&width>0&&height>0) || !Array.isArray(corners) ||
         corners.length!==4 || !corners.every(point2)) return invalid;
+    if(options.lens!=null) {
+      const {lens,focalPx,netTop,netLine}=options;
+      if(!validLens(lens,focalPx,width,height))return {...invalid,reason:'invalid-lens'};
+      const {cx,cy,k1}=lens,plane={width,height,lens:{cx,cy,k1,focalPx}};
+      const rectify=uv=>undistortPixel({plane},uv);
+      const opts={...options,lens:null};
+      if(netTop!=null)opts.netTop=rectify(netTop) || [];
+      if(Array.isArray(netLine))opts.netLine=netLine.map(rectify);
+      const result=calibrate(corners.map(rectify),width,height,opts);
+      if(result.plane)result.plane.lens=plane.lens;
+      if(result.camera)Object.assign(result.camera,{cx,cy,k1});
+      return result;
+    }
     const size=Math.max(width,height), sign=[];
     for (let i=0; i<4; i++) {
       const a=corners[i], b=corners[(i+1)%4], c=corners[(i+2)%4];
@@ -227,6 +318,62 @@
     return {...result,camera:{...camera,focalSource,focalRelativeSigma}};
   }
 
+  // A complete metric solution fixes the baseline assignment first. Refine that
+  // pose using signed distances to repeatedly observed outer rails and net tape.
+  // A line only measures the normal component. Its sampled endpoints need not
+  // coincide with physical corners, especially under partial occlusion.
+  function refineCameraLines(cal,corners,rails,tapes=[]) {
+    if(!cal?.camera || !cal.plane || cal.camera.focalSource==='provided' ||
+       !Array.isArray(corners) || corners.length!==4 || !corners.every(point2) ||
+       !Array.isArray(rails) || rails.length!==4)return null;
+    const groups=[...rails,tapes];
+    if(!groups.every(row=>Array.isArray(row) && row.length!==1 &&
+       row.every(line=>Array.isArray(line) && line.length===2 && line.every(point2) && distance(...line)>5)))return null;
+    // Preserve the independent height constraint that enabled a weak view.
+    if(cal.camera.focalSource==='table-and-net' && !tapes.length)return null;
+    // A single border or two parallel markings cannot constrain both axes.
+    if(!(rails[0].length || rails[2].length) || !(rails[1].length || rails[3].length))return null;
+    const {size,width,height}=cal.plane;
+    const lines=groups.flatMap((group,i)=>group.map(([a,b])=>{
+      const len=distance(a,b);
+      const normal=[(a[1]-b[1])/len,(b[0]-a[0])/len];
+      // Repeated measurements of the same line have correlated errors. Cap
+      // their combined weight, regardless of how many frames survived.
+      const weight=(i===4?1:2)/Math.sqrt(group.length);
+      return {i,weight,error:uv=>normal[0]*(uv[0]-a[0])+normal[1]*(uv[1]-a[1])};
+    }));
+    const netEnds=[[0,W,net],[0,-W,net]];
+    const projectCorners=c=>cornersWorld.map(p=>cameraProjection(c,p));
+    function residual(c) {
+      const q=projectCorners(c),tape=netEnds.map(p=>cameraProjection(c,p));
+      if(q.includes(null)||tape.includes(null))return Array(8+2*lines.length).fill(1e6);
+      const residuals=q.flatMap((p,i)=>minus(p,corners[i]));
+      for(const {i,weight,error} of lines) {
+        const [a,b]=i===4?tape:[q[i],q[(i+1)%4]];
+        residuals.push(weight*error(a),weight*error(b));
+      }
+      return residuals;
+    }
+    const {camera,focalRelativeSigma}=refineCamera(cal.camera,residual,false);
+    if(!(camera.center[2]>0 && camera.focalPx>=size*.20 && camera.focalPx<=size*8 &&
+       Math.abs(camera.focalPx/cal.camera.focalPx-1)<.15 && focalRelativeSigma<=.20))return null;
+    const q=projectCorners(camera);
+    if(q.some((p,i)=>!p || p[0]<0 || p[1]<0 || p[0]>=width || p[1]>=height ||
+        distance(p,corners[i])>Math.max(4,size*.0045)))return null;
+    const weight=2*lines.reduce((sum,l)=>sum+l.weight**2,0);
+    const lineRms=c=>Math.hypot(...residual(c).slice(8))/Math.sqrt(weight);
+    const rmsPx=lineRms(camera),beforeRmsPx=lineRms(cal.camera);
+    if(!(rmsPx<beforeRmsPx && rmsPx<Math.max(1.5,size*.0018)))return null;
+    // Rebuild the tabletop homography from the same rigid pose used off-plane.
+    const [x,y]=camera.axes,t=camera.translation,f=camera.focalPx/size;
+    const h=[f*x[0],f*y[0],f*t[0],f*x[1],f*y[1],f*t[1],x[2],y[2]].map(v=>v/t[2]);
+    camera.rmsPx=Math.hypot(...residual(camera))/Math.sqrt(4+weight);
+    camera.focalRelativeSigma=Math.max(cal.camera.focalRelativeSigma,focalRelativeSigma);
+    if(tapes.length)camera.focalSource='table-and-net';
+    camera.lineFit={railSupport:rails.map(row=>row.length),tapeSupport:tapes.length,rmsPx,beforeRmsPx};
+    return {cal:{...cal,plane:{...cal.plane,h},camera},corners:q};
+  }
+
   // Ray from a true sphere-centre projection (the apparent outline centre differs
   // from it by O((R/Z)^2), negligible for tracking, corrected for size inversion).
   function ray(camera,uv) {
@@ -235,6 +382,7 @@
   }
   function atHeight(cal,uv,z) {
     if(!cal?.camera || !point2(uv) || !finite(z)) return null;
+    if(cal.plane?.lens)return atHeight(pinhole(cal),undistortPixel(cal,uv),z);
     const r=ray(cal.camera,uv), c=cal.camera.center, t=(z-c[2])/r[2];
     return finite(t)&&t>0 ? plus(c,scale(r,t)) : null;
   }
@@ -265,9 +413,62 @@
     return {depth,axis};
   }
 
+  // Area-equivalent outline of a sphere with a known centre in world space.
+  function sphereDiameter(cal,p) {
+    const c=cal?.camera;
+    if(!c || !Array.isArray(p) || p.length!==3 || !p.every(finite)) return null;
+    const relative=minus(p,c.center),z=dot(c.axes.map(axis=>axis[2]),relative);
+    if(z<=P.R) return null;
+    const den=z*z-P.R*P.R;
+    const d=2*c.focalPx*P.R*((dot(relative,relative)-P.R*P.R)/den)**.25/Math.sqrt(den);
+    if(!cal.plane?.lens)return d;
+    const k=cal.plane.lens.k1*(dot(relative,relative)/(z*z)-1);
+    return 1+3*k>0?d*diameterScale(k):null;
+  }
+
+  // Independent exposures of a stationary 40 mm ball on the tabletop, measured
+  // by the same detector as the footage. Free flights do not set this offset.
+  function diameterCalibration(cal,refs) {
+    const offsets=[],seen=new Set();
+    for(const o of refs || []) {
+      if(!o || ![o.t,o.u,o.v,o.diameterPx].every(finite) || seen.has(o.t) ||
+         o.duplicateExposure || o.blurred || o.diameterReliable===false || o.diameterKind!=='area') continue;
+      const p=atHeight(cal,[o.u,o.v],P.R);
+      if(!p || Math.abs(p[0])>L || Math.abs(p[1])>W) continue;
+      const d=sphereDiameter(cal,p),offset=o.diameterPx-d;
+      if(!(d>=5 && Math.abs(offset)<=Math.min(2,d*.15))) continue;
+      seen.add(o.t);offsets.push(offset);
+    }
+    const mid=a=>{
+      const s=a.slice().sort((x,y)=>x-y);
+      return (s[(s.length-1)>>1]+s[s.length>>1])/2;
+    };
+    if(offsets.length<3) return {ok:false,count:offsets.length};
+    const m=mid(offsets),deviation=mid(offsets.map(x=>Math.abs(x-m)));
+    const kept=offsets.filter(x=>Math.abs(x-m)<=Math.max(.25,3*deviation));
+    if(kept.length<Math.max(3,.65*offsets.length) || deviation>.25)
+      return {ok:false,count:offsets.length,unstable:true};
+    return {ok:true,count:kept.length,biasPx:mid(kept),scatterPx:1.4826*deviation};
+  }
+
+  function correctedDiameter(cal,obs) {
+    const bias=cal.diameterCalibration;
+    const correct=obs?.diameterKind==='area' && bias?.ok && finite(bias.biasPx);
+    return finite(obs?.diameterPx)?obs.diameterPx-(correct?bias.biasPx:0):null;
+  }
+
   function sizePosition(cal,obs) {
     if (!cal?.camera) return failure('camera');
-    const d=obs?.diameterPx, rawSigma=obs?.diameterSigmaPx ?? 1;
+    if(cal.plane?.lens) {
+      const ideal=sizePosition(pinhole(cal),rectifyObservation(cal,obs));
+      if(!ideal.ok)return ideal;
+      // Public readings are in source pixels. Inside the fit the entire shot
+      // has already been rectified, so its residuals stay in pinhole pixels.
+      const diameterPx=correctedDiameter(cal,obs);
+      return {...ideal,diameterPx,diameterSigmaPx:ideal.diameterSigmaPx*diameterPx/ideal.diameterPx};
+    }
+    const d=correctedDiameter(cal,obs);
+    const rawSigma=obs?.diameterSigmaPx ?? 1;
     if (!finite(d)||d<4||!finite(rawSigma)||rawSigma<=0||
         obs.diameterReliable===false||obs.blurred===true) return failure('diameter');
     const c=cal.camera, f=c.focalPx;
@@ -296,7 +497,7 @@
 
   // Backward integration reverses aerodynamic damping. Reject a trial as soon
   // as it leaves the fitted speed range, before the next RK4 stage can overflow.
-  function simulate(start,times,speedLimit=40) {
+  function simulate(start,times,speedLimit=40,air=P.defaults.air) {
     let s=start;
     if(!(length(s.v)<=speedLimit)) return null;
     const output=[];
@@ -305,7 +506,7 @@
       if(n>0) {
         const dt=(t-s.t)/n;
         for(let i=0;i<n;i++) {
-          s=P.advance(s,dt,P.defaults.air);
+          s=P.advance(s,dt,air);
           if(!(length(s.v)<=speedLimit)) return null;
         }
       }
@@ -316,6 +517,7 @@
 
   function fitFlight(cal,observations) {
     if(!cal?.camera) return failure('camera');
+    if(cal.plane?.lens)return fitFlight(pinhole(cal),rectifyGroup(cal,observations));
     if(!Array.isArray(observations) || observations.some((o,i)=>
       !o || ![o.t,o.u,o.v].every(finite) || (i>0 && o.t<=observations[i-1].t)))
       return failure('observations');
@@ -376,7 +578,7 @@
       if(!params || !params.every(finite)) return null;
       const p=anchor||params.slice(0,3), v=scale(params.slice(-3),1/duration);
       if(length(v)>40 || !withinCourtRange(p)) return null;
-      const states=simulate({p,v,t:t0,w:[0,0,0]},times);
+      const states=simulate({p,v,t:t0,w:[0,0,0]},times,40,cal.environment?.air);
       if(!states) return null;
       const residual=[],xy=[],diameterZ=[];
       for(let i=0;i<n;i++) {
@@ -475,7 +677,7 @@
     const count=Math.ceil(duration*90);
     const renderTimes=Array.from({length:count+1},(_,i)=>t0+sign*duration*i/count);
     const samples=simulate({p:anchor||params.slice(0,3),v:scale(params.slice(-3),1/duration),
-      t:t0,w:[0,0,0]},renderTimes);
+      t:t0,w:[0,0,0]},renderTimes,40,cal.environment?.air);
     if(!samples) return failure('poor-fit');
     if(backwards) samples.reverse();
     return {ok:true,reason:null,samples,...fitStats,positionSigma,
@@ -494,6 +696,7 @@
   // projection ray. It makes no claim about velocity, flight time, spin or drag.
   function estimateFlight(cal, observations) {
     if(!cal?.camera) return failure('camera');
+    if(cal.plane?.lens)return estimateFlight(pinhole(cal),rectifyGroup(cal,observations));
     if(!Array.isArray(observations) || observations.some((o,i)=>
       !o || ![o.t,o.u,o.v].every(finite) || (i>0 && o.t<=observations[i-1].t)))
       return failure('observations');
@@ -592,6 +795,7 @@
   // neither exists, the nearest actual depth anchors can bracket the boundary.
   function alignFlightEstimates(cal,groups,fits,estimates) {
     if(!cal?.camera || !estimates?.length || groups.length<2) return estimates || [];
+    if(cal.plane?.lens)return alignFlightEstimates(pinhole(cal),groups.map(g=>rectifyGroup(cal,g)),fits,estimates);
     const c=cal.camera,forward=c.axes.map(axis=>axis[2]);
     const depth=p=>dot(minus(p,c.center),forward);
     const onRay=(o,z)=>{
@@ -670,9 +874,16 @@
     return estimates.map(e=>replacements.get(e)||e);
   }
 
-  const api={calibrate,tablePoint,project,atHeight,tableOcclusion,sizePosition,fitFlight,estimateFlight,alignFlightEstimates};
+  const api={calibrate,validLens,undistortPixel,refineCameraLines,tablePoint,project,atHeight,tableOcclusion,sizePosition,sphereDiameter,
+    diameterCalibration,fitFlight,estimateFlight,alignFlightEstimates};
   const physicalFit=typeof window==='undefined'?require('./video-physical-fit.js'):window.RubberVideoPhysicalFit;
-  if(physicalFit) api.fitPhysicalGroups=physicalFit(P,{...api,solve,normalEquations,simulate,withinCourtRange});
+  if(physicalFit) {
+    const fit=physicalFit(P,{...api,solve,normalEquations,simulate,withinCourtRange});
+    // Rectify the entire shot in one pass. Adjacent flights still share a
+    // single fitted contact and use the same detector bias and camera pose.
+    api.fitPhysicalGroups=(cal,groups)=>cal?.camera && cal.plane?.lens && Array.isArray(groups)
+      ? fit(pinhole(cal),groups.map(g=>rectifyGroup(cal,g))) : fit(cal,groups);
+  }
   if(typeof module!=='undefined' && module.exports) module.exports=api;
   if(typeof window!=='undefined') window.RubberVideoGeometry=api;
 })();

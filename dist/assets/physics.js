@@ -72,6 +72,14 @@
     air:1.204, tableMu:0.25, tableE:0.912, calibrated:false, measuredE:0.70,
     measuredMu:0.85, measuredEt:0.60, pipDwell:1
   };
+  // Imported shots carry one complete snapshot of the single-shot controls.
+  // Ignore partial or invalid overrides and never keep a mutable UI reference.
+  function videoEnvironment(value) {
+    const {air,tableE,tableMu}=value||{};
+    if(![air,tableE,tableMu].every(Number.isFinite) || air<.65 || air>1.4 ||
+       tableE<.45 || tableE>.97 || tableMu<.02 || tableMu>.60) return null;
+    return {air,tableE,tableMu};
+  }
   const createStrokes=typeof window!=='undefined'?window.RubberStrokes:require('./strokes.js');
   const presets=createStrokes(rubberDefaults,nominalEI);
   function makePreset(key) {
@@ -527,8 +535,8 @@
     const a=points[lo], b=points[hi], f=(t-a.t)/(b.t-a.t || 1);
     return {...a,p:a.p.map((v,i)=>lerp(v,b.p[i],f)),v:a.v.map((v,i)=>lerp(v,b.v[i],f)),t};
   }
-  const api={R,MASS,G,KAPPA,TABLE,tableBox,netBox,STEP,acceleration,materials,defaults,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,referenceWeights,referenceCoverage,coefficientBasis,
-    simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,endLineDistance,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,isPlayingSurface,beforeTableBounce,rollingAlternatives,sweepBox,nextEvent,impactState,
+  const api={R,MASS,G,KAPPA,TABLE,tableBox,netBox,STEP,acceleration,materials,defaults,videoEnvironment,presets,references,referenceConfig,makePreset,rubberDefaults,materialKeys,materialResponse,referenceWeights,referenceCoverage,coefficientBasis,
+    simulate,atTime,advance,aeroCoefficients,initialStates,playerGeometry,endLineDistance,racketPose,strokeTiming,clearRacketTable,contactState,collide,tableRebound,tableLossPerSpeed,tableTestSpeed,isPlayingSurface,beforeTableBounce,rollingAlternatives,sweepBox,nextEvent,impactState,
     vec};
   api.RACKET_HANDLE=[[-.015,-.071],[.012,-.072],[.016,-.114],[.021,-.192],[.015,-.200],[-.019,-.198],[-.021,-.189],[-.014,-.108]];
   if(typeof module!=='undefined' && module.exports) module.exports=api;

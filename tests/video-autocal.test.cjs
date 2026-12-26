@@ -60,6 +60,19 @@ test('single and duplicate frames stay provisional, and two camera shots are not
   assert.equal(r.ok,false); assert.equal(r.reason,'camera-change');assert.equal(r.cal,null);
 });
 
+test('simultaneous tables supply one vote for the larger surface, irrespective of candidate order',()=>{
+  const q=slant.corners,small=q.map(([x,y])=>[.21*x,.21*y]);
+  const scene=auto.observeTables(renderNet(slant),[row(0,small,.97),row(0,q)],0,2*width,2*height);
+  assert.ok(scene.measurement.corners.every(([x,y],i)=>Math.hypot(x-2*q[i][0],y-2*q[i][1])<1e-6));
+  assert.deepEqual(scene.others,[small]);
+  const pair=[row(0,small,.97),row(0,q)];
+  assert.equal(auto.select(pair,width,height).reason,'single-frame');
+  const chosen=auto.select([...pair,row(.1,q),row(.1,small,.97)],width,height);
+  assert.ok(chosen.ok);
+  assert.equal(chosen.support,2);
+  assert.deepEqual(chosen.corners,q);
+});
+
 test('repeated reuse of the same outline cannot create an independent camera',()=>{
   const copies=[0,.1,.2].map(t=>({...row(t,slant.corners),inherited:true}));
   assert.equal(auto.select(copies,width,height).reason,'single-frame');
@@ -115,6 +128,15 @@ test('near-symmetric sidelines do not turn the painted doubles stripe into a net
   assert.ok(Math.abs(found.cal.camera.focalPx-790)<.01);
   const mid=geometry.project(found.cal,[0,0,0]),x=geometry.project(found.cal,[1,0,0]);
   assert.ok(Math.abs(x[0]-mid[0])>100 && Math.abs(x[1]-mid[1])<2);
+});
+
+test('an intermittent raised band distinguishes the net from an apparent full stripe in side views',()=>{
+  const line=[-1,1].map(sign=>side.project([0,sign*.7625,.1525]));
+  const samples=[0,.08,.16,.24].map(t=>({...row(t,side.corners),perimeter:true,
+    netEvidence:[.99,.05],stripeEvidence:[0,.94],bandEvidence:[t===0?.95:0,0],tapes:[t===0?line:null,null]}));
+  const result=auto.select(samples,width,height);
+  assert.ok(result.ok,result.reason);
+  assert.ok(Math.abs(result.cal.camera.focalPx-790)<.01);
 });
 
 test('a partially visible stripe does not outweigh a separately observed net across the other axis',()=>{

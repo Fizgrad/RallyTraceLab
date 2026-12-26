@@ -13,7 +13,7 @@
     return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
   }
 
-  function quadFromHull(points) {
+  function quadFromHull(points,polygon) {
     points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const half = (list) => {
       const h = [];
@@ -32,6 +32,8 @@
         const altitude = Math.abs(cross(a, c, b)) / (Math.hypot(c[0] - a[0], c[1] - a[1]) || 1);
         if (altitude < smallest) { smallest = altitude; remove = i; }
       }
+      // Preserve real cut corners, but not the steps from rasterisation.
+      if (polygon && !polygon.length && hull.length<=9 && smallest>1.15) polygon.push(...hull);
       hull.splice(remove, 1);
     }
     return hull;
@@ -154,7 +156,7 @@
   }
 
   // Collect foreground pixels, bridging only narrow horizontal/vertical gaps such as the net.
-  function component(mask, seen, queue, j, w, h, xGap, yGap) {
+  function component(mask, seen, queue, j, w, h, xGap, yGap, canBridge) {
     let read = 0, size = 1;
     queue[0] = j; seen[j] = 1;
     while (read < size) {
@@ -167,6 +169,7 @@
           if (xx < 0 || xx >= w || yy < 0 || yy >= h) break;
           const z = yy * w + xx;
           if (!mask[z]) continue;
+          if (canBridge && d>1 && !canBridge(x,y,dx,dy,d)) break;
           if (!seen[z]) { seen[z] = 1; queue[size++] = z; }
           break;
         }
@@ -204,20 +207,31 @@
   }
 
   function tableFromMask(frame, mask) {
-    if (!valid(frame) || !mask) return null;
+    return maskedTables(frame,mask)[0] || null;
+  }
+
+  function maskedTables(frame,mask) {
+    if (!valid(frame) || !mask) return [];
     const {width:w, height:h, data} = mask, n = w*h;
-    if (!Number.isInteger(w) || !Number.isInteger(h) || w<5 || h<5 || !data || data.length!==n) return null;
+    if (!Number.isInteger(w) || !Number.isInteger(h) || w<5 || h<5 || !data || data.length!==n) return [];
     const seen = new Uint8Array(n), queue = new Int32Array(n);
-    let largest = null;
+    const candidates=[];
     const gap = Math.max(2, Math.round(Math.min(w,h)*.017));
     for (let j=0; j<n; j++) {
       if (!data[j] || seen[j]) continue;
       const size = component(data,seen,queue,j,w,h,gap,gap);
-      if (size>=n*.018 && (!largest || size>largest.length)) largest=queue.slice(0,size);
+      if (size<n*.018 || size>n*.9) continue;
+      // A cropped foreground region can have more pixels than every complete
+      // table. Check each component before ranking its refined quadrilateral.
+      const candidate=maskSurface(frame,mask,queue.subarray(0,size));
+      if(candidate) candidates.push(candidate);
     }
-    if (!largest || largest.length>n*.9) return null;
+    return paintedTable.rankTables(candidates);
+  }
+
+  function maskSurface(frame,{width:w,height:h,data},pixels) {
     const left = new Int32Array(h).fill(w), right = new Int32Array(h).fill(-1);
-    for (const p of largest) {
+    for (const p of pixels) {
       const x=p%w, y=Math.floor(p/w);
       if (!x || !y || x===w-1 || y===h-1) return null;
       left[y]=Math.min(left[y],x); right[y]=Math.max(right[y],x);
@@ -228,15 +242,18 @@
       if (right[y]-left[y]<2) continue;
       boundary.push([left[y],y],[right[y],y]);
     }
-    const hull=quadFromHull(boundary);
+    const polygon=[],hull=quadFromHull(boundary,polygon);
     if (hull.length!==4) return null;
+    const sx=frame.width/w, sy=frame.height/h;
+    const toSource=([x,y])=>[(x+.5)*sx-.5,(y+.5)*sy-.5];
+    const restored=restoreCorners(frame,polygon.map(toSource),pixels.length*sx*sy,Math.max(sx,sy));
+    if(restored) return restored;
     const q=fitMaskEdges(hull,data,w,h);
     const area=(cross(q[0],q[1],q[2])+cross(q[0],q[2],q[3]))/2;
-    const fill=largest.length/area;
-    if (area<n*.018 || fill<.68 || fill>1.22) return null;
+    const fill=pixels.length/area;
+    if (area<w*h*.018 || fill<.68 || fill>1.22) return null;
     if (q.some((p,i)=>Math.hypot(p[0]-q[(i+1)%4][0],p[1]-q[(i+1)%4][1])<Math.min(w,h)*.048)) return null;
-    const sx=frame.width/w, sy=frame.height/h;
-    const source=q.map(([x,y])=>[(x+.5)*sx-.5,(y+.5)*sy-.5]);
+    const source=q.map(toSource);
     const support=[];
     const corners=refineCorners(frame,source,Math.max(sx,sy),support);
     // A segmentation boundary alone is insufficient evidence of metric table edges.
@@ -251,38 +268,104 @@
     return corners ? {corners:orderQuad(corners,frame.width,frame.height),confidence,surfaceMask:true} : null;
   }
 
-  function turnedPerimeter(frame) {
+  function restoreCorners(frame,polygon,area,step) {
+    const result=paintedTable.clippedPerimeter(frame,polygon,area,step);
+    if(!result) return null;
+    const corners=orderQuad(result.corners,frame.width,frame.height);
+    const occludedCorners=result.occludedCorners.map(i=>corners.indexOf(result.corners[i]));
+    return {...result,corners,occludedCorners,surfaceMask:true};
+  }
+
+  function turnedPerimeters(frame) {
     const {width:w,height:h,data}=frame;
     // The painted-rail detector starts with image rows. Portrait footage can
     // contain a landscape camera image rolled a quarter-turn in either direction.
-    if(!paintedTable || h<=w) return null;
+    if(h<=w) return [];
+    const results=[];
     const rgba=new Uint8ClampedArray(data.length);
     for(const clockwise of [false,true]) {
       for(let y=0;y<h;y++) for(let x=0;x<w;x++) {
         const i=4*(y*w+x),j=4*(clockwise?x*h+(h-1-y):(w-1-x)*h+y);
         rgba[j]=data[i];rgba[j+1]=data[i+1];rgba[j+2]=data[i+2];rgba[j+3]=data[i+3];
       }
-      const proposal=paintedTable.detect({width:h,height:w,data:rgba});
-      if(proposal) {
+      for(const proposal of paintedTable.detectAll({width:h,height:w,data:rgba})) {
         const corners=proposal.corners.map(([u,v])=>clockwise?[v,h-1-u]:[w-1-v,u]);
-        return {...proposal,corners};
+        results.push({...proposal,corners});
       }
     }
-    return null;
+    return results;
+  }
+
+  function detectTables(frame,maskPrior=null) {
+    if (!valid(frame)) return [];
+    const outlined=[...paintedTable.detectAll(frame,maskPrior),...turnedPerimeters(frame)]
+      .map(p=>({...p,corners:orderQuad(p.corners,frame.width,frame.height)}));
+    const masked=maskedTables(frame,maskPrior);
+    const tables=paintedTable.rankTables([...masked.filter(t=>t.occludedCorners),...outlined,...masked.filter(t=>!t.occludedCorners)]);
+    const {recovered,results}=colourTables(frame,tables);
+    return paintedTable.rankTables([...recovered,...tables,...results]);
   }
 
   function detectTable(frame,maskPrior=null) {
-    if (!valid(frame)) return null;
-    const outlined = paintedTable?.detect(frame,maskPrior) || turnedPerimeter(frame);
-    if (outlined) return {...outlined,corners:orderQuad(outlined.corners,frame.width,frame.height)};
-    const masked=maskPrior && tableFromMask(frame,maskPrior);
-    if(masked) return masked;
+    return detectTables(frame,maskPrior)[0] || null;
+  }
+
+  // Exclude only points on another detected surface. A lob or an off-table
+  // stroke can be far outside the selected quadrilateral.
+  function ballFilter(corners,others,sx=1,sy=1) {
+    if(!others.length) return null;
+    return ({x,y})=>{
+      const p=[x/sx,y/sy];
+      return paintedTable.contains(corners,p) || !others.some(q=>paintedTable.contains(q,p));
+    };
+  }
+
+  function colourTables(frame,known) {
     const step = Math.max(1, Math.ceil(Math.max(frame.width, frame.height) / 280));
     const w = Math.ceil(frame.width / step), h = Math.ceil(frame.height / step);
     const n = w * h, pixels = frame.data, mask = new Uint8Array(n), seen = new Uint8Array(n);
     const queue = new Int32Array(n);
     const maxGap = Math.max(2, Math.round(Math.min(w, h) * .024));
-    const candidates=[];
+    const candidates=[],recovered=[];
+    function recover(left,right,count) {
+      // Sparse end rows can be all that remains of a short baseline after
+      // occlusion. Inspect untrimmed hull segments before fitting a quad.
+      const raw=[],polygon=[];
+      for(let y=0;y<h;y++) if(right[y]>left[y]) raw.push([left[y],y],[right[y],y]);
+      quadFromHull(raw,polygon);
+      const restored=restoreCorners(frame,polygon.map(([x,y])=>[x*step,y*step]),count*step*step,step);
+      if(restored) recovered.push(restored);
+    }
+    // A leg can split the small end of a side-on table into disconnected
+    // pieces. For the four-rail test alone allow a slightly wider gap, except
+    // across bright paint, e.g. the facing baselines of two tables.
+    function recoverFragments() {
+      const gap=2*maxGap+1;
+      let bridged;
+      function canBridge(x,y,dx,dy,d) {
+        if(d<=maxGap) return true;
+        for(let k=1;k<d*step;k++) {
+          const j=4*((y*step+k*dy)*frame.width+x*step+k*dx);
+          const lo=Math.min(pixels[j],pixels[j+1],pixels[j+2]);
+          if(lo>128 && Math.max(pixels[j],pixels[j+1],pixels[j+2])-lo<58) return false;
+        }
+        bridged=true;
+        return true;
+      }
+      seen.fill(0);
+      for(let j=0;j<n;j++) {
+        if(!mask[j] || seen[j]) continue;
+        bridged=false;
+        const count=component(mask,seen,queue,j,w,h,gap,gap,canBridge);
+        if(!bridged || count<n*.035 || count>n*.88) continue;
+        const left=new Int32Array(h).fill(w),right=new Int32Array(h).fill(-1);
+        for(let k=0;k<count;k++) {
+          const p=queue[k],x=p%w,y=Math.floor(p/w);
+          left[y]=Math.min(left[y],x);right[y]=Math.max(right[y],x);
+        }
+        recover(left,right,count);
+      }
+    }
     // A permissive colour family bridges table illumination gradients. Narrower hue
     // ranges separate adjacent green/blue barriers from the table when necessary.
     // Tournament barriers and curtains often share the table hue. Dominant
@@ -321,15 +404,18 @@
         }
       }
       seen.fill(0);
+      let pieces=0;
       for (let j = 0; j < n; j++) {
         if (!mask[j] || seen[j]) continue;
         const size = component(mask, seen, queue, j, w, h, family>=3 ? maxGap+3 : maxGap, family>=3 ? 2 : maxGap);
+        if(size>=n*.0004) pieces++;
         if (size < n * .035 || size > n * .88) continue;
         const boundary = [], left = new Int32Array(h).fill(w), right = new Int32Array(h).fill(-1), rowCount=new Uint16Array(h);
         for (let k=0; k<size; k++) {
           const p=queue[k], x=p%w, y=Math.floor(p/w);
           left[y]=Math.min(left[y],x); right[y]=Math.max(right[y],x);rowCount[y]++;
         }
+        if(family===0) recover(left,right,size);
         const peakRow=Math.max(...rowCount), minimumRow=peakRow*.23;
         const activeRows=[];
         for(let y=0;y<h;y++) if(rowCount[y]>=minimumRow) activeRows.push(y);
@@ -384,15 +470,24 @@
         const fraction = area / n;
         const confidence = Math.min(.96, .31 + Math.min(fill, 1) * .22 + Math.min(.12, fraction*.32) + .30*marked/48);
         const rank = confidence + Math.min(.1, fraction*.23);
-        candidates.push({rank,confidence,corners:q.map(([x,y]) => [x*step,y*step])});
+        candidates.push({rank,confidence,marked,corners:q.map(([x,y]) => [x*step,y*step])});
       }
+      if(family===0 && pieces>1) recoverFragments();
     }
     candidates.sort((a,b)=>b.rank-a.rank);
+    const results=[];
     for(const candidate of candidates) {
-      const checked=checkSurface(frame,refineCorners(frame,candidate.corners,step),candidate.confidence);
-      if(checked) return checked;
+      // Several hue thresholds usually rediscover the same playing surface.
+      if(known.some(p=>!paintedTable.distinct(p.corners,candidate.corners)) ||
+         results.some(p=>!paintedTable.distinct(p.corners,candidate.corners))) continue;
+      const support=[];
+      const refined=refineCorners(frame,candidate.corners,step,support);
+      // A large plain blue barrier must not displace a marked table.
+      if((known.length || results.length) && (candidate.marked<6 || support.filter(v=>v>0).length<3)) continue;
+      const checked=checkSurface(frame,refined,candidate.confidence);
+      if(checked) results.push(checked);
     }
-    return null;
+    return {results,recovered};
   }
 
   function colour(data, i, whiteFloor) {
@@ -413,10 +508,51 @@
     return a.length % 2 ? a[i] : (a[i-1]+a[i])/2;
   }
 
+  // An exposure with a short, centred motion blur preserves total foreground
+  // coverage and its centroid even when the half-contrast contour shrinks.
+  // Integrate the native pixels only on a locally uniform ball against an
+  // approximately planar background. Use luma to avoid 4:2:0 chroma bleed.
+  const luma=([r,g,b])=>.299*r+.587*g+.114*b;
+  function coverageDisc(frame,cx,cy,r,soft) {
+    const {width,height,data}=frame;
+    const limit=r+Math.max(1.5,soft+.5),outer=limit+1.5;
+    if(cx<outer || cy<outer || cx+outer>=width-1 || cy+outer>=height-1) return null;
+    const fg=[],bg=[];
+    let gx=0,gy=0;
+    for(let j=0;j<24;j++) {
+      const a=j*Math.PI/12,dx=Math.cos(a),dy=Math.sin(a);
+      const y=luma(rgb(frame,cx+dx*outer,cy+dy*outer));
+      gx+=dx*y/(12*outer);gy+=dy*y/(12*outer);
+      bg.push(y);
+      fg.push(luma(rgb(frame,cx+dx*r*.35,cy+dy*r*.35)));
+    }
+    const front=median(fg);
+    const background=bg.map((v,i)=>v-outer*(gx*Math.cos(i*Math.PI/12)+gy*Math.sin(i*Math.PI/12)));
+    const base=median(background),contrast=front-base;
+    if(contrast<40 || Math.hypot(gx,gy)*outer>.25*contrast ||
+       Math.max(...fg.map(v=>Math.abs(v-front)))>.10*contrast ||
+       Math.max(...background.map(v=>Math.abs(v-base)))>.12*contrast) return null;
+    let area=0,mx=0,my=0;
+    for(let y=Math.ceil(cy-limit);y<=cy+limit;y++) for(let x=Math.ceil(cx-limit);x<=cx+limit;x++) {
+      const dx=x-cx,dy=y-cy;
+      if(dx*dx+dy*dy>limit*limit) continue;
+      const i=4*(y*width+x),level=.299*data[i]+.587*data[i+1]+.114*data[i+2];
+      const back=base+gx*dx+gy*dy;
+      // Keep signed fluctuations around zero to avoid adding a halo from noise.
+      const weight=(level-back)/(front-back);
+      // Sharp codec ringing or clipping violates the foreground mixture model.
+      if(weight<-.08 || weight>1.08) return null;
+      area+=weight;mx+=weight*dx;my+=weight*dy;
+    }
+    const d=2*Math.sqrt(area/Math.PI);
+    if(!(d>=5.5) || Math.abs(d-2*r)>Math.max(.4,r*.07) || Math.hypot(mx,my)>.34*area) return null;
+    return {x:cx+mx/area,y:cy+my/area,diameterPx:d};
+  }
+
   // Estimate apparent disc diameter at the half-contrast boundary. Use 12 radial
   // RGB profiles with independent local backgrounds. Opposed diameters must
   // agree; clipping, smears, asymmetric occlusion and weak/soft edges fail closed.
-  function discDiameter(frame, cx, cy, seed, axisRatio, recenter = false) {
+  function discDiameter(frame, cx, cy, seed, axisRatio, recenter = true) {
     const absent = {diameterPx:null,diameterSigmaPx:null};
     if (seed < 2.5 || axisRatio > 1.36) return absent;
     const extent = seed * 1.95 + 2;
@@ -452,8 +588,8 @@
         dy+=shift*Math.sin(i*Math.PI/6)/3;
       }
       const norm=Math.hypot(dx,dy);
-      if (norm>Math.max(1,seed*.35)) return absent;
-      if (norm>.22) return discDiameter(frame,cx+dx,cy+dy,seed,axisRatio);
+      if (norm>Math.max(1.5,seed*.48)) return absent;
+      if (norm>.10) return discDiameter(frame,cx+dx,cy+dy,seed,axisRatio,false);
     }
     const ds = radii.slice(0,6).map((r,i)=>r+radii[i+6]);
     // Polar area = 1/2 integral r(theta)^2 d(theta); express it as a diameter.
@@ -462,7 +598,8 @@
     if (d < 5.5 || spread > Math.max(1.20,d*.13) || radii.some(r=>Math.abs(r-d/2)>Math.max(.85,d*.1))) return absent;
     // Pixel sampling and edge softness bound precision; this interval is an
     // engineering uncertainty allowance, not a calibrated confidence interval.
-    return {diameterPx:d,diameterSigmaPx:Math.max(.85, .06*d, spread, median(soft)*.70)};
+    const measured=coverageDisc(frame,cx,cy,d/2,Math.max(...soft));
+    return {...(measured || {x:cx,y:cy,diameterPx:d}),diameterSigmaPx:Math.max(.85,.06*d,spread,median(soft)*.70)};
   }
 
   function predict(history, t, width) {
@@ -471,19 +608,27 @@
     if (!latest || !Number.isFinite(latest.x) || !Number.isFinite(latest.y)) return null;
     const dt = t-latest.t;
     if (!(dt > 0 && dt <= .1)) return null;
-    let x=latest.x,y=latest.y;
+    let x=latest.x,y=latest.y,steady=false;
     const interval=last ? latest.t-last.t : 0;
     // A reacquired ball starts a new velocity estimate. Inferring velocity
     // across a prior gap or camera-wide jump would amplify a spurious match.
     const haveVelocity=interval>.003 && interval<=Math.max(.035,dt*2.5) && interval<.085 &&
       Math.hypot(latest.x-last.x,latest.y-last.y)<width*(.012+interval*4);
     if (haveVelocity) {
-      if (dt>Math.max(.045,3.2*interval)) return null;
-      const f=Math.min(3.2,dt/interval);
+      const prev=history.at(-3),priorInterval=prev && last.t-prev.t;
+      if(priorInterval>.003 && priorInterval<.085) {
+        const ratio=interval/priorInterval,dx=latest.x-last.x,dy=latest.y-last.y;
+        const residual=Math.hypot(dx-(last.x-prev.x)*ratio,dy-(last.y-prev.y)*ratio);
+        steady=Math.hypot(dx,dy)>width*.004 && residual<width*.002+.25*Math.hypot(dx,dy);
+      }
+      const bound=steady?4.2:3.2;
+      if (dt>Math.max(.045,bound*interval)) return null;
+      const f=Math.min(bound,dt/interval);
       x+=(latest.x-last.x)*f; y+=(latest.y-last.y)*f;
     } else if(dt>.055) return null;
     const travel=Math.hypot(x-latest.x,y-latest.y);
-    return {x,y,gate:haveVelocity ? width*(.004+.37*dt)+travel*.24 : width*(.014+dt)};
+    return {x,y,gate:haveVelocity ? width*(.004+.37*dt)+travel*.24 : width*(.014+dt),
+      core:steady ? width*(.003+1.2*dt*dt)+.12*travel : 0};
   }
 
   function detectBall(frame, previous, options = {}) {
@@ -572,7 +717,12 @@
         contrasts.push(Math.max(...centre.map((z,m)=>Math.abs(z-data[i+m]))));
         brightness.push((centre[0]-data[i])*.34+(centre[1]-data[i+1])*.5+(centre[2]-data[i+2])*.16);
       }
-      if (contrasts.length<5 || median(contrasts)<34) continue;
+      // A tiny dim disc is usable only close to the velocity independently
+      // established by three measured centres, with quiet surrounding pixels.
+      const expected=prior?.core>0 && dist<=prior.core;
+      const compact=expected && mask===motionMask && size>=6 && ratio<2.3 &&
+        radius<Math.max(3,width*.012) && localMotion<.16 && moved/size>.75;
+      if (contrasts.length<5 || median(contrasts)<(compact?22:34)) continue;
       if (c===1 && median(brightness)<20) continue;
       // Weak temporal highlights on a moving face or arm are ambiguous during
       // reacquisition. Require a discernible arrival above the old background.
@@ -593,9 +743,13 @@
       }
       else if (score>candidates[hit].score) candidates[hit]={x,y,radius,ratio,score};
     }
-    candidates.sort((a,b)=>b.score-a.score);
-    const a=candidates[0], b=candidates[1];
-    if (!a || a.score < (prior ? .66 : .69) || (b && a.score-b.score < .052)) return null;
+    const eligible=options.acceptBall ? candidates.filter(options.acceptBall) : candidates;
+    // Resolve competing glints by motion only after the appearance gate. Keep
+    // this preference out of the image confidence passed to the physical fit.
+    const rank=p=>p.score+(prior?.core ? .27*Math.exp(-.5*((p.x-prior.x)**2+(p.y-prior.y)**2)/prior.core**2) : 0);
+    eligible.sort((a,b)=>rank(b)-rank(a));
+    const a=eligible[0], b=eligible[1];
+    if (!a || a.score < (prior ? .66 : .69) || (b && rank(a)-rank(b) < .052)) return null;
     return {x:a.x,y:a.y,radius:a.radius,confidence:Math.min(.98,a.score),...discDiameter(frame,a.x,a.y,a.radius,a.ratio)};
   }
 
@@ -608,7 +762,7 @@
     return discDiameter(frame,x,y,radius,1,true);
   }
 
-  const api = {detectTable,tableFromMask,detectBall,measureDiameter};
+  const api = {detectTable,detectTables,tableFromMask,ballFilter,detectBall,measureDiameter};
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (global) global.RubberVideoDetection = api;
 })(typeof window !== 'undefined' ? window : null);

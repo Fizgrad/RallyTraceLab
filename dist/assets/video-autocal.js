@@ -4,6 +4,7 @@
   const G = global ? global.RubberVideoGeometry : require('./video-geometry.js');
   const P = global ? global.RubberPhysics : require('./physics.js');
   const rails = global ? global.RubberVideoTableLines : require('./video-table-lines.js');
+  const detector = global ? global.RubberVideoDetection : require('./video-detection.js');
   const median = values => {
     const a = values.slice().sort((x,y) => x-y), middle = Math.floor(a.length/2);
     return a.length%2 ? a[middle] : (a[middle-1]+a[middle])/2;
@@ -258,6 +259,86 @@
     return good>=3;
   }
 
+  // Sample each painted line in its own normal direction. The perimeter is the
+  // outside of the white stripe (interior at positive d). On the elevated tape
+  // measure the ridge centre instead.
+  function paintedLine(frame,a,b,tape=false) {
+    const {width:w,height:h,data}=frame;
+    const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
+    const px=Math.max(.8,Math.max(w,h)/960);
+    if(len<28*px)return null;
+    const nx=dy/len,ny=-dx/len,reach=Math.ceil(9*px);
+    const points=[];
+    for(let j=0;j<24;j++) {
+      const t=(j+1)/25,x=a[0]+dx*t,y=a[1]+dy*t;
+      if(x<reach || y<reach || x>=w-reach-1 || y>=h-reach-1)continue;
+      if(!tape) {
+        const at=d=>4*(Math.round(y+d*ny)*w+Math.round(x+d*nx));
+        const inner=at(reach),outer=at(-reach);
+        // Reject markings with the same paint on both sides, including a seam
+        // shared by two tables. The net tape can have identical backgrounds.
+        if(Math.hypot(data[inner]-data[outer],data[inner+1]-data[outer+1],data[inner+2]-data[outer+2])<32)continue;
+      }
+      // Bilinear interpolation permits a subpixel crossing even on tilted lines.
+      const light=d=>{
+        const u=x+d*nx,v=y+d*ny,i=Math.floor(u),k=Math.floor(v),r=u-i,s=v-k;
+        const l=p=>Math.min(data[p],data[p+1],data[p+2]);
+        const p=4*(i+w*k),q=p+4*w;
+        return (1-s)*((1-r)*l(p)+r*l(p+4))+s*((1-r)*l(q)+r*l(q+4));
+      };
+      const left=light(-reach),right=light(reach);
+      let d=0,peak=-Infinity;
+      for(let k=1-reach;k<reach;k++) {
+        const value=light(k);
+        if(value>peak){d=k;peak=value;}
+      }
+      const flank=Math.max(left,right);
+      if(peak<85 || peak<flank+32)continue;
+      function crossing(sign,base) {
+        const level=(peak+base)/2;
+        let last=peak;
+        for(let k=d+sign;Math.abs(k)<=reach;k+=sign) {
+          const value=light(k);
+          if(value<=level)return k-sign*(level-value)/(last-value);
+          last=value;
+        }
+      }
+      const outer=crossing(-1,left),inner=crossing(1,right);
+      if(inner-outer>reach || inner-outer<.7)continue;
+      // Do not snap across the dark gap to a brighter parallel line on a
+      // second table, sign or picture border. Discard this section entirely.
+      let competing=false;
+      for(let k=1-reach;k<reach;k++) {
+        if((k<outer-1 || k>inner+1) && light(k)>flank+.4*(peak-flank)){
+          competing=true;break;
+        }
+      }
+      if(competing)continue;
+      points.push({t,d:tape?(outer+inner)/2:outer});
+    }
+    if(points.length<10)return null;
+    // A sleeve, lettering or net post may obscure a contiguous part of a rail.
+    // Find a line spanning the rail, then refit only its supporting sections.
+    let inliers=[];
+    for(let i=0;i<points.length;i++) for(let j=0;j<i;j++) {
+      const l=points[j],r=points[i];
+      if(r.t-l.t<.45)continue;
+      const slope=(r.d-l.d)/(r.t-l.t);
+      const fits=p=>Math.abs(p.d-l.d-(p.t-l.t)*slope)<.9*px;
+      let count=0;
+      for(const p of points)if(fits(p))count++;
+      if(count>inliers.length)inliers=points.filter(fits);
+    }
+    if(inliers.length<Math.max(10,points.length*.65))return null;
+    const mean=k=>inliers.reduce((s,p)=>s+p[k],0)/inliers.length;
+    const mt=mean('t'),md=mean('d');
+    const slope=inliers.reduce((s,p)=>s+(p.t-mt)*(p.d-md),0)/inliers.reduce((s,p)=>s+(p.t-mt)**2,0);
+    return [a,b].map(([x,y],t)=>{
+      const d=md+slope*(t-mt);
+      return [x+d*nx,y+d*ny];
+    });
+  }
+
   // Convert one thumbnail detection to native-pixel evidence. Retain no frame buffers.
   function observe(frame,detection,t,width,height) {
     if (!frame || !frame.data || frame.data.length!==frame.width*frame.height*4 || !detection) return null;
@@ -267,7 +348,13 @@
     if(rails.surfaceSplit(frame,q)>=0) return null;
     if(!detection.perimeter && !coherentPaint(frame,q)) return null;
     function measure(corners) {
-      const cornerError=[],bandEvidence=[],stripeEvidence=[],tapes=[];
+      const native=([u,v])=>[u*width/frame.width,v*height/frame.height];
+      // Pixel centres on the resampled grid have a half-pixel offset at each
+      // resolution. Keep the existing corner coordinate convention for inputs.
+      const nativeSample=([u,v])=>[(u+.5)*width/frame.width-.5,(v+.5)*height/frame.height-.5];
+      const cornerError=[],bandEvidence=[],stripeEvidence=[],tapes=[],measuredTapes=[];
+      const lines=detection.inherited?null:corners.map((a,i)=>
+        paintedLine(frame,a,corners[(i+1)%4])?.map(nativeSample));
       const evidence=[0,1].map(k=>{
         const q=rotate(corners,k),cal=G.calibrate(q,frame.width,frame.height);
         cornerError.push(cal.camera ? cal.camera.rmsPx/Math.max(frame.width,frame.height) : null);
@@ -275,10 +362,14 @@
         const tape=cal.plane && detection.perimeter && marking(frame,q,cal.plane,true);
         stripeEvidence.push(stripe?.score ?? 0);
         bandEvidence.push(tape?.score ?? 0);
-        tapes.push(tape ? tape.line.map(([u,v])=>[u*width/frame.width,v*height/frame.height]) : null);
-        return Math.max(tape?.score ?? 0,cal.camera ? netEvidence(frame,cal,q) : 0);
+        tapes.push(tape ? tape.line.map(native) : null);
+        const strength=Math.max(tape?.score ?? 0,cal.camera ? netEvidence(frame,cal,q) : 0);
+        const netLine=tape?.line || (cal.camera && [-1,1].map(sign=>G.project(cal,[0,sign*P.TABLE.halfWidth,P.TABLE.net])));
+        measuredTapes.push(netLine?.every(Boolean) && !detection.inherited && strength>=.52 ?
+          paintedLine(frame,...netLine,true)?.map(nativeSample) : null);
+        return strength;
       });
-      return {t,corners:corners.map(([u,v])=>[u*width/frame.width,v*height/frame.height]),
+      return {t,corners:corners.map(native),lines,measuredTapes,
         confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,bandEvidence,
         stripeEvidence,tapes,cornerError,inherited:!!detection.inherited};
     }
@@ -293,6 +384,93 @@
          (!detection.surfaceMask || visibleBoundary(frame,refined))) return alternative;
     }
     return !detection.surfaceMask || visibleBoundary(frame,q) ? original : null;
+  }
+
+  // Recheck the ranking after surface validation and any end-line extension.
+  // Only one vote per exposure may reach the fixed-camera consensus.
+  function observeTables(frame,detections,t,width,height) {
+    const valid=[];
+    for(const proposal of detections) {
+      const measurement=observe(frame,proposal,t,width,height);
+      if(!measurement)continue;
+      // A colour or AI mask alone is not a rail reference. Verify the outside
+      // of all four painted lines and the net on the actual frame first.
+      if(!proposal.perimeter && measurement.lines?.every(Boolean) &&
+         Math.max(...measurement.netEvidence)>=.45 && measurement.cornerError.some(Number.isFinite)) {
+        const corners=measurement.corners.map(([x,y])=>[x*frame.width/width,y*frame.height/height]);
+        valid.push({proposal:{...proposal,corners,perimeter:true},measurement:{...measurement,perimeter:true}});
+      } else valid.push({proposal,measurement});
+    }
+    valid.sort((a,b)=>rails.area(b.measurement.corners)-rails.area(a.measurement.corners));
+    const best=valid[0];
+    return {proposal:best?.proposal ?? detections[0] ?? null,measurement:best?.measurement ?? null,
+      others:valid.slice(1).map(p=>p.proposal.corners)};
+  }
+
+  // A paused frame may hide both end corners. Keep a known calibration only
+  // if this frame still shows its net and two adjoining painted edges.
+  function supportsCamera(frame,corners,width,height) {
+    const q=corners.map(([x,y])=>[x*frame.width/width,y*frame.height/height]);
+    const check=observe(frame,{corners:q,perimeter:true,confidence:1},0,width,height);
+    if(!check || check.netEvidence[0]<.50)return false;
+    const tolerance=Math.max(2.5,.004*Math.max(frame.width,frame.height))*width/frame.width;
+    const visible=check.lines.map((line,i)=>line && line.every((p,j)=>
+      distance(p,check.corners[(i+j)%4])<=tolerance));
+    return visible.some((ok,i)=>ok && visible[(i+1)%4]);
+  }
+
+  // Propose a perimeter on the temporal median, then remeasure it in the
+  // source images. Never count the composite itself as a camera observation.
+  function recoverOccluded(recent,width,height) {
+    const last=recent.at(-1);
+    if(!last || recent.length<3)return null;
+    const samples=[];
+    for(let i=recent.length-1;i>=0 && samples.length<5;i--) {
+      const s=recent[i],gap=samples.length?samples.at(-1).t-s.t:0;
+      if(last.t-s.t>1.6 || gap>.55 || s.frame.width!==last.frame.width || s.frame.height!==last.frame.height)break;
+      if(samples.length && gap<.05)continue;
+      samples.push(s);
+    }
+    if(samples.length<3)return null;
+    if(samples.length===4)samples.pop();
+    const {frame,mask}=rails.temporalSurface(samples);
+    const scene=observeTables(frame,detector.detectTables(frame,mask),last.t,width,height);
+    const estimate=scene.measurement;
+    if(!estimate?.perimeter || Math.max(...estimate.netEvidence)<.45)return null;
+    const corners=estimate.corners.map(([x,y])=>[x*frame.width/width,y*frame.height/height]);
+    const proposal={...scene.proposal,corners},ref=rails.reference(frame,proposal);
+    if(!ref)return null;
+    const rows=[],votes=[0,0,0,0];
+    for(const sample of samples) {
+      const prev=sample.previous;
+      if(prev && rails.largerTable(prev.corners,estimate.corners))return null;
+      if(prev?.perimeter && !prev.inherited && Math.max(...prev.netEvidence)>.45 &&
+        align(estimate.corners,prev.corners).max>.025*Math.max(width,height) &&
+        !rails.largerTable(estimate.corners,prev.corners))return null;
+      const support=rails.edgeMatches(sample.frame,ref);
+      if(support.filter(v=>v>=.45).length<3)continue;
+      const measurement=observe(sample.frame,proposal,sample.t,width,height);
+      if(!measurement || Math.max(...measurement.netEvidence)<.32)continue;
+      const visible=measurement.lines.map((line,i)=>line && support[i]>=.40);
+      if(visible.filter(Boolean).length<2)continue;
+      visible.forEach((ok,i)=>{if(ok)votes[i]++;else measurement.lines[i]=null;});
+      rows.push({sample,measurement:{...measurement,recovered:true}});
+    }
+    // A stationary sign, pan, cut, or one short flash of the entire table
+    // cannot establish all four painted boundaries in multiple exposures.
+    if(rows.length<3 || rows[0].sample!==last || votes.some(n=>n<2))return null;
+    if(!select(rows.map(r=>r.measurement),width,height).ok)return null;
+    return {proposal,rows,others:scene.others};
+  }
+
+  // Preserve measured frames when a long stretch of tracked perimeters
+  // would otherwise occupy all nine slots in the camera fit.
+  function sampleForFit(samples) {
+    const spread=(rows,n)=>Array.from({length:n},(_,i)=>rows[n===1?0:Math.round(i*(rows.length-1)/(n-1))]);
+    if(samples.length<=9)return samples;
+    const direct=samples.filter(p=>!p.inherited);
+    if(direct.length>=9)return spread(direct,9);
+    return [...direct,...spread(samples.filter(p=>p.inherited),9-direct.length)].sort((a,b)=>a.t-b.t);
   }
 
   // Normalize the inherent 180-degree ambiguity. Choose the closer-looking end
@@ -310,11 +488,12 @@
   // when it is at infinity. Use that direction even if focal length is weak.
   function fromMarkedTape(corners,width,height,options) {
     if(corners.length!==4) return null;
-    const [a,b]=options.netLine, mid=a.map((v,i)=>(v+b[i])/2);
-    const dx=b[0]-a[0],dy=b[1]-a[1];
     const fits=[corners,swapAxes(corners)].map(q=>{
       const cal=G.calibrate(q,width,height,options);
       if(!cal.plane) return {corners:q,cal,error:Infinity};
+      const [a,b]=options.netLine.map(p=>G.undistortPixel(cal,p));
+      if(!a || !b)return {corners:q,cal,error:Infinity};
+      const mid=a.map((v,i)=>(v+b[i])/2),dx=b[0]-a[0],dy=b[1]-a[1];
       const {h,size}=cal.plane;
       const x=size*h[1]+h[7]*(width/2-mid[0]), y=size*h[4]+h[7]*(height/2-mid[1]);
       const error=Math.abs(dx*y-dy*x)/(Math.hypot(dx,dy)*Math.hypot(x,y));
@@ -344,6 +523,39 @@
     return null;
   }
 
+  // Compare line offsets at both ends of a common segment. A nearby stripe
+  // crossing one endpoint, or two competing outlines, must not change the pose.
+  function supportingLines(lines,reference,scale) {
+    if(lines.length<2 || !reference.every(Boolean))return [];
+    const rows=[];
+    for(const line of lines) {
+      if(!Array.isArray(line) || line.length!==2 || !line.every(Array.isArray))continue;
+      const [a,b]=line,len=distance(a,b);
+      if(!(len>5))continue;
+      const sign=distance(a,reference[0])>distance(b,reference[0])?-1:1;
+      const offsets=reference.map(([u,v])=>sign*((u-a[0])*(b[1]-a[1])-(v-a[1])*(b[0]-a[0]))/len);
+      if(offsets.every(d=>Math.abs(d)<=Math.max(4,scale*.005)))rows.push({line,offsets});
+    }
+    if(rows.length<2)return [];
+    const center=[0,1].map(i=>median(rows.map(r=>r.offsets[i])));
+    const consistent=rows.filter(r=>r.offsets.every((d,i)=>Math.abs(d-center[i])<=Math.max(1,scale*.0013)));
+    return consistent.length>=2 && 2*consistent.length>lines.length ? consistent.map(r=>r.line) : [];
+  }
+
+  function jointCalibration(group,corners,cal) {
+    const frames=group.filter(m=>!m.sample.inherited && m.sample.lines).map(m=>({
+      sample:m.sample,shift:align(corners,m.sample.q).shift
+    }));
+    if(frames.length<2)return null;
+    const scale=cal.plane.size;
+    const lines=corners.map((a,i)=>supportingLines(
+      frames.map(m=>m.sample.lines[(i+m.shift)%4]).filter(Boolean),[a,corners[(i+1)%4]],scale));
+    const tapes=supportingLines(
+      frames.map(m=>m.sample.measuredTapes?.[m.shift%2]).filter(Boolean),
+      [-1,1].map(sign=>G.project(cal,[0,sign*P.TABLE.halfWidth,P.TABLE.net])),scale);
+    return G.refineCameraLines(cal,corners,lines,tapes);
+  }
+
   function select(proposals,width,height,{preview=false}={}) {
     const base={ok:false,reason:'no-table',corners:[],cal:null,t:null,firstT:null,lastT:null,support:0};
     if(!Array.isArray(proposals) || !Number.isFinite(width) || !Number.isFinite(height) || !(width>0 && height>0)) return base;
@@ -351,7 +563,10 @@
     for(const p of proposals) {
       if (!p || !Number.isFinite(p.t) || !Number.isFinite(p.confidence) || p.confidence<.50 || p.confidence>1) continue;
       const q=ordered(p.corners,width,height);
-      if(q && !samples.some(s=>Math.abs(s.t-p.t)<.001)) samples.push({...p,q});
+      if(!q) continue;
+      const i=samples.findIndex(s=>Math.abs(s.t-p.t)<.001);
+      if(i<0) samples.push({...p,q});
+      else if(rails.largerTable(q,samples[i].q)) samples[i]={...p,q};
     }
     if(!samples.length) return base;
     // Distractors can recur throughout a shot (e.g. a blue advertisement).
@@ -374,7 +589,9 @@
     // Reject competing, equally consistent camera views before attaching a 3D
     // trajectory to the wrong section of the video.
     const firstT=Math.min(...group.map(m=>m.sample.t)),lastT=Math.max(...group.map(m=>m.sample.t));
-    const consensus=Array.from({length:4},(_,i)=>[0,1].map(j=>median(group.map(m=>m.q[i][j]))));
+    const direct=group.filter(m=>!m.sample.inherited);
+    const geometry=direct.length>=2?direct:group;
+    const consensus=Array.from({length:4},(_,i)=>[0,1].map(j=>median(geometry.map(m=>m.q[i][j]))));
     // Choose the frame whose individual corner proposal best represents the fit.
     const discrepancy=m=>Math.hypot(...m.q.map((p,i)=>distance(p,consensus[i])));
     const representative=group.reduce((a,b)=>discrepancy(a)<=discrepancy(b)?a:b);
@@ -389,7 +606,7 @@
       // accurate visible-edge proposals when at least two independent views
       // better satisfy the metric rectangle. Errors are in units of image width.
       const error=m=>m.sample.cornerError?.[(axis+m.shift)%2];
-      const measured=group.filter(m=>Number.isFinite(error(m)));
+      const measured=geometry.filter(m=>Number.isFinite(error(m)));
       const bestError=Math.min(...measured.map(error));
       const sharp=measured.filter(m=>error(m)<=Math.max(.0011,2*bestError));
       const q=sharp.length>=2 ? Array.from({length:4},(_,i)=>
@@ -415,7 +632,16 @@
     // table image. Require more continuous paint when the opposite camera
     // hypothesis also projects onto a visible net.
     const contestedStripe=stripe && fits.some(f=>f!==stripe && f.net>=.35 && f.net-(stripe.net ?? 0)>=.17);
-    const oriented=band || (stripe && (!contestedStripe || stripe.stripe>=.78) ? stripe : null);
+    // In a side view, the tape can project almost onto the centre line of
+    // the swapped rectangle. One clear raised band plus persistent, strong
+    // evidence at its predicted physical height resolves that ambiguity.
+    const confirmedTape=contestedStripe && fits.find(f=>f!==stripe && f.cal.camera &&
+      f.net>=.78 && stripe.net<.16 && f.tape.some(p=>p.score>=.60 && p.line));
+    const oriented=band || confirmedTape || (stripe && (!contestedStripe || stripe.stripe>=.78) ? stripe : null);
+    function accepted(corners,cal) {
+      const refined=jointCalibration(group,corners,cal);
+      return {...timing,ok:true,reason:null,...(refined || {corners,cal})};
+    }
     if(oriented) {
       let cal=oriented.cal;
       if(!cal.camera && band) {
@@ -425,7 +651,7 @@
       if(!cal.camera)
         return pending(oriented.cal.reason || 'weak-perspective',oriented.corners,oriented.cal.plane);
       if(band || oriented.net>=.16 || group.filter(m=>m.sample.perimeter).length>=2)
-        return {...timing,ok:true,reason:null,corners:oriented.corners,cal};
+        return accepted(oriented.corners,cal);
       return pending('weak-table',oriented.corners);
     }
     const possible=fits.filter(f=>f.cal.camera);
@@ -442,10 +668,10 @@
     // quadrilateral with no supporting line or net is too weak for automatic 3D.
     if((best.net!==null && best.net<.16) || (confidence<.65 && (best.net===null || best.net<.32)))
       return pending('weak-table',best.corners);
-    return {...timing,ok:true,reason:null,corners:best.corners,cal:best.cal};
+    return accepted(best.corners,best.cal);
   }
 
-  const api={observe,select,swapAxes,fromMarkedTape};
+  const api={observe,observeTables,select,sampleForFit,recoverOccluded,supportsCamera,swapAxes,fromMarkedTape};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(global) global.RubberVideoAutoCal=api;
 })(typeof window!=='undefined'?window:null);

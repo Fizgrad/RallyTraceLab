@@ -1,13 +1,51 @@
 // Image evidence for end-on tables with two visible, converging white sidelines.
 (function (root) {
   'use strict';
-  function detect(frame,mask=null) {
-    return trace(frame,mask,false) || trace(frame,mask,true);
-  }
-
   const sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
   const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
   const mix=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+  const area=q=>Math.abs(cross(sub(q[2],q[0]),sub(q[3],q[1])))/2;
+  const centre=q=>mix(mix(q[0],q[2],.5),mix(q[1],q[3],.5),.5);
+  function contains(q,p) {
+    const sides=q.map((a,i)=>cross(sub(q[(i+1)%4],a),sub(p,a)));
+    return sides.every(d=>d>=0) || sides.every(d=>d<=0);
+  }
+  const distinct=(a,b)=>!contains(a,centre(b)) && !contains(b,centre(a));
+  const largerTable=(a,b)=>area(a)>area(b) && distinct(a,b);
+
+  // Input is ordered by edge quality. Keep that ordering for competing fits
+  // of the same table (e.g. an apron included by a mask), then compare the
+  // projected playing areas of separate tables in the same pixel coordinates.
+  function rankTables(candidates) {
+    // Parallel tables can share image rows. The left rail of one and right
+    // rail of the other sometimes form a spurious outline across the aisle.
+    const regions=candidates.map(({corners:q})=>({q,size:area(q),mid:centre(q)}));
+    const bySize=regions.slice().sort((a,b)=>a.size-b.size);
+    function spansTables({q,size}) {
+      let first=null;
+      for(const other of bySize) {
+        if(other.size>=size) break;
+        if(!contains(q,other.mid)) continue;
+        if(!first) first=other;
+        else if(distinct(first.q,other.q)) return true;
+      }
+      return false;
+    }
+    const tables=[];
+    for(const [i,item] of candidates.entries()) {
+      if(tables.every(t=>distinct(t.corners,item.corners)) && !spansTables(regions[i])) tables.push(item);
+    }
+    return tables.sort((a,b)=>area(b.corners)-area(a.corners));
+  }
+
+  function detectAll(frame,mask=null) {
+    // A grey foreground table can coexist with a blue table in the distance.
+    return rankTables([...trace(frame,mask,false),...trace(frame,mask,true)]);
+  }
+  function detect(frame,mask=null) {
+    return detectAll(frame,mask)[0] || null;
+  }
+
   function normal(a,b,inside) {
     const [dx,dy]=sub(b,a), len=Math.hypot(dx,dy);
     const sign=dy*(inside[0]-a[0])-dx*(inside[1]-a[1])>0 ? 1 : -1;
@@ -75,13 +113,17 @@
         const depth=(q[0]-p[0])*n[0]+(q[1]-p[1])*n[1];
         if(depth<4*gap) continue;
         const inner=sample(p,n,gap),outer=sample(p,n,-gap);
-        if(!paint(inner) || !same(inner,outer) || !same(inner,sample(p,n,Math.max(1.6*gap,.13*depth)))) continue;
+        // A brown court and grey table can have similar intensity. The
+        // opposite side of a doubles line must also look like table paint.
+        if(!paint(inner) || !paint(outer) || !same(inner,outer) ||
+           !same(inner,sample(p,n,Math.max(1.6*gap,.13*depth)))) continue;
         near++;
         for(const offset of [-gap*.5,0,gap*.5]) {
           const pixel=sample(p,n,offset);
           if(white(pixel) && light(pixel)>Math.max(light(inner),light(outer))+17) {stripe++;break;}
         }
-        if(!same(inner,sample(p,n,-Math.max(2.2*gap,.30*depth)))) continue;
+        const beyond=sample(p,n,-Math.max(2.2*gap,.30*depth));
+        if(!paint(beyond) || !same(inner,beyond)) continue;
         wide++;first=Math.min(first,j);last=j;
       }
       const continuous=near>=11 && last-first>=8 && wide>=7 && stripe>=6;
@@ -97,17 +139,10 @@
     return best?.side ?? -1;
   }
 
-  // Use the predicted rail as a search window only, then fit an actual
-  // paint-to-background boundary on the other side of the seam.
-  function completePerimeter(frame,corners) {
-    const pixels=edgePixels(frame),side=surfaceSplit(frame,corners,pixels);
-    if(side<0) return corners;
-    const [a,b,c,d]=Array.from({length:4},(_,i)=>corners[(side+i)%4]);
-    const predicted=reflectedRail(a,b,c,d);
-    if(!predicted) return null;
-    const [p,q]=predicted,n=normal(p,q,a);
+  // Search only along the local normal. A candidate must have a bright stripe,
+  // playing surface on its inside and different material on its outside.
+  function fitRail(pixels,p,q,n,reach,partial=false) {
     const {gap,sample,light,white,rail}=pixels;
-    const reach=Math.min(Math.max(frame.width,frame.height)*.052,.37*Math.max(Math.hypot(...sub(a,d)),Math.hypot(...sub(b,c))));
     const step=Math.max(.7,gap*.20), flank=gap*1.45;
     const hits=[];
     for(let j=0;j<32;j++) {
@@ -131,17 +166,40 @@
     let group=[];
     for(let i=0;i<hits.length;i++) for(let j=i+1;j<hits.length;j++) {
       const m=hits[i],r=hits[j];
-      if(r.t-m.t<.34) continue;
+      if(r.t-m.t<(partial?.20:.34)) continue;
       const slope=(r.d-m.d)/(r.t-m.t),intercept=m.d-slope*m.t;
       if(Math.max(Math.abs(intercept),Math.abs(intercept+slope))>reach+tolerance) continue;
       const inliers=hits.filter(k=>Math.abs(k.d-intercept-slope*k.t)<tolerance);
       if(inliers.length>group.length) group=inliers;
     }
-    if(group.length<10 || group.at(-1).t-group[0].t<.48) return null;
+    if(group.length<8) return null;
+    const span=group.at(-1).t-group[0].t;
+    // With both ends occluded, require either widely separated inliers or a
+    // dense, continuous segment long enough to constrain the line direction.
+    if(group.length<10 || span<.48) {
+      const dense=span*Math.hypot(...sub(p,q))>=12 && group.length>=span*31;
+      if(!partial || (span<.8 && !dense)) return null;
+    }
     const mt=group.reduce((sum,h)=>sum+h.t,0)/group.length, md=group.reduce((sum,h)=>sum+h.d,0)/group.length;
     const slope=group.reduce((sum,h)=>sum+(h.t-mt)*(h.d-md),0)/group.reduce((sum,h)=>sum+(h.t-mt)**2,0);
     const intercept=md-slope*mt;
     const origin=[p[0]+n[0]*intercept,p[1]+n[1]*intercept],dir=sub(q,p).map((value,k)=>value+n[k]*slope);
+    return {origin,dir,first:group[0].t,last:group.at(-1).t,support:group.length/32};
+  }
+
+  // Use the predicted rail as a search window only, then fit an actual
+  // paint-to-background boundary on the other side of the seam.
+  function completePerimeter(frame,corners) {
+    const pixels=edgePixels(frame),side=surfaceSplit(frame,corners,pixels);
+    if(side<0) return corners;
+    const [a,b,c,d]=Array.from({length:4},(_,i)=>corners[(side+i)%4]);
+    const predicted=reflectedRail(a,b,c,d);
+    if(!predicted) return null;
+    const [p,q]=predicted,n=normal(p,q,a);
+    const reach=Math.min(Math.max(frame.width,frame.height)*.052,.37*Math.max(Math.hypot(...sub(a,d)),Math.hypot(...sub(b,c))));
+    const line=fitRail(pixels,p,q,n,reach);
+    if(!line) return null;
+    const {origin,dir}=line;
     function intersection(x,y) {
       const axis=sub(y,x),den=cross(axis,dir);
       if(Math.abs(den)<.16*Math.hypot(...axis)*Math.hypot(...dir)) return null;
@@ -159,9 +217,79 @@
     return surfaceSplit(frame,extended)<0 ? extended : null;
   }
 
+  // A person over a corner adds a diagonal to the visible convex hull. Keep
+  // these extra vertices until we have found four independent painted rails.
+  // Never infer a whole missing edge from a nominal aspect ratio or the net.
+  function clippedPerimeter(frame,polygon,pixelArea,step) {
+    if(polygon.length<5) return null;
+    const pixels=edgePixels(frame),reach=Math.min(32,2*step+2*pixels.gap);
+    const edge=(p,i)=>sub(polygon[(i+1)%polygon.length],p);
+    const edges=polygon.map(edge),lengths=edges.map(v=>Math.hypot(...v));
+    const perimeter=lengths.reduce((a,b)=>a+b,0);
+    const rails=[];
+    for(const [i,p] of polygon.entries()) {
+      const len=lengths[i];
+      if(len<Math.max(15,step*4,perimeter*.015)) continue;
+      const [dx,dy]=edges[i],n=[-dy/len,dx/len];
+      const line=fitRail(pixels,p,polygon[(i+1)%polygon.length],n,reach,true);
+      if(line) rails.push(line);
+    }
+    if(rails.length<4) return null;
+    const {width:w,height:h}=frame;
+    // Several pieces of the same rail can appear either side of a post.
+    // Recheck support against the entire reconstructed side in that case.
+    function fit(lines) {
+      const corners=[];
+      for(const [i,b] of lines.entries()) {
+        const a=lines[(i+3)%4],den=cross(a.dir,b.dir);
+        if(den<.18*Math.hypot(...a.dir)*Math.hypot(...b.dir)) return null;
+        const t=cross(sub(b.origin,a.origin),b.dir)/den;
+        const x=a.origin[0]+t*a.dir[0],y=a.origin[1]+t*a.dir[1];
+        if(!(x>1 && x<w-2 && y>1 && y<h-2)) return null;
+        corners.push([x,y]);
+      }
+      const fill=pixelArea/area(corners);
+      if(fill<.63 || fill>1.1) return null;
+      const missing=[];
+      let score=0;
+      for(const [i,p] of corners.entries()) {
+        const q=corners[(i+1)%4],axis=sub(q,p),len=Math.hypot(...axis);
+        if(len<Math.max(17,step*5)) return null;
+        // All four lines must bound the same component. In particular reject
+        // an interior stripe or the net when the mask continues beyond it.
+        // A dark post can join the colour mask and protrude at the net.
+        // Allow one isolated tip near mid-edge, never a second surface or
+        // an extension at a corner. The four rails must still be measured.
+        let post=false;
+        for(const v of polygon) {
+          const delta=sub(v,p),outside=-cross(axis,delta)/len;
+          if(outside<=reach)continue;
+          const t=(axis[0]*delta[0]+axis[1]*delta[1])/(len*len);
+          if(post || t<.30 || t>.70 || outside>Math.min(.09*len,2*reach))return null;
+          post=true;
+        }
+        const line=lines[i],scale=Math.hypot(...line.dir)/len;
+        const span=(line.last-line.first)*scale;
+        if(span<.13 || (span<.26 && line.support<.85*(line.last-line.first))) return null;
+        score+=line.support*Math.min(1,scale);
+        if(polygon.some((v,j)=>cross(edges[j],sub(p,v)) < -lengths[j]*Math.max(3*step,3*pixels.gap))) missing.push(i);
+      }
+      if(missing.length>2 || score<1.65 || surfaceSplit(frame,corners,pixels)>=0) return null;
+      return {corners,perimeter:true,occludedCorners:missing,marking:score/4,confidence:.6+.28*score/4};
+    }
+    let best=null;
+    for(let a=0;a<rails.length-3;a++) for(let b=a+1;b<rails.length-2;b++)
+      for(let c=b+1;c<rails.length-1;c++) for(let d=c+1;d<rails.length;d++) {
+        const result=fit([rails[a],rails[b],rails[c],rails[d]]);
+        if(result && (!best || result.marking>best.marking)) best=result;
+      }
+    // Do not trade a stronger intact outline for a weaker extrapolation.
+    return best?.occludedCorners.length ? best : null;
+  }
+
   function trace(frame,mask,allowNeutral) {
     const {width:w,height:h,data}=frame;
-    if(w<80 || h<60 || data.length!==w*h*4) return null;
+    if(w<80 || h<60 || data.length!==w*h*4) return [];
     const rowStep=Math.max(1,Math.round(h/180)), dx=Math.max(2,Math.round(w*.012));
     const points=[[],[]];
     // A dark neutral surface is also used in competition. When its hue does
@@ -298,7 +426,8 @@
     // Occlusion of one edge is allowed, but two crossing fragments and the net
     // cord cannot independently establish a table perimeter.
     function markedPerimeter(corners) {
-      const reach=Math.max(2,w*.003),flank=Math.max(4,w*.006);
+      // Sample farther from the compression halo when comparing dark tones.
+      const reach=Math.max(2,w*.003),flank=Math.max(4,w*(allowNeutral?.010:.006));
       const intensity=i=>Math.min(data[i],data[i+1],data[i+2]);
       const pixel=(x,y)=>4*(Math.round(y)*w+Math.round(x));
       let supported=0,minScore=1,total=0;
@@ -307,7 +436,7 @@
         // corners are clockwise in mathematical coordinates, so the playing
         // surface lies to the right of the oriented segment.
         const nx=dy/len,ny=-dx/len;
-        let hits=0,border=0;
+        let hits=0,border=0,dr=0,dg=0,db=0;
         for(let j=1;j<=28;j++) {
           const x=a[0]+dx*j/29,y=a[1]+dy*j/29;
           if(x<2*flank || y<2*flank || x>w-1-2*flank || y>h-1-2*flank) continue;
@@ -318,12 +447,17 @@
             if(light>83 && playingSide(inside,outside) && light-intensity(inside)>17 && light-intensity(outside)>9 &&
                Math.max(data[i+1],data[i+2])-data[i]<Math.max(42,.41*light)) {
               hits++;
-              if(Math.hypot(data[outside]-data[inside],data[outside+1]-data[inside+1],data[outside+2]-data[inside+2])>36) border++;
+              const r=data[outside]-data[inside],g=data[outside+1]-data[inside+1],b=data[outside+2]-data[inside+2];
+              const contrast=Math.hypot(r,g,b);
+              if(contrast>36) border++;
+              // On dark floors an individually weak colour change can still
+              // point consistently outwards along most of a painted rail.
+              if(allowNeutral && contrast>12) {dr+=r/contrast;dg+=g/contrast;db+=b/contrast;}
               break;
             }
           }
         }
-        if(hits<6 || (side%2 && border<7)) return 0;
+        if(hits<6 || (side%2 && border<7 && Math.hypot(dr,dg,db)<18)) return 0;
         const edgeScore=(hits+.45*border)/(28*1.45);
         minScore=Math.min(minScore,edgeScore);
         total+=edgeScore;
@@ -331,7 +465,7 @@
       }
       return supported>=3 ? minScore*.6+total*.1 : 0;
     }
-    let best=null;
+    const candidates=[];
     for(const a of left) for(const b of right) {
       const xAt=(line,y)=>line.c+line.slope*(y-mid);
       const overlap=Math.min(a.high,b.high)-Math.max(a.low,b.low);
@@ -428,10 +562,10 @@
       // stripe fit to a longer Hough run that may continue on clothing.
       const rank=(near.support+far.support)*.5*Math.sqrt(nw*overlap)*(1+.3*maskContrast(corners))*
         marking*(near.partial ? .68+.47*marking : 1);
-      if(!best || rank>best.rank) best={rank,marking,corners,confidence:.64+.26*Math.min(near.support,far.support)};
+      candidates.push({rank,marking,corners,confidence:.64+.26*Math.min(near.support,far.support)});
     }
-    if(best) return {corners:best.corners,confidence:best.confidence,perimeter:true,marking:best.marking};
-    return null;
+    return candidates.sort((a,b)=>b.rank-a.rank).map(({corners,confidence,marking})=>
+      ({corners,confidence,perimeter:true,marking}));
   }
   // Retain small image patches on each edge. A fixed camera can survive partial
   // occlusion; a pan, zoom or edit must invalidate the evidence at its old pixels.
@@ -458,6 +592,24 @@
     return patches;
   }
 
+  // Sample high-contrast features wholly inside the table (net, centre
+  // stripe, etc.). On plain walls there may be no usable off-table texture.
+  function interiorPatches(frame,corners) {
+    const {width,height,data}=frame,step=Math.max(1,Math.round(Math.max(width,height)/300));
+    const patches=[];
+    for(let j=2;j<19;j++) for(let i=2;i<19;i++) {
+      const p=mix(mix(corners[0],corners[1],i/20),mix(corners[3],corners[2],i/20),j/20);
+      const x=Math.round(p[0]),y=Math.round(p[1]);
+      if(x<step || x>=width-step || y<step || y>=height-step) continue;
+      const offsets=[-step*width,-step,0,step,step*width];
+      const indices=offsets.map(k=>4*(y*width+x+k));
+      const levels=indices.map(k=>Math.min(data[k],data[k+1],data[k+2]));
+      if(Math.max(...levels)-Math.min(...levels)<38) continue;
+      patches.push({...samplePatch(data,indices),i,j});
+    }
+    return patches;
+  }
+
   function reference(frame,proposal) {
     const {width,height,data}=frame;
     const step=Math.max(1,width/380);
@@ -477,7 +629,8 @@
       }
       return patches;
     });
-    return edges.every(p=>p.length>=5)?{width,height,edges,proposal,scene:scenePatches(frame,proposal.corners)}:null;
+    return edges.every(p=>p.length>=5)?{width,height,edges,proposal,scene:scenePatches(frame,proposal.corners),
+      interior:interiorPatches(frame,proposal.corners)}:null;
   }
 
   function agrees(data,{indices,colors},offset,tolerance) {
@@ -489,7 +642,7 @@
     return difference<tolerance*colors.length;
   }
 
-  function edgeMatches(frame,ref,dx,dy) {
+  function edgeMatches(frame,ref,dx=0,dy=0) {
     const offset=4*(dx+dy*frame.width),data=frame.data;
     return ref.edges.map(patches=>{
       let matches=0;
@@ -509,8 +662,25 @@
     return !!ref && frame.width===ref.width && frame.height===ref.height && edgeAgreement(frame,ref,0,0)>0;
   }
 
+  function sameMarkings(frame,ref) {
+    let minI=20,minJ=20,maxI=0,maxJ=0,n=0;
+    for(const p of ref.interior) {
+      if(!agrees(frame.data,p,0,12)) continue;
+      n++;minI=Math.min(minI,p.i);maxI=Math.max(maxI,p.i);
+      minJ=Math.min(minJ,p.j);maxJ=Math.max(maxJ,p.j);
+    }
+    return n>=Math.max(6,.50*ref.interior.length) && Math.max(maxI-minI,maxJ-minJ)>=8;
+  }
   function sameScene(frame,ref) {
     if(!ref || frame.width!==ref.width || frame.height!==ref.height) return false;
+    // Only substitute interior evidence when the reference background itself
+    // lacks detail. Never overrule a *disagreement* on a textured background.
+    if(ref.scene.length<10) {
+      if(sameMarkings(frame,ref))return true;
+      // A thin side view can have very few samples away from the edges.
+      // In that case require three strong matches at zero displacement.
+      return edgeMatches(frame,ref).filter(v=>v>=.75).length>=3;
+    }
     const matches=[0,0,0,0];
     for(const p of ref.scene) if(agrees(frame.data,p,0,10)) matches[p.quadrant]++;
     return matches.filter(n=>n>=2).length>=3 && matches.reduce((sum,n)=>sum+n,0)>=Math.max(10,.60*ref.scene.length);
@@ -553,8 +723,10 @@
   // or more baselines. A later complete perimeter can be checked against each
   // earlier image. A hard cut clears this history.
   function thumbnail(frame) {
-    const ratio=Math.min(1,440/frame.width),width=Math.round(frame.width*ratio);
-    const height=Math.round(frame.height*ratio),data=new Uint8ClampedArray(width*height*4);
+    const ratio=Math.min(1,640/Math.max(frame.width,frame.height)),width=Math.max(1,Math.round(frame.width*ratio));
+    const height=Math.max(1,Math.round(frame.height*ratio));
+    if(ratio===1)return {width,height,data:new Uint8ClampedArray(frame.data)};
+    const data=new Uint8ClampedArray(width*height*4);
     for(let y=0;y<height;y++) {
       const v=(y+.5)*frame.height/height-.5,iv=Math.floor(v),fy=v-iv;
       for(let x=0;x<width;x++) {
@@ -568,9 +740,36 @@
     }
     return {width,height,data};
   }
-  function lookBack(frame,proposal,recent,allowPartial=false) {
+  // Median brightness picks one real RGB triplet per pixel. A passing sleeve
+  // then disappears without mixing paint from the shirt into the table.
+  function temporalSurface(samples) {
+    const {width,height}=samples[0].frame,n=samples.length;
+    const pixels=samples.map(s=>s.frame.data),data=new Uint8ClampedArray(width*height*4);
+    const light=new Uint16Array(n),index=new Uint8Array(n);
+    for(let i=0;i<data.length;i+=4) {
+      for(let j=0;j<n;j++) {
+        const p=pixels[j],value=p[i]+2*p[i+1]+p[i+2];
+        let k=j;
+        while(k && light[k-1]>value) {light[k]=light[k-1];index[k]=index[k-1];k--;}
+        light[k]=value;index[k]=j;
+      }
+      const p=pixels[index[n>>1]];
+      data[i]=p[i];data[i+1]=p[i+1];data[i+2]=p[i+2];data[i+3]=255;
+    }
+    let mask=null;
+    const m=samples[0].mask;
+    if(m && samples.every(s=>s.mask?.width===m.width && s.mask?.height===m.height)) {
+      const votes=new Uint8Array(m.width*m.height);
+      for(const s of samples)for(let i=0;i<votes.length;i++)if(s.mask.data[i])votes[i]++;
+      for(let i=0;i<votes.length;i++) votes[i]=votes[i]>n/2?1:0;
+      mask={width:m.width,height:m.height,data:votes};
+    }
+    return {frame:{width,height,data},mask};
+  }
+  function lookBack(frame,proposal,recent,allowPartial=false,small=null) {
     if(!recent.length) return [];
-    const small=thumbnail(frame),sx=small.width/frame.width,sy=small.height/frame.height;
+    if(!small)small=thumbnail(frame);
+    const sx=small.width/frame.width,sy=small.height/frame.height;
     const q={...proposal,corners:proposal.corners.map(([u,v])=>[(u+.5)*sx-.5,(v+.5)*sy-.5])};
     const ref=reference(small,q);
     if(!ref)return [];
@@ -582,7 +781,8 @@
     }
     return matched;
   }
-  const api={detect,completePerimeter,surfaceSplit,reference,stillVisible,sameScene,occluded,follow,thumbnail,lookBack};
+  const api={detect,detectAll,rankTables,area,distinct,largerTable,contains,completePerimeter,surfaceSplit,clippedPerimeter,
+    reference,stillVisible,sameScene,occluded,follow,thumbnail,lookBack,edgeMatches,temporalSurface};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(root) root.RubberVideoTableLines=api;
 })(typeof window!=='undefined'?window:null);

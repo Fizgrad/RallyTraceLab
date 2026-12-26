@@ -27,7 +27,8 @@ function silhouette(p) {
   return 2*Math.sqrt(minor*major);
 }
 const corners=[[-1.37,.7625,0],[-1.37,-.7625,0],[1.37,-.7625,0],[1.37,.7625,0]];
-const cal=G.calibrate(corners.map(pixel),width,height);
+const imageCorners=corners.map(pixel);
+const cal=G.calibrate(imageCorners,width,height);
 const read=(dir,file,sep)=>fs.readFileSync(path.join(dir,file),'utf8').trim().split(/\r?\n/).map(row=>row.split(sep));
 
 function summary(values) {
@@ -56,13 +57,10 @@ function advanceTo(s,t) {
   return s;
 }
 
-function run(dir) {
+function readFlights(dir) {
   const index=read(dir,'index.csv',',').slice(1);
-  const counts={recordings:index.length,invalidTime:0,noBounce:0,shortOrGapped:0,eligible:0,estimated:0,
-    heldOut:0,scored:0,strict:0,identifiable:0,pairedWithZero:0,strictPairedWithZero:0,
-    measuredPathsThroughRegulationNet:0,noFitOfThoseThroughNet:0};
-  const metric={},add=(key,value)=>(metric[key]??=[]).push(value);
-  const records=[];
+  const counts={recordings:index.length,invalidTime:0,noBounce:0,shortOrGapped:0,eligible:0};
+  const flights=[];
   for(const [id,...spinColumns] of index){
     const track=read(dir,String(id).padStart(3,'0')+'.csv',';').map(row=>{
       const [t,...p]=row.map(Number);return {t,p:rotate(p)};
@@ -84,9 +82,29 @@ function run(dir) {
       }
       input.push(o);
     }
+    flights.push({id,spinColumns,segment,held,input,crossesNet:crossesRegulationNet(segment)});
+  }
+  return {counts,flights};
+}
+
+// The target pixels are always from the original camera. In a calibration
+// stress test, reproject the fitted position through the perturbed camera.
+function heldErrors(fit,held,reproject=pixel) {
+  return held.map(s=>{
+    const p=P.atTime(fit.samples,s.t).p;
+    return {world:length(minus(p,s.p)),image:length(minus(reproject(p),pixel(s.p)))};
+  });
+}
+
+function run(dir) {
+  const dataset=readFlights(dir);
+  const counts={...dataset.counts,estimated:0,heldOut:0,scored:0,strict:0,identifiable:0,
+    pairedWithZero:0,strictPairedWithZero:0,measuredPathsThroughRegulationNet:0,noFitOfThoseThroughNet:0};
+  const metric={},add=(key,value)=>(metric[key]??=[]).push(value);
+  const records=[];
+  for(const {id,spinColumns,segment,held,input,crossesNet} of dataset.flights){
     counts.heldOut+=held.length;
     const [fit]=G.fitPhysicalGroups(cal,[input]);
-    const crossesNet=crossesRegulationNet(segment);
     if(crossesNet){
       counts.measuredPathsThroughRegulationNet++;
       if(!fit.ok)counts.noFitOfThoseThroughNet++;
@@ -96,10 +114,7 @@ function run(dir) {
     records.push(row);
     if(!fit.ok)continue;
     counts.estimated++; if(fit.accepted)counts.strict++;
-    const centroids=held.map(s=>{
-      const p=P.atTime(fit.samples,s.t).p;
-      return {world:length(minus(p,s.p)),image:length(minus(pixel(p),pixel(s.p)))};
-    });
+    const centroids=heldErrors(fit,held);
     counts.scored+=held.length;
     for(const e of centroids){
       add('held3dMetres',e.world);add('heldImagePx',e.image);
@@ -115,6 +130,7 @@ function run(dir) {
       const delta=minus(est.best.axisRadS,measured);
       const spinError=length(minus(delta,scale(transverse,dot(delta,transverse))))/(2*Math.PI);
       add('bestCandidateTransverseSpinErrorRps',spinError);
+      if(fit.accepted)add('strictTransverseSpinErrorRps',spinError);
       row.bestTransverseSpinErrorRps=spinError;row.identifiable=est.identifiable;
       if(est.identifiable){add('distinguishedCandidateTransverseSpinErrorRps',spinError);counts.identifiable++;}
     }
@@ -151,6 +167,7 @@ function run(dir) {
     sources:['https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories'],
     method:'Real optical 3D tracks up to the first resolved on-table V, and independently measured marked-ball spin. A known virtual camera provides projected centroids and sparse ideal 40 mm silhouettes. Every fourth interior position is withheld. Both candidate initial states are re-integrated at 1 ms to the same exposure times. Aggregate and accepted-only metrics keep separate denominators. Virtual image measurements exclude additional video detector and calibration errors. A contact before the first resolved on-table V may remain inside a segment.'};
 }
+module.exports={readFlights,heldErrors,summary,cal,imageCorners,width,height,pixel,silhouette};
 if(require.main===module){
   if(!process.argv[2])throw Error('Pass the directory containing the extracted SpinDOE CSVs.');
   const result=run(process.argv[2]);

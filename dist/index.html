@@ -246,7 +246,7 @@
     </div>
   </section>
   <section id="video-workspace" data-analysis="idle" hidden aria-labelledby="vid-heading">
-    <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动识别球台、跟踪乒乓球并重建飞行轨迹。</p></div>
+    <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动跟踪乒乓球并重建轨迹。识别到多张球台时，选画面中台面最大的一张。</p></div>
       <div class="vid-tools"><label for="vid-detector">识别算法</label><select id="vid-detector"><option value="ai" selected>BallNet 双头时序 CNN + TableNet</option><option value="ai-original">BallNet 单头时序 CNN + TableNet</option><option value="classic">帧差与圆斑 + 球台边线与颜色</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
     </div>
     <p class="vid-message" id="vid-message" role="status">选择本地视频即可开始，视频只在本机处理。</p>
@@ -280,8 +280,23 @@
       <section class="vid-card"><h2>球台标定</h2>
         <p>画面中的橙线应沿两条短边，与球网同向。手动标四角时，从一端球员的视角依次点击左、右、对面右、对面左。</p>
         <div class="vid-tools"><button id="vid-find">识别四角</button><button id="vid-corners">手动标四角</button><button id="vid-rotate">交换球桌长宽方向</button><button id="vid-reverse">反转顺序</button><button id="vid-net-line">标记球网上沿</button></div>
-        <details><summary>相机参数</summary><div class="vid-tools"><label>已知焦距（原视频 px） <input type="number" id="vid-focal" min="1" step="any" inputmode="decimal"></label><button id="vid-net">标记球网顶部中点</button><button id="vid-net-clear">清除球网标记</button><button id="vid-new-shot" title="清除已有观测，从当前帧开始标定另一个固定镜头。">清空并开始新镜头</button></div><p>固定机位和变焦。透视较弱时，可标记球网上沿或输入已知焦距。模型假设像素为正方形，主点位于画面中心。</p></details>
+        <details><summary>相机参数</summary><div class="vid-tools"><label>已知焦距（原视频 px） <input type="number" id="vid-focal" min="1" step="any" inputmode="decimal"></label><button id="vid-net">标记球网顶部中点</button><button id="vid-net-clear">清除球网标记</button><button id="vid-new-shot" title="清除已有观测，从当前帧开始标定另一个固定镜头。">清空并开始新镜头</button></div>
+          <p>固定机位和变焦。透视较弱时，可标记球网上沿或输入已知焦距。</p>
+          <div class="vid-tools">
+            <label>主点 X（px） <input id="vid-cx" type="number" step="any" disabled></label>
+            <label>主点 Y（px） <input id="vid-cy" type="number" step="any" disabled></label>
+            <label>径向畸变 k₁ <input id="vid-k1" type="number" step="any" disabled></label>
+          </div>
+          <p>主点和畸变需搭配已知焦距。留空时使用画面中心和零畸变。仅在镜头、分辨率、变焦和裁切相同时复用，读取后请确认标定。</p>
+          <div class="vid-tools"><button id="vid-lens-save" disabled>保存镜头参数</button><button id="vid-lens-load" disabled>读取镜头参数</button><button id="vid-lens-reset" disabled>清空输入</button></div>
+        </details>
         <div class="vid-tools"><button id="vid-confirm" class="vid-primary">确认标定</button><output id="vid-cal"></output></div>
+        <details><summary>本镜头的球径与场地校正</summary>
+          <p>相机标定后，在至少三帧中分别点击静放在台面上的 40 mm 球心。程序会估计自动量径的共同偏差。手动量取的球径保持原值。</p>
+          <div class="vid-tools"><button id="vid-reference" disabled>采样静置球</button><button id="vid-reference-clear" disabled>清除采样</button><output id="vid-reference-status"></output></div>
+          <p>可以沿用单球实验的空气密度、球台恢复系数和动摩擦系数。参数只复制到当前镜头，后续调整需重新读取。</p>
+          <div class="vid-tools"><button id="vid-environment" disabled>读取单球场地参数</button><button id="vid-environment-clear" disabled>恢复默认场地</button><output id="vid-environment-status"></output></div>
+        </details>
       </section>
       <section class="vid-card"><h2>球跟踪</h2>
         <p>如需修正，选择观测点并标记落台或击球，再次计算球路。可单独重算当前镜头内的选段。</p>
@@ -402,6 +417,9 @@
     <form id="optical-form" hidden><p>导入单段自由飞行或一次落台的球心记录。CSV 表头为 t,x,y,z，单位为秒和米。原点为台面中心，X 指向对方，Y 沿台宽，Z 向上，三轴构成右手系。填写同一坐标系的碰台前实测自旋（右手定则，转/秒）。文件仅在本机读取。</p>
       <input id="optical-file" type="file" accept=".csv,text/csv" required aria-label="球路 CSV">
       <div class="optical-spin"><label>ωX (r/s)<input name="wx" type="number" step="any" required></label><label>ωY (r/s)<input name="wy" type="number" step="any" required></label><label>ωZ (r/s)<input name="wz" type="number" step="any" required></label></div>
+      <label>静置球心 Z（mm） <input id="optical-rest-z" type="number" step="any" value="20" required></label>
+      <small>若台面 Z 为零，保留 20。否则填同一坐标系独立测得的台上静置球心高度。不要填落台最低帧的高度。</small>
+      <label><input id="optical-refine" type="checkbox" checked> 按飞行曲率修正前七帧初速，估计帧间落台与球台参数</label>
       <label><input id="optical-use-environment" type="checkbox"> 使用单人「物理环境」中的空气和球台参数</label>
       <button type="submit" class="library-button">计算实测对照</button>
     </form>
@@ -411,6 +429,21 @@
       <div class="optical-legend"><span>● 光学观测</span><span>━ 模型预测</span><span>○ 初始化七帧</span></div>
       <canvas id="optical-chart" aria-label="实测与预测球路的侧视图及俯视图"></canvas>
       <dl><div><dt>首次落台水平误差</dt><dd id="optical-landing"></dd></div><div><dt>实测落台后 100 ms 三维误差</dt><dd id="optical-post"></dd></div></dl>
+      <section id="optical-calibration" hidden>
+        <h3>单次落台标定</h3>
+        <p id="optical-quality" role="status"></p>
+        <div id="optical-estimate" hidden>
+          <dl>
+            <div><dt>接触时刻（相对首帧）</dt><dd id="optical-contact"></dd></div>
+            <div><dt>两侧较大拟合 RMS</dt><dd id="optical-rms"></dd></div>
+            <div><dt>参考恢复系数 e</dt><dd id="optical-e"></dd></div>
+            <div><dt>动摩擦系数 μ</dt><dd id="optical-mu"></dd></div>
+          </dl>
+          <p>用落台前后各 60 ms 内的观测估计碰撞。e 已换算至 30 cm 落球参考速度。请用同台多次试验复核，并另留球路验证。</p>
+          <button type="button" id="optical-apply" class="library-button">应用到当前单球实验</button>
+          <p id="optical-applied" role="status" hidden>已应用到当前单球实验。用这条球路重新计算的误差只反映拟合效果。</p>
+        </div>
+      </section>
     </div>
     <p>用最初七帧估计平移速度，输入测得的自旋，再向前积分。内置记录固定使用默认空气和球台参数。对照场景与发球机实验一致，只有球台。预测碰台时不使用后续观测修正轨迹。</p>
     <p>示例取原始记录 #000、#001，以及模型错过实测落台的 #170。完整样本的误差分布见「模型说明」。<a href="https://github.com/cogsys-tuebingen/spindoe/tree/ebc8a9eac32e42cdbe2978767ef0134d67dfc123/data/trajectories" target="_blank" rel="noreferrer">SpinDOE 原始数据 ↗</a> · <a href="assets/SpinDOE-LICENSE.txt" download="SpinDOE-LICENSE.txt">数据许可</a></p>

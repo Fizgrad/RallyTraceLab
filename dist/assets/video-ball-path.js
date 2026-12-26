@@ -98,6 +98,13 @@
     }
     scores.sort((a,b)=>a-b);
     const middle=chain.length>>1,median=scores[middle];
+    if(chain.some(h=>h.point.pulse.weak)) {
+      // Reject isolated flicker and short runs of compression noise. A weak
+      // track cannot outrank a clean sequence of full-contrast exposures.
+      if(chain.length<4 || span<Math.max(10,5*chain[middle].point.pulse.radius) ||
+         crosswise || median<12 || !chain.every(h=>h.point.pulse.clean)) return 0;
+      return Math.min(16,median)+chain.length;
+    }
     if(supported && isolated>=1 && span>Math.max(6,2.5*chain[middle].point.pulse.radius) && median>=10)
       return median+3*chain.length+4;
     if(span<Math.max(7,4*chain[middle].point.pulse.radius) || crosswise>chain.length*.27 ||
@@ -150,7 +157,7 @@
   function corroboratedTrack(frames,chosen,centered,width) {
     const evidence=chosen.map((p,i)=>{
       if(!p)return null;
-      const pulse=frames[i].pulses.find(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(width*.0035,p.radius||0));
+      const pulse=frames[i].pulses.find(q=>!q.pulse.weak && Math.hypot(q.x-p.x,q.y-p.y)<Math.max(width*.0035,p.radius||0));
       return {p,pulse:pulse?.pulse};
     });
     return evidence.map((current,i)=>{
@@ -250,6 +257,72 @@
       diameterPx:disc?best.diameterPx:null,diameterSigmaPx:disc?best.diameterSigmaPx:null};
   }
 
+  // A high-confidence reflection can replace the primary peak for several
+  // exposures. Use measured motion on BOTH sides of a short interruption to
+  // reconsider alternatives. The chord is a search window only. Never emit it.
+  function recoverOcclusions(frames,observed,width) {
+    const anchors=frames.map(f=>observed.get(f.t));
+    const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+    function stationary(p,i) {
+      let repeats=0;
+      for(let j=Math.max(0,i-3);j<=Math.min(i+3,frames.length-1);j++) {
+        if(i===j || Math.abs(frames[i].t-frames[j].t)>.14) continue;
+        const fixed=q=>distance(p,q)<=Math.max(.9,width*.0018);
+        if((frames[j].choices.some(fixed) || frames[j].spots.some(fixed)) && ++repeats>=2) return true;
+      }
+      return false;
+    }
+    for(let i=1;i+3<frames.length;i++) {
+      const a=anchors[i-1],b=anchors[i],left=frames[i].t-frames[i-1].t;
+      if(!a || !b || left<=0 || left>.075 || distance(a,b)<width*.003) continue;
+      const next=anchors[i+1],ratio=(frames[i+1].t-frames[i].t)/left;
+      if(next && Math.hypot(next.x-b.x-ratio*(b.x-a.x),next.y-b.y-ratio*(b.y-a.y))<
+           width*.0025+.3*ratio*distance(a,b)) continue;
+      for(let j=i+2;j<=i+7 && j+1<frames.length;j++) {
+        const span=frames[j].t-frames[i].t;
+        if(span>.16) break;
+        const c=anchors[j],d=anchors[j+1],right=frames[j+1].t-frames[j].t;
+        if(!c || !d || right<=0 || right>.075 || span<=0 || distance(c,d)<width*.003) continue;
+        const vx=(c.x-b.x)/span,vy=(c.y-b.y)/span,speed=Math.hypot(vx,vy);
+        if(speed>3.6*width || speed*span<width*.009) continue;
+        // The two velocities must separately support the same passage. A turn
+        // or an impulse at a racket or table must not be straightened out.
+        function agrees(p,q,dt) {
+          const dx=q.x-p.x,dy=q.y-p.y;
+          return dx*vx+dy*vy>.72*speed*distance(p,q) &&
+            Math.hypot(dx-vx*dt,dy-vy*dt)<width*.0025+.42*speed*dt;
+        }
+        if(!agrees(a,b,left) || !agrees(c,d,right)) continue;
+        let changed=false;
+        for(let k=i+1;k<j;k++) {
+          const frame=frames[k],dt=frame.t-frames[i].t,old=anchors[k];
+          const expected={x:b.x+vx*dt,y:b.y+vy*dt};
+          const gate=width*(.0035+1.7*dt*(span-dt))+.12*speed*Math.min(left,right);
+          if(old && distance(old,expected)<=gate && !stationary(old,k)) continue;
+          let best=null,error=gate;
+          for(const p of [...frame.choices,...frame.spots,...frame.pulses]) {
+            const delta=distance(p,expected);
+            if(delta>=error || !(p.confidence>=.30 || p.appearance>=22 || p.spot>=33 ||
+               (p.pulse?.clean && !p.pulse.weak && p.pulse.score>=14)) || stationary(p,k)) continue;
+            best=p;error=delta;
+          }
+          // A plausible acceleration can bend a true track away from its
+          // chord. Remove only clear jumps or a recurrent fixed highlight.
+          if(old && distance(old,expected)<3*gate && !stationary(old,k)) continue;
+          if(!old && !best) continue;
+          const point=best?.pulse ? withMatchingMeasurement(best,frame.choices,width) : best;
+          for(const t of [frame.t,...frame.copies]) {
+            if(!point) observed.delete(t);
+            else observed.set(t,{...point,t,...(t===frame.t?{}:{duplicateExposure:true})});
+          }
+          changed=true;
+        }
+        // Recovered observations cannot become anchors for further extensions.
+        if(changed) {i=j;break;}
+      }
+    }
+  }
+
   // Trace the best sequence, including an explicit gap. A gap emits no point.
   // A second-order motion penalty can be exceeded at a bounce or racket contact.
   // Match independent causal and centred predictions to a short measured track.
@@ -289,7 +362,7 @@
       const neighbours=indices.filter(j=>j!==i);
       const anchored=neighbours.filter(j=>same(middle[j],original[j])).length;
       const dual=indices.filter(j=>frames[j].choices.some(q=>q.confidence>=.46 && same(middle[j],q))).length;
-      const hasPulse=j=>frames[j].pulses.some(q=>q.pulse?.clean && same(middle[j],q));
+      const hasPulse=j=>frames[j].pulses.some(q=>q.pulse?.clean && !q.pulse.weak && same(middle[j],q));
       const silhouettes=indices.filter(hasPulse).length;
       const corroborated=indices.length>=4 && dual>=Math.ceil(indices.length*.65) && silhouettes>=2;
       const clear=indices.filter(j=>hasPulse(j) && middle[j].confidence>=.68).length;
@@ -306,13 +379,32 @@
       observed.set(frames[i].t,{...p,t:frames[i].t});
       for(const t of frames[i].copies)observed.set(t,{...p,t,duplicateExposure:true});
     }
+    recoverOcclusions(frames,observed,width);
     return [...observed.values()].sort((a,b)=>a.t-b.t);
+  }
+
+  // Filter after delayed and centred detections have joined their exposure.
+  // At high frame rates the original peak normally bypasses path scoring.
+  // If that peak belonged to another table, use the best eligible network
+  // alternative at the same threshold as the primary BallNet detection.
+  function onSelectedTable(row) {
+    if(!row.acceptBall) return row;
+    const candidates=(row.candidates || []).filter(row.acceptBall);
+    let primary=row.primary;
+    if(primary && !row.acceptBall(primary)) {
+      primary=null;
+      for(const c of candidates) {
+        if(!c.temporalCenter && c.confidence>=.46 && (!primary || c.confidence>primary.confidence)) primary=c;
+      }
+    }
+    return {...row,primary,candidates};
   }
 
   function resolve(rows,width) {
     const frames=[];
-    for(const row of rows) {
-      if(row.duplicate && frames.length) {frames.at(-1).copies.push(row.t);continue;}
+    for(const source of rows) {
+      if(source.duplicate && frames.length) {frames.at(-1).copies.push(source.t);continue;}
+      const row=onSelectedTable(source);
       frames.push({t:row.t,original:row.primary,choices:candidates(row,width),
         midpoint:(row.candidates||[]).find(p=>p.temporalCenter),
         spots:(row.candidates||[]).filter(p=>p.spot),centered:!!row.centered,pulses:(row.candidates||[]).filter(p=>p.pulse),copies:[]});
@@ -449,7 +541,10 @@
       const a=darkening(kBest-1),b=darkening(kBest+1),den=a+b-2*sBest;
       const delta=den<-.01 ? Math.max(-.5,Math.min(.5,(a-b)/(2*den))) : 0;
       const r=(kBest+delta)*step;
-      edges.push({j,x:r*dx,y:r*dy});
+      // The peak gradient alone can still outline a slowly fading streak.
+      // Contrast divided by gradient estimates its transition width in pixels.
+      const contrast=Math.max(...samples.slice(0,kBest-2))-Math.min(...samples.slice(kBest+2));
+      edges.push({j,x:r*dx,y:r*dy,width:contrast/sBest});
     }
     if(edges.length<18) return null;
     let ox=0,oy=0,r=median(edges.map(p=>Math.hypot(p.x,p.y)));
@@ -478,10 +573,11 @@
       r=median(kept.map(p=>Math.hypot(p.x-ox,p.y-oy)));
     }
     if(r<3.3 || Math.hypot(ox,oy)>Math.max(3.4,r*.38) || r>seed*1.98) return null;
+    if(kept.filter(p=>p.width>Math.max(3.6,.6*r)).length>kept.length/4) return null;
     const residuals=kept.map(p=>Math.abs(Math.hypot(p.x-ox,p.y-oy)-r)).sort((a,b)=>a-b);
     const p90=residuals[Math.floor(residuals.length*.90)],d=2*r;
     if(median(residuals)>.55+.035*r || p90>.85+.08*r) return null;
-    return {diameterPx:d,diameterSigmaPx:Math.max(1.4,.09*d,2.5*p90)};
+    return {x:cx+ox,y:cy+oy,diameterPx:d,diameterSigmaPx:Math.max(1.4,.09*d,2.5*p90)};
   }
 
   const api={resolve,discSize};

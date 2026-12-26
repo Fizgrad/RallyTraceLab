@@ -15,6 +15,7 @@
     'ambiguous-baseline':'球桌长宽方向待确认，可在球网上沿标两点。',
     'camera-mismatch':'相机与标记不一致，请检查四角顺序、焦距和球网标记。',
     'camera':'请先完成球台与相机标定。',
+    'invalid-lens':'请检查焦距、主点和径向畸变系数。',
     'no-physical-flight':'没有找到能避开球台、球网和地面的飞行轨迹。请核对标定、球心和接触帧。',
     'solver-error':'三维求解失败。二维观测已保留，可编辑观测点或重新分析。',
     'short-track':'可用观测太少或时间太短。',
@@ -32,10 +33,16 @@
   let sourceDuration=0,durationProbe=null,undoStack=[],redoStack=[],overrides=new Map(),editor=null;
   let cornerProbe=null;
   const flightOptions=new Map();
+  const lensFields=['focal','cx','cy','k1'];
+  const lensKey=()=>'rallytrace.video.lens.'+player.videoWidth+'x'+player.videoHeight;
+  const lensValues=()=>Object.fromEntries(lensFields.map(key=>[key,$(key).value]));
+  function displayLens(record) {
+    for(const key of lensFields) if($(key).value!==(record[key] || '')) $(key).value=record[key] || '';
+  }
   function state(value) {workspace.dataset.analysis=value;}
   function emptyShot(start,end) {
     return {start,end,corners:[],cal:null,netTop:null,netLine:null,focal:'',points:[],fits:[],estimates:[],bounces:[],optical:[],
-      events:new Map(),paths:[],excluded:new Set(),reason:'',manualCamera:false};
+      events:new Map(),paths:[],excluded:new Set(),reason:'',manualCamera:false,references:[],environment:null};
   }
   function lowerBound(list,t) {
     let lo=0,hi=list.length;
@@ -61,6 +68,7 @@
     const editing = ready && !scan;
     for (const id of ['play','rate','timeline','time','zoom','new-shot','find','corners','net','center','diameter','from','to','focal'])
       $(id).disabled = !editing;
+    for(const id of ['cx','cy','k1','lens-load','lens-save','lens-reset']) $(id).disabled=!editing;
     $('track').disabled = !editing;
     $('auto').disabled = !editing;
     $('detector').disabled = !!scan;
@@ -108,7 +116,12 @@
     finally { URL.revokeObjectURL(url); }
   }
   function largeFit(groups) {
-    return groups.length>=3 || groups.reduce((n,g)=>n+g.length,0)>80;
+    // Profiling a sub-frame bounce repeatedly integrates both adjacent arms.
+    const profiled=groups.some((g,i)=>{
+      const mark=g.at(-1);
+      return mark?.event==='bounce' && mark.inferred && groups[i+1]?.[0]?.t===mark.t;
+    });
+    return profiled || groups.length>=3 || groups.reduce((n,g)=>n+g.length,0)>80;
   }
   function cancelFit(job) {
     if(!job) return;
@@ -145,6 +158,8 @@
   function reconstruct(record,job=null) {
     cancelFit(record.editFit);
     record.editFit=null;
+    if(record.cal?.camera) record.cal={...record.cal,environment:record.environment,
+      diameterCalibration:geometry.diameterCalibration(record.cal,record.references)};
     const {points,cal}=record;
     const included=points.filter(p=>!p.excluded);
     const analysis=window.RubberVideoEvents.analyze(included,cal,{width:player.videoWidth,height:player.videoHeight});
@@ -206,15 +221,26 @@
     } else $('cal').textContent=corners.length===4 && active?.cameraReason==='ambiguous-baseline'?reasons[active.cameraReason]:
       cal?.ok?'仅台面映射':corners.length===4?'请核对四角并确认。':'等待四角';
   }
+  function showReferences() {
+    const t=window.RubberI18n.t,profile=active?.cal?.diameterCalibration,env=active?.environment;
+    const count=profile?.count || 0;
+    write('reference-status',profile?.ok?t('自动球径偏差')+' '+(profile.biasPx>0?'+':'')+number(profile.biasPx)+' px · '+count:
+      profile?.unstable?t('参考读数不一致，尚未校正'):t('有效采样')+' '+count+' / 3');
+    write('environment-status',env?'ρ '+number(env.air,3)+' kg/m³ · e '+number(env.tableE,3)+' · μ '+number(env.tableMu):t('默认场地'));
+    $('reference').disabled=!ready || !!scan || !cal?.camera || player.seeking;
+    $('reference-clear').disabled=!ready || !!scan || !active?.references.length;
+    $('environment').disabled=!ready || !!scan || !window.RubberSingleEnvironment;
+    $('environment-clear').disabled=!ready || !!scan || !env;
+  }
   function showShot(record) {
     const changed=active!==record;
     active=record;
     if(changed && mode) markMode('');
     ({corners,netTop,netLine,cal,points,fits,bounces}=record);
     shotStart=record.start;shotEnd=record.end;
-    $('focal').value=record.focal;
+    displayLens(record);
     if(changed) { $('from').value=number(shotStart,3);$('to').value=number(Math.min(sourceDuration||0,shotEnd),3); }
-    showCalibration();
+    showCalibration();showReferences();
     replay.setData({segments:fits.map(f=>f.samples),estimatedSegments:record.estimates.map(f=>f.samples),bounces,optical:record.optical});
     const reason=!fits.length && record.reason ? ' · '+(reasons[record.reason]||'无法拟合该段。') : '';
     $('fit').textContent=fits.length+' 段物理拟合'+(record.estimates.length?' · '+record.estimates.length+' 段估计球路':reason);
@@ -274,7 +300,7 @@
   }
   function fit() {
     if(!active) return;
-    Object.assign(active,{corners,netTop,netLine,cal,points,focal:$('focal').value});
+    Object.assign(active,{corners,netTop,netLine,cal,points,...lensValues()});
     reconstruct(active);showShot(active);listFlights();paint();
     if(!scan && ready && ['complete','partial'].includes(workspace.dataset.analysis))
       state(fittedState());
@@ -297,6 +323,11 @@
     return {frame:ctx.getImageData(0,0,dw,dh),sx:w/dw,sy:h/dh};
   }
   const detail=document.createElement('canvas'), detailCtx=detail.getContext('2d',{willReadFrequently:true});
+  function measureDisc(image,x,y,radius,allowPartialEdge) {
+    const strict=detector.measureDiameter(image,x,y,radius);
+    if(strict.diameterPx || !allowPartialEdge) return strict;
+    return window.RubberVideoBallPath.discSize(image,x,y,radius) || strict;
+  }
   function nativeDiameter(source,w,h,u,v,radius,allowPartialEdge=false) {
     const margin=Math.ceil(2.2*radius+(allowPartialEdge?10:5));
     const x=Math.max(0,Math.floor(u-margin)), y=Math.max(0,Math.floor(v-margin));
@@ -304,9 +335,8 @@
     if(detail.width!==width || detail.height!==height) {detail.width=width;detail.height=height;}
     detailCtx.drawImage(source,x,y,width,height,0,0,width,height);
     const image=detailCtx.getImageData(0,0,width,height);
-    const strict=detector.measureDiameter(image,u-x,v-y,radius);
-    if(strict.diameterPx || !allowPartialEdge) return strict;
-    return window.RubberVideoBallPath.discSize(image,u-x,v-y,radius) || strict;
+    const measured=measureDisc(image,u-x,v-y,radius,allowPartialEdge);
+    return measured.diameterPx ? {...measured,x:x+measured.x,y:y+measured.y} : measured;
   }
   async function detectCorners() {
     markMode('');
@@ -328,13 +358,25 @@
       finally {tracker?.close();if(cornerProbe===task) cornerProbe=null;}
       if(task.signal.aborted || scan || active!==record || player.currentTime!==time) return;
     }
-    result=detector.detectTable(frame,mask);
-    const w=player.videoWidth,h=player.videoHeight,probe=autocal.observe(frame,result,player.currentTime,w,h);
+    const w=player.videoWidth,h=player.videoHeight;
+    const scene=autocal.observeTables(frame,detector.detectTables(frame,mask),player.currentTime,w,h);
+    result=scene.proposal;
+    const probe=scene.measurement;
     const proposal=probe && autocal.select([probe],w,h,{preview:true});
+    const rails=window.RubberVideoTableLines;
+    if(cal?.camera && corners.length===4 && player.currentTime>=active.start && player.currentTime<active.end &&
+       (!proposal?.ok || (probe && rails.area(probe.corners)<.82*rails.area(corners))) &&
+       !(probe && rails.largerTable(probe.corners,corners)) &&
+       autocal.supportsCamera(frame,corners,w,h)) {
+      message('当前帧台角不清晰，已核对可见台边和球网，保留本镜头的标定。');
+      return;
+    }
     corners=proposal?.corners?.length?proposal.corners:result?result.corners.map(([u,v])=>[u*sx,v*sy]):[];
     active.cameraReason=proposal?.reason;
     netTop=netLine=null;invalidate();
     if(failed) message(result?'AI 球台识别不可用，已使用常规方法识别四角。':'AI 球台识别不可用，请手动标四角。');
+    else if(result && !proposal?.ok) message('四角位置待核对。请换到台边和球网更清晰的一帧，或手动校正。');
+    else if(result?.occludedCorners?.length) message('已沿可见台边推算被遮挡的角点。请核对橙线是否沿着球桌短边。');
     else message(result?'已识别四角。请确认橙线沿着球桌的两条短边。':'未找到完整台面，请手动标四角。');
   }
   function selected() {
@@ -358,16 +400,29 @@
       c.strokeStyle=color;c.lineWidth=width;c.beginPath();
       list.forEach(([u,v],i)=>i?c.lineTo(u,v):c.moveTo(u,v));c.stroke();
     }
-    trace(corners.length===4?[...corners,corners[0]]:corners,'#b9f36d',1.6*scale);
-    if(corners.length===4) {
-      trace(corners.slice(0,2),'#ffc165',2.4*scale);
-      trace(corners.slice(2,4),'#ffc165',2.4*scale);
+    const {netHalf,net,halfLength:L,halfWidth:W}=window.RubberPhysics.TABLE;
+    const curved=cal?.camera && cal.plane.lens?.k1;
+    const projectLine=(a,b)=>{
+      const n=curved?24:1;
+      return Array.from({length:n+1},(_,i)=>geometry.project(cal,a.map((x,j)=>x+(b[j]-x)*i/n)));
+    };
+    if(curved && corners.length===4) {
+      const world=[[-L,W,0],[-L,-W,0],[L,-W,0],[L,W,0]];
+      world.forEach((p,i)=>{
+        const edge=projectLine(p,world[(i+1)%4]);
+        if(edge.every(Boolean)) trace(edge,i%2?'#b9f36d':'#ffc165',(i%2?1.6:2.4)*scale);
+      });
+    } else {
+      trace(corners.length===4?[...corners,corners[0]]:corners,'#b9f36d',1.6*scale);
+      if(corners.length===4) {
+        trace(corners.slice(0,2),'#ffc165',2.4*scale);
+        trace(corners.slice(2,4),'#ffc165',2.4*scale);
+      }
     }
     if(cal?.camera) {
-      const {netHalf,net}=window.RubberPhysics.TABLE;
-      const ends=[-netHalf,netHalf].map(y=>geometry.project(cal,[0,y,net]));
-      if(ends.every(Boolean)) {
-        c.save();c.setLineDash([5*scale,3*scale]);trace(ends,'#ffc165',1.6*scale);c.restore();
+      const cord=projectLine([0,-netHalf,net],[0,netHalf,net]);
+      if(cord.every(Boolean)) {
+        c.save();c.setLineDash([5*scale,3*scale]);trace(cord,'#ffc165',1.6*scale);c.restore();
       }
     }
     corners.forEach(([u,v],i)=>{
@@ -449,6 +504,16 @@
       t('已试旋转')+' '+search.searchedCount];
     if(flight.trustedCount) diagnostics.push(t('通过可靠点筛选')+' '+search.trustedEligibleCount);
     diagnostics.push(t('近似等效')+' '+search.equivalentCount);
+    const u=flight.uncertainty;
+    if(u && search.equivalentCount>1) {
+      diagnostics.push(t('候选最大位置差')+' '+number(1000*u.positionSpreadM,0)+' mm');
+      if(flight.accepted) diagnostics.push(t('候选最大速率差')+' '+number(u.speedSpreadMps)+' m/s');
+    }
+    if(u?.halfPixelShiftM>0) diagnostics.push(t('球径同偏 0.5 px 的位置变化估计')+' '+number(1000*u.halfPixelShiftM,0)+' mm');
+    if(u?.cameraSigmaM>0) diagnostics.push(t('标定引起的定位误差估计')+' '+number(1000*u.cameraSigmaM,0)+' mm');
+    const issueLabels={'no-scale':'缺少独立尺度依据','weak-observations':'有效观测不足','unstable-depth':'深度不稳定',
+      'ambiguous-motion':'候选运动差异过大','bounce-impulse':'碰台前后运动不一致','unresolved-junction':'接触位置不确定'};
+    for(const issue of flight.qualityIssues || []) diagnostics.push(t(issueLabels[issue]));
     if(Number.isFinite(search.referenceTime)) diagnostics.push(t('转速参考时刻')+' '+number(search.referenceTime,3)+' s');
     $('spin-summary').textContent=diagnostics.join(' · ')+' · '+comparison;
   }
@@ -473,9 +538,12 @@
     $('event').value=active?.events.get(o?.t)?.event || o?.event || 'flight';
     write('play',window.RubberI18n.t(player.paused?'播放':'暂停'));
     write('uv',o?number(o.u,1)+' / '+number(o.v,1)+' px':'—');
-    write('size',o?.diameterPx?number(o.diameterPx,1)+' ± '+number(o.diameterSigmaPx,1)+' px':'—');
+    showReferences();
     const excluded=o && active?.excluded.has(o);
     const range=o && !excluded && geometry.sizePosition(cal,o);
+    const corrected=range?.ok && o.diameterPx!==range.diameterPx;
+    write('size',o?.diameterPx?number(o.diameterPx,1)+(corrected?' → '+number(range.diameterPx,2):'')+
+      ' ± '+number(o.diameterSigmaPx,1)+' px':'—');
     write('range',range?.ok?number(range.range)+' m ('+number(range.rangeMin)+'–'+number(range.rangeMax)+')':'—');
     const optical=range?.ok && !geometry.tableOcclusion(cal,range.p)?range.p:null;
     const visibleFlight=flightAt(t),f=visibleFlight?.accepted?visibleFlight:null;
@@ -695,7 +763,9 @@
     for(const time of overrides.keys()) if(time>=t && time<end) overrides.delete(time);
     undoStack=[];redoStack=[];
     if(t>active.start+.002) {
-      active.end=t;active.points=active.points.filter(p=>p.t<t);reconstruct(active);records.splice(index+1,0,fresh);
+      active.end=t;active.points=active.points.filter(p=>p.t<t);
+      active.references=active.references.filter(p=>p.t<t);
+      reconstruct(active);records.splice(index+1,0,fresh);
     } else {cancelFit(active.editFit);records[index]=fresh;}
     showShot(fresh);listFlights();detectCorners();
   };
@@ -718,11 +788,62 @@
   $('reverse').onclick=()=>{corners=[corners[0],...corners.slice(1).reverse()];markMode('');invalidate();};
   $('net').onclick=()=>{markMode('net');message('请点击球网顶部中央，位于球台中心正上方。');};
   $('net-clear').onclick=()=>{netTop=netLine=null;markMode('');invalidate();};
-  $('focal').oninput=invalidate;
+  for(const key of lensFields) $(key).oninput=invalidate;
+  function lensOptions(values) {
+    const w=player.videoWidth,h=player.videoHeight,options={};
+    if(values.focal) options.focalPx=Number(values.focal);
+    if(values.cx || values.cy || values.k1) {
+      options.lens={cx:values.cx?Number(values.cx):w/2,cy:values.cy?Number(values.cy):h/2,k1:Number(values.k1 || 0)};
+      if(!geometry.validLens(options.lens,options.focalPx,w,h)) return null;
+    }
+    if(values.focal && !(Number.isFinite(options.focalPx) && options.focalPx>0)) return null;
+    return options;
+  }
+  $('lens-save').onclick=()=>{
+    const values=lensValues();
+    if(!lensOptions(values)?.focalPx || lensFields.some(k=>!$(k).validity.valid)) return message(reasons['invalid-lens']);
+    try {
+      localStorage.setItem(lensKey(),JSON.stringify(values));
+      message('已在本机保存该分辨率的镜头参数。');
+    } catch {message('无法保存镜头参数，请检查本机存储权限。');}
+  };
+  $('lens-load').onclick=()=>{
+    let values;
+    try {values=JSON.parse(localStorage.getItem(lensKey()));} catch {}
+    if(!values || lensFields.some(k=>typeof values[k]!=='string') || !lensOptions(values)?.focalPx)
+      return message('没有找到该分辨率的可用镜头参数。');
+    displayLens(values);invalidate();message('已读取镜头参数，请核对四角并确认标定。');
+  };
+  $('lens-reset').onclick=()=>{displayLens({});invalidate();message('已清空输入，请重新确认标定。');};
+  $('environment').onclick=()=>{
+    active.environment=window.RubberSingleEnvironment.current();
+    markMode('');fit();message('已用本镜头的场地参数重新拟合。');
+  };
+  $('environment-clear').onclick=()=>{
+    active.environment=null;markMode('');fit();message('已用默认场地参数重新拟合。');
+  };
+  $('reference').onclick=()=>{markMode('reference');message('请点击静放在台面上的球心。每帧只保留一次采样。');};
+  $('reference-clear').onclick=()=>{active.references=[];markMode('');fit();message('已清除静置球采样。');};
+  function addReference(uv,t) {
+    const p=geometry.atHeight(cal,uv,.02),d=geometry.sphereDiameter(cal,p);
+    const sample=d>=5 && d<Math.min(overlay.width,overlay.height)/3 &&
+      nativeDiameter(player,overlay.width,overlay.height,...uv,d/2);
+    const ref={t,u:sample?.x,v:sample?.y,diameterPx:sample?.diameterPx,diameterKind:'area'};
+    if(!geometry.diameterCalibration(cal,[ref]).count) {
+      message('请选轮廓清晰、没有过曝的台面静置球，放大后重试。');return;
+    }
+    active.references=active.references.filter(o=>Math.abs(o.t-t)>.002);
+    active.references.push(ref);
+    markMode('');fit();
+    const result=cal.diameterCalibration;
+    message(result.ok?'已校正本镜头的自动球径并重新拟合。':
+      result.unstable?'参考读数不一致，尚未校正':'已采样，请换一帧继续采样。');
+  }
   function confirmCamera(fromTape=false) {
     markMode('');
-    const options={netTop,netLine};
-    if($('focal').value) options.focalPx=$('focal').valueAsNumber;
+    const params=lensOptions(lensValues());
+    if(!params || lensFields.some(k=>!$(k).validity.valid)) return message(reasons['invalid-lens']);
+    const options={netTop,netLine,...params};
     const w=player.videoWidth,h=player.videoHeight;
     const marked=fromTape && autocal.fromMarkedTape(corners,w,h,options);
     if(marked) {corners=marked.corners;cal=marked.cal;}
@@ -770,6 +891,7 @@
     } else {
       const t=lastPTS ?? clock;
       if(t<shotStart-.002 || t>=shotEnd) {message('该帧在当前镜头之外。请从新镜头开始标定。');return;}
+      if(mode==='reference') {addReference(uv,t);return;}
       const old=sampleNear(t,.002);
       const o={t,u:uv[0],v:uv[1],manual:true,event:active?.events.get(old?.t)?.event || old?.event || 'flight',diameterPx:null,diameterSigmaPx:null,diameterKind:null};
       if(mode==='assist-bounce') {o.event='bounce';o.eventOverride=true;}
@@ -826,15 +948,20 @@
         if(scan!==job) return;
         const record=emptyShot(r.start,r.end);
         // Spread camera evidence across the shot, bounding work on long recordings.
-        const n=Math.min(9,r.proposals.length);
-        const probes=Array.from({length:n},(_,i)=>r.proposals[n===1?0:Math.round(i*(r.proposals.length-1)/(n-1))]);
+        const probes=autocal.sampleForFit(r.proposals);
         const camera=window.RubberVideoAutoCal.select(probes,w,h);
         record.corners=camera.corners;record.cal=camera.ok || camera.reason==='weak-perspective'?camera.cal:null;
         record.cameraReason=camera.reason;record.cameraTime=camera.t;
-        record.occlusionConfirmed=r.occlusionConfirmed;
-        const previous=previousRecords.find(p=>p.manualCamera && p.start<=r.start+.002 && p.end>=r.end-.002);
+        record.occlusionConfirmed=r.occlusionConfirmed || r.proposals.some(p=>p.recovered);
+        const metadata=previousRecords.find(p=>p.start<=r.start+.002 && p.end>=r.end-.002);
+        if(metadata) {
+          record.environment=metadata.environment;
+          record.references=metadata.references.filter(o=>o.t>=r.start && o.t<r.end);
+        }
+        const previous=metadata?.manualCamera?metadata:null;
         if(previous) Object.assign(record,{corners:previous.corners,cal:previous.cal,manualCamera:true,
-          focal:previous.focal,netTop:previous.netTop,netLine:previous.netLine,cameraReason:previous.cameraReason});
+          focal:previous.focal,cx:previous.cx,cy:previous.cy,k1:previous.k1,
+          netTop:previous.netTop,netLine:previous.netLine,cameraReason:previous.cameraReason});
         record.points=applyOverrides(job.accepted.slice(lowerBound(job.accepted,r.start),lowerBound(job.accepted,r.end)),r.start,r.end);
         await reconstruct(record,job);if(scan!==job) return;
         rebuilt.push(record);
@@ -902,7 +1029,8 @@
     const preview=$('preview'), previewCtx=preview.getContext('2d');
     const rails=window.RubberVideoTableLines;
     const recentTableFrames=[];
-    let reviewReference=null,nextReview=Infinity;
+    let reviewReference=null,nextReview=Infinity,nextRecovery=start;
+    let acceptBall=null,acceptNativeBall=null;
     let lastPreview=-Infinity,nextCheck=start,warmUntil=start+.42,lastProbe=null,railReference=null,seedIndex=0;
     const current=()=>scan===job && !job.finishing;
     function useClassic(text='AI 未能运行，本次分析已改用常规识别。') {
@@ -923,7 +1051,8 @@
       const shots=window.RubberVideoShots, change=shots.change(job.signature,signature);
       function startShot() {
         if(!job.cuts.length || t-job.cuts.at(-1)>.08) job.cuts.push(t);
-        recentTableFrames.length=0;
+        recentTableFrames.length=0;nextRecovery=t;
+        acceptBall=acceptNativeBall=null;
         job.previous=null;job.history=[];nextCheck=t;warmUntil=t+.42;lastProbe=null;railReference=null;reviewReference=null;nextReview=Infinity;
         job.tracker?.reset();job.newBallShot=true;
       }
@@ -950,7 +1079,12 @@
             else aiStatus('ai','fallback','AI 球台模型未能运行，球台已改用常规识别，球心继续使用 AI。');
           }
         }
-        proposal=detector.detectTable(img,mask);
+        const scene=autocal.observeTables(img,detector.detectTables(img,mask),t,player.videoWidth,player.videoHeight);
+        proposal=scene.proposal;
+        // An earlier, smaller table may still have excellent visible rails.
+        // Following them must not prevent acquisition of a larger table.
+        if(railReference && scene.measurement && rails.largerTable(proposal.corners,railReference.proposal.corners))
+          railReference=null;
         // A partially covered end line can give way to an attractive but shorter
         // quadrilateral at the net. Check the last complete perimeter in this image.
         const agreesWithRails=railReference && proposal?.perimeter &&
@@ -958,29 +1092,72 @@
         let tracked=railReference && !agreesWithRails ? rails.follow(img,railReference) : null;
         // Three surviving edges can track a temporarily hidden table, but a
         // stronger independently observed perimeter can correct an older fit.
-        const stronger=railReference && proposal?.perimeter && proposal.marking>(railReference.proposal.marking??1)+.10;
+        const stronger=railReference && proposal?.perimeter && !rails.distinct(proposal.corners,railReference.proposal.corners) &&
+          proposal.marking>(railReference.proposal.marking??1)+.10;
         if(stronger) tracked=null;
         const held=railReference && !agreesWithRails && !tracked && !stronger && checkOcclusion(img,t,railReference);
         if(tracked) proposal=tracked;
-        const next=held ? null : autocal.observe(img,proposal,t,player.videoWidth,player.videoHeight);
-        const moved=next && lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(player.videoWidth,player.videoHeight)*.018);
-        if(change===1 && moved && t-lastProbe.t<.8) startShot();
-        if(proposal?.perimeter && !tracked && next && Math.max(...next.netEvidence)>.32) {
+        const w=player.videoWidth,h=player.videoHeight;
+        let next=held ? null : tracked ? autocal.observe(img,tracked,t,w,h) : scene.measurement;
+        const movedFromLast=()=>next && lastProbe && !shots.sameTable(lastProbe,next,Math.hypot(w,h)*.018);
+        if(change===1 && movedFromLast() && t-lastProbe.t<.8) startShot();
+        const small=rails.thumbnail(img);
+        const direct=()=>proposal?.perimeter && next && Math.max(...next.netEvidence)>.32;
+        let otherTables=scene.others;
+        // A smaller, unobstructed neighbour may be the first stable table.
+        // Check for a larger one during acquisition even when tracking is good.
+        const stable=railReference && (railReference.confirmed || (direct() && agreesWithRails));
+        if(!held && !tracked && (!stable || t<warmUntil) && t>=nextRecovery && recentTableFrames.length>=2) {
+          nextRecovery=t+(stable?1.6:.34);
+          const recovery=autocal.recoverOccluded([...recentTableFrames,{t,frame:small,mask,previous:next}],w,h);
+          if(recovery && (!stable || rails.largerTable(recovery.rows[0].measurement.corners,lastProbe.corners))) {
+            const scale=q=>q.map(([u,v])=>[u*img.width/small.width,v*img.height/small.height]);
+            const candidate={...recovery.proposal,corners:scale(recovery.proposal.corners)};
+            const measured=autocal.observe(img,candidate,t,w,h);
+            if(measured && Math.max(...measured.netEvidence)>=.32) {
+              proposal=candidate;next={...measured,recovered:true};
+              otherTables=[...recovery.others.map(scale),scene.proposal?.corners,...scene.others]
+                .filter(q=>q && rails.distinct(q,proposal.corners));
+              // Each historical frame keeps its own line and net measurements.
+              // Replace weak observations in place to keep one vote per timestamp.
+              for(const {sample,measurement} of recovery.rows) {
+                if(sample.t===t)continue;
+                if(sample.confirmed && sample.previous && !sample.previous.inherited &&
+                   shots.sameTable(sample.previous,measurement,Math.max(2,w*.006)))continue;
+                if(sample.previous)Object.assign(sample.previous,measurement,{occludedByReference:false});
+                else {sample.previous=measurement;job.probes.push(measurement);}
+                sample.confirmed=true;
+              }
+            }
+          }
+        }
+        const moved=movedFromLast();
+        acceptBall=acceptNativeBall=null;
+        if((next || held) && !records.some(r=>r.manualCamera && t>=r.start && t<r.end)) {
+          const target=held ? railReference.proposal : proposal;
+          if(tracked || held)otherTables=[...(railReference?.others || []),scene.proposal?.corners,...scene.others]
+            .filter(q=>q && rails.distinct(q,target.corners));
+          acceptBall=detector.ballFilter(target.corners,otherTables);
+          acceptNativeBall=detector.ballFilter(target.corners,otherTables,sx,sy);
+        }
+        if(direct() && !tracked) {
           const changedPerimeter=!railReference || !shots.sameTable(railReference.proposal,proposal,Math.max(3,img.width*.012));
           const reference=rails.reference(img,proposal);
           if(reference) {
-            reference.t=t;
+            reference.t=t;reference.others=otherTables;
             reference.confirmed=!!railReference && (railReference.confirmed || t-railReference.t>=.065) &&
               shots.sameTable(railReference.proposal,proposal,Math.max(2,Math.max(img.width,img.height)*.004)) &&
               rails.sameScene(img,railReference);
           }
           if(reference || changedPerimeter) railReference=reference;
           const revisitable=recentTableFrames.filter(sample=>!sample.confirmed || changedPerimeter);
-          for(const {sample,found,occluded} of rails.lookBack(img,proposal,revisitable,reference?.confirmed)) {
+          for(const {sample,found,occluded} of rails.lookBack(img,proposal,revisitable,reference?.confirmed,small)) {
+            const nativeCorners=found.corners.map(([u,v])=>
+              [u*player.videoWidth/sample.frame.width,v*player.videoHeight/sample.frame.height]);
+            if(sample.previous && rails.largerTable(sample.previous.corners,nativeCorners)) continue;
             if(occluded) {
               if(!sample.confirmed && sample.previous) sample.previous.occludedByReference=true;
-              job.edgeChecks.push({t:sample.t,sourceT:t,occluded:true,corners:found.corners.map(([u,v])=>
-                [u*player.videoWidth/sample.frame.width,v*player.videoHeight/sample.frame.height])});
+              job.edgeChecks.push({t:sample.t,sourceT:t,occluded:true,corners:nativeCorners});
               continue;
             }
             const measured=autocal.observe(sample.frame,found,sample.t,player.videoWidth,player.videoHeight);
@@ -990,10 +1167,10 @@
             sample.confirmed=true;
           }
         }
-        reviewReference=proposal?.perimeter && next && Math.max(...next.netEvidence)>.32 ? rails.reference(img,proposal) : null;
+        reviewReference=direct() ? rails.reference(img,proposal) : null;
         if(reviewReference) reviewReference.t=t;
         nextReview=t+.025;
-        recentTableFrames.push({t,frame:rails.thumbnail(img),previous:next,confirmed:!!(tracked || (proposal?.perimeter && next && Math.max(...next.netEvidence)>.32))});
+        recentTableFrames.push({t,frame:small,mask,previous:next,confirmed:!!(tracked || direct())});
         if(recentTableFrames.length>20) recentTableFrames.shift();
         if(next) {
           if(!lastProbe || moved || t-lastProbe.t>1) warmUntil=t+.42;
@@ -1004,7 +1181,12 @@
       while(seedIndex<seeds.length && seeds[seedIndex].t<t-.002) seedIndex++;
       const seed=seeds[seedIndex], anchored=seed && Math.abs(seed.t-t)<=.002;
       let ball=null;
-      const classic=()=>detector.detectBall(img,job.previous,{history:job.history,t});
+      const downscaled=sx>1 || sy>1, scale=Math.sqrt(sx*sy);
+      // Measurement coordinates refer to pixel centres, including for the
+      // paused HTML video element used when WebCodecs is unavailable.
+      const measureNative=(p,partial=false)=>nativeDiameter(source,player.videoWidth,player.videoHeight,
+        (p.x+.5)*sx-.5,(p.y+.5)*sy-.5,p.radius*scale,partial);
+      const classic=()=>detector.detectBall(img,job.previous,{history:job.history,t,acceptBall});
       if(job.tracker && !job.classicBall) {
         try {
           // Feed every frame, including hand-marked ones, into the temporal model.
@@ -1014,13 +1196,9 @@
             const native=p=>({...p,x:p.x*sx,y:p.y*sy,radius:p.radius*Math.sqrt(sx*sy)});
             const candidates=(evidence.candidates || []).map(p=>{
               const c=native(p);
-              if(p.radius>2.5 && p.appearance>=40) {
-                const size=source!==decoder && sx>1 ? nativeDiameter(source,player.videoWidth,player.videoHeight,c.x,c.y,c.radius,true) :
-                  window.RubberVideoBallPath.discSize(img,p.x,p.y,p.radius) || detector.measureDiameter(img,p.x,p.y,p.radius);
-                if(size.diameterPx) {
-                  const scale=source!==decoder && sx>1 ? 1 : Math.sqrt(sx*sy);
-                  c.diameterPx=size.diameterPx*scale;c.diameterSigmaPx=size.diameterSigmaPx*scale;
-                }
+              if(c.radius>2.5 && p.appearance>=40) {
+                const size=downscaled ? measureNative(p,true) : measureDisc(img,p.x,p.y,p.radius,true);
+                if(size.diameterPx) Object.assign(c,size);
               }
               return c;
             });
@@ -1045,9 +1223,9 @@
               }
             }
             const row={t,primary:evidence.primary?native(evidence.primary):null,
-              candidates,duplicate:!!evidence.duplicate,start:job.newBallShot};
+              candidates,duplicate:!!evidence.duplicate,start:job.newBallShot,acceptBall:acceptNativeBall};
             job.newBallShot=false;job.ballFrames.push(row);
-            ball=evidence.primary || null;
+            ball=evidence.primary && (!acceptBall || acceptBall(evidence.primary)) ? evidence.primary : null;
           } else ball=evidence;
         } catch {
           if(!current()) return;
@@ -1063,19 +1241,17 @@
         // only with a nearby observed blob, with the distance in source pixels.
         const radius=nearby && Math.hypot((nearby.x-ball.x)*sx,(nearby.y-ball.y)*sy)<=10 ? nearby.radius : 0;
         ball={...ball,radius};
-        if(radius>0 && !(source!==decoder && sx>1))
+        if(radius>0 && !downscaled)
           Object.assign(ball,detector.measureDiameter(img,ball.x,ball.y,radius));
       }
       job.lastTime=t;
       job.previous=img;
       if(ball) {
-        const u=ball.x*sx,v=ball.y*sy;
-        const size=source!==decoder && sx>1 && ball.radius>0 && !anchored ?
-          nativeDiameter(source,player.videoWidth,player.videoHeight,u,v,ball.radius*Math.sqrt(sx*sy)):
-          {diameterPx:ball.diameterPx?ball.diameterPx*Math.sqrt(sx*sy):null,
-           diameterSigmaPx:ball.diameterPx?ball.diameterSigmaPx*Math.sqrt(sx*sy):null};
+        const disc=downscaled && ball.radius>0 && !anchored ? measureNative(ball) : ball;
+        const u=disc.diameterPx ? disc.x : ball.x*sx,v=disc.diameterPx ? disc.y : ball.y*sy;
+        const size={diameterPx:disc.diameterPx??null,diameterSigmaPx:disc.diameterSigmaPx??null};
         const row=job.ballFrames.at(-1);
-        if(!anchored && row?.t===t && row.primary && size.diameterPx) Object.assign(row.primary,size);
+        if(!anchored && row?.t===t && row.primary && size.diameterPx) Object.assign(row.primary,size,{x:u,y:v});
         job.accepted.push(anchored?seed:{t,u,v,event:'flight',manual:false,confidence:ball.confidence,...size,diameterKind:'area'});
         job.history.push({t,x:ball.x,y:ball.y});if(job.history.length>5) job.history.shift();
       } else if(job.history.length && t-job.history.at(-1).t>.14) job.history=[];

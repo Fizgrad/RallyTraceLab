@@ -13,3 +13,8 @@
 #optical-result dl { display:grid; grid-template-columns:1fr 1fr; gap:.5rem; }
 #optical-result dd { font-weight:650; margin:0; }
 #optical-error { color:#8d3e28; }
+#optical-rest-z { width:6rem; }
+#optical-calibration { border-top:1px solid #ccd9ce; margin-top:1rem; padding-top:.75rem; }
+#optical-calibration h3 { margin:0; }
+#optical-calibration dl { font-size:.9rem; }
+#optical-applied { color:#267168; }

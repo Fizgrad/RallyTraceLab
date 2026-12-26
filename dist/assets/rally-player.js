@@ -54,6 +54,10 @@
     $('rally-ball-spin').previousElementSibling.textContent=replay?'候选转速':'转速';
   }
   function videoLabel(f) {return f.accepted?'已核验球路':'估计球路';}
+  function environmentLabel() {
+    const env=video.environment;
+    return env?' · ρ '+fmt(env.air,3)+' kg/m³ · e '+fmt(env.tableE,3)+' · μ '+fmt(env.tableMu,2):'';
+  }
   function playbackDuration() {return rally===video && videoTail?videoTail.rest.t-video.start:rally.duration;}
   function updateGroundControls() {
     const replay=rally===video,tail=replay?videoTail:rally.runout;
@@ -323,13 +327,13 @@
       const peak=video.flights.reduce((max,f)=>Math.max(max,Spin.summarize(f.samples[0]).magnitude),0);
       momentumLimit=Math.max(50,Math.ceil(peak/50)*50);
       $('rally-title').textContent='视频重建回放';
-      $('rally-description').textContent=video.sourceName+' · '+'回放保留原片时间。虚线表示估计球路，空白区间缺少观测。';
+      $('rally-description').textContent=video.sourceName+' · '+'回放保留原片时间。虚线表示估计球路，空白区间缺少观测。'+environmentLabel();
       $('rally-mode').href='#rally-video';$('rally-edit-status').hidden=true;
       videoTable();updateMedia('video');draw(video.selected.start-video.start);return;
     }
     if(trialMode) {
       $('rally-title').textContent='视频接球试打';
-      $('rally-description').textContent=video.sourceName+' · '+trial.base.name;
+      $('rally-description').textContent=video.sourceName+' · '+trial.base.name+environmentLabel();
       $('rally-mode').href='#rally-trial';updateMedia('trial');applyRally(trial.base.id);return;
     }
     if(variant==='standard'||variant==='long') currentLength=variant;
@@ -371,7 +375,7 @@
     const end=video.flights.at(-1).samples.at(-1);
     // An annotated bounce can be a few frames away from the physical impact.
     // The finite tabletop and the fitted position determine when they meet.
-    videoTail=videoTail?null:window.RubberRallyRunout.simulate(end);
+    videoTail=videoTail?null:window.RubberRallyRunout.simulate(end,null,video.environment);
     timeline.max=playbackDuration();updateGroundControls();seek(video.duration);
     if(videoTail)play();
   });

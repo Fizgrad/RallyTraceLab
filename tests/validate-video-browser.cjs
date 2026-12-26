@@ -57,21 +57,37 @@ async function exercisePage() {
     }
     return {assetRequests:after,status:status.textContent};
   }
-  async function recordBlankVideo() {
+  async function recordVideo(width,height,draw) {
     const canvas=document.createElement('canvas');
-    canvas.width=96;canvas.height=64;
+    canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d'),stream=canvas.captureStream(0);
     const track=stream.getVideoTracks()[0],chunks=[];
     const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'});
     recorder.ondataavailable=e=>chunks.push(e.data);
     const stopped=new Promise(resolve=>{recorder.onstop=resolve;});
     recorder.start();
-    for(let i=0;i<6;i++) {
-      ctx.fillStyle=i%2?'#303030':'#343434';ctx.fillRect(0,0,canvas.width,canvas.height);
+    for(let i=0;i<10;i++) {
+      draw(ctx,i);
       track.requestFrame();await new Promise(resolve=>setTimeout(resolve,50));
     }
     recorder.stop();await stopped;track.stop();
     return new Blob(chunks,{type:recorder.mimeType});
+  }
+  function drawTables(ctx,i) {
+    ctx.fillStyle=i%2?'#594236':'#574335';ctx.fillRect(0,0,960,540);
+    function table(colour,points,tape) {
+      ctx.fillStyle=colour;ctx.strokeStyle='#ebebe5';ctx.lineWidth=3;
+      ctx.beginPath();for(const p of points)ctx.lineTo(...p);
+      ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.beginPath();ctx.moveTo(...tape[0]);ctx.lineTo(...tape[1]);ctx.stroke();
+    }
+    table('#215585',[[24,169],[237,169],[190,63],[71,63]],[[41,89],[220,89]]);
+    // Known 830 px pinhole, eye [-4.2,0,1.65] m. Neutral rails require
+    // another search even when a blue table has already been located.
+    table('#444444',[[285,398],[675,398],[589,198],[371,198]],[[310,244],[650,244]]);
+    if(i===4 || i===5) {ctx.fillStyle='#b24636';ctx.fillRect(235,286,139,146);}
+    // Stationary 40 mm reference at (-.96,.15,.02), next to the near end.
+    ctx.fillStyle='#d9d9d9';ctx.beginPath();ctx.arc(446,346,4.6,0,2*Math.PI);ctx.fill();
   }
   async function readFit() {
     await wait(()=>['complete','partial','error'].includes(studio.dataset.analysis),'Automatic reconstruction');
@@ -149,6 +165,18 @@ async function exercisePage() {
     if(!first || Math.abs(Math.hypot(...first.before.v)-file.speed)>.04 || Math.abs(first.before.p[2]-file.xyz[2])>.025)
       throw Error('Imported single-shot intake differs from the video state');
     if(!id('single-video-source').textContent.includes(file.name)) throw Error('Single-shot lab lost the video name');
+    const changeChoice=value=>{
+      const spin=id('single-video-spin');
+      spin.value=value;spin.dispatchEvent(new Event('change',{bubbles:true}));
+    };
+    if(id('single-video-spin')) {
+      changeChoice('1');
+      if(Math.hypot(...impact().before.w.map((v,i)=>v-first.before.w[i]))<1)
+        throw Error('Changing a spin candidate kept the original spin');
+      changeChoice('0');
+      if(Math.hypot(...impact().before.v.map((v,i)=>v-first.before.v[i]))>.0001)
+        throw Error('Selecting the replay candidate did not restore the original velocity');
+    }
     id('tab-rubber').click();
     const rubber=id('rubber-type');
     rubber.value=rubber.value==='long'?'inverted':'long';rubber.dispatchEvent(new Event('change',{bubbles:true}));
@@ -290,6 +318,15 @@ async function exercisePage() {
     const clip=await response.blob();
     upload(clip,'default-upload.mp4');
     await wait(()=>get('name').textContent==='default-upload.mp4' && ['complete','partial'].includes(studio.dataset.analysis),'First upload with default detector');
+    const multiple=await recordVideo(960,540,drawTables);
+    const mainTable=()=>camera?.corners.some(([x,y])=>Math.hypot(x-285,y-398)<6);
+    async function checkLargest() {
+      camera=null;
+      upload(multiple,'two-tables.webm');
+      await wait(()=>get('name').textContent==='two-tables.webm' &&
+        ['complete','partial'].includes(studio.dataset.analysis),'Two-table recording');
+      if(!mainTable()) throw Error(selector.value+' missed the larger table '+JSON.stringify(camera?.corners));
+    }
     const defaultLoads=await requests(), status=get('ai-status');
     if(status.dataset.mode!=='ai' || status.dataset.table!=='ai' || !defaultLoads.model || !defaultLoads.table || !defaultLoads.wasm)
       throw Error('Both AI models must run on the first upload without changing the detector');
@@ -337,7 +374,56 @@ async function exercisePage() {
       throw Error('A replaced video retained the previous flight');
     }
 
-    upload(await recordBlankVideo(),'empty-room.webm');
+    // The smaller table remains clear for the entire recording. Every frame
+    // of the larger table loses one different corner to an opaque foreground.
+    const blocked=await recordVideo(960,540,(ctx,i)=>{
+      drawTables(ctx,0);
+      const [x,y]=[[285,398],[675,398],[589,198],[371,198]][Math.floor(i/2)%4];
+      ctx.fillStyle='#a53e31';
+      ctx.fillRect(x-40,y-40,80,88);
+    });
+    camera=null;
+    upload(blocked,'covered-table.webm');
+    await wait(()=>get('name').textContent==='covered-table.webm' &&
+      ['complete','partial'].includes(studio.dataset.analysis),'Table with a moving occlusion');
+    const targets=[[285,398],[675,398],[589,198],[371,198]];
+    if(!targets.every(([u,v])=>camera?.corners.some(([x,y])=>Math.hypot(x-u,y-v)<7)))
+      throw Error('Lost the larger table under occlusion '+JSON.stringify(camera?.corners));
+
+    await checkLargest();
+    get('player').currentTime=0;
+    await wait(()=>!get('player').seeking,'First frame with both tables');
+    camera=null;
+    get('find').click();
+    if(!mainTable()) throw Error('Single-frame calibration missed the larger table '+JSON.stringify(camera?.corners));
+    for(const [key,value] of Object.entries({focal:830,cx:480,cy:270,k1:0})) {
+      get(key).value=value;get(key).dispatchEvent(new Event('input'));
+    }
+    get('lens-save').click();get('lens-reset').click();get('lens-load').click();
+    if(get('focal').value!=='830' || get('cy').value!=='270') throw Error('Cannot load camera intrinsics');
+    get('confirm').click();
+    if(!get('cal').textContent.includes('830 px')) throw Error('Known focal length was not used');
+    get('environment').click();
+    if(!get('environment-status').textContent.includes('kg/m³')) throw Error('Missing shot conditions');
+    get('environment-clear').click();
+    if(!get('environment-clear').disabled) throw Error('Conditions were not reset');
+    const overlay=get('overlay');
+    for(const t of [.04,.18,.32]) {
+      get('player').currentTime=t;
+      await wait(()=>!get('player').seeking && !get('reference').disabled,'Seek to stationary reference');
+      get('reference').click();
+      const bounds=overlay.getBoundingClientRect();
+      overlay.dispatchEvent(new MouseEvent('click',{clientX:bounds.x+bounds.width*446/960,
+        clientY:bounds.y+bounds.height*346/540}));
+    }
+    if(!get('reference-status').textContent.includes('px'))
+      throw Error('Missing diameter calibration '+get('reference-status').textContent+' '+get('message').textContent);
+    get('reference-clear').click();
+    if(!get('reference-clear').disabled) throw Error('Reference samples were not cleared');
+
+    upload(await recordVideo(96,64,(ctx,i)=>{
+      ctx.fillStyle=i%2?'#303030':'#343434';ctx.fillRect(0,0,96,64);
+    }),'empty-room.webm');
     await wait(()=>studio.dataset.analysis==='partial' && get('name').textContent==='empty-room.webm','No table in camera recording');
     if(parseInt(get('fit').textContent,10)!==0 || get('speed').textContent.includes('m/s')) {
       throw Error('A video without a ball produced a 3D flight');
@@ -356,6 +442,8 @@ async function exercisePage() {
     document.getElementById('language-switch').click();
     if(!get('rate').labels[0].textContent.includes('Playback speed')) throw Error('Missing English preview speed label');
     const flights=get('fit').textContent, ai=await checkAI(defaultLoads);
+    await checkLargest();
+    if(status.dataset.mode!=='ai' || status.dataset.table!=='ai') throw Error('Two-table AI analysis fell back');
     const algorithms=[...selector.options].map(o=>o.textContent);
     selector.value='ai-original';
     selector.dispatchEvent(new Event('change',{bubbles:true}));

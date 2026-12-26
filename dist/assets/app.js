@@ -59,7 +59,7 @@
     const t=window.RubberI18n.t;
     const notes=[src.name,src.start.toFixed(3)+'–'+src.end.toFixed(3)+' s',
       t(src.accepted?'物理拟合':'估计球路'),t('实验击球时刻')+' '+src.strikeTime.toFixed(3)+' s'];
-    if(!src.identifiable) notes.push(t('旋转采用回放候选'));
+    if(!src.identifiable) notes.push(src.choice?t('旋转候选')+' '+src.choice:t('旋转采用回放候选'));
     if(src.estimatedLead) notes.push(t('落台前段为估计'));
     if(src.halfTurn) notes.push(t('已绕台面竖直轴转向近方接球'));
     if(src.shifted) notes.push(t('已移至邻近可挥拍位置'));
@@ -192,10 +192,17 @@
     }else if(tab==='incoming'){
       html=field('incoming')+field('elevation')+spinSelect()+field('spin')+'<div class="details-stack">'+detail('incoming-angles','来球方向与旋转轴','angle',field('approach')+field('spinAxis')+field('axialTilt')+'<p class="help-text">轴向倾角为 0° 时，方位角 0° 为上旋，±180° 为下旋，±90° 为侧旋。轴向倾角 ±90° 时，球绕飞行方向自旋。</p>')+'</div>';
       if(config.videoSource) {
-        const {start,end,strikeTime}=config.videoSource;
+        const {start,end,strikeTime,choice}=config.videoSource;
+        const {flights,selectedIndex}=videoExperiment.payload;
+        const alternatives=flights[selectedIndex].alternatives || [];
+        const spinChoices=alternatives.length?
+          '<label class="select-field"><span class="select-label">近似等效的来球旋转</span><select id="single-video-spin">'+
+          '<option value="0">回放采用值</option>'+alternatives.map(({topRps,sideRps},i)=>
+            '<option value="'+(i+1)+'" '+(choice===i+1?'selected':'')+'>'+(i+1)+' · '+topRps.toFixed(1)+' / '+sideRps.toFixed(1)+' r/s</option>').join('')+
+          '</select></label><p class="help-text">依次为上旋和侧旋。切换候选会同时更新球心、速度和旋转。</p>':'';
         const options=Object.entries(P.presets).map(([key,shot])=>'<option value="'+key+'" '+(key===config.presetKey?'selected':'')+'>'+shot.name+'</option>');
         html='<label class="select-field"><span class="select-label">接这记来球的技术</span><select id="single-video-technique">'+options.join('')+'</select></label>'+
-          '<div class="field"><div class="field-top"><label for="single-strike-time">视频中的实验击球时刻</label><output id="single-strike-readout" for="single-strike-time">'+strikeTime.toFixed(3)+' s</output></div>'+
+          spinChoices+'<div class="field"><div class="field-top"><label for="single-strike-time">视频中的实验击球时刻</label><output id="single-strike-readout" for="single-strike-time">'+strikeTime.toFixed(3)+' s</output></div>'+
           '<input type="range" id="single-strike-time" min="'+start+'" max="'+end+'" step="any" value="'+strikeTime+'"><div class="scale-labels"><span>'+start.toFixed(3)+' s</span><span>'+end.toFixed(3)+' s</span></div></div>'+html;
       }
     }else{
@@ -408,11 +415,13 @@
     if(el.id==='single-video-technique') {
       config=window.RubberSingleVideo.withTechnique(config,el.value);
       lastPreset=config.presetKey;resetMaker();custom();renderPanel();refresh(true);$('single-video-technique').focus();
-    }else if(el.id==='single-strike-time') {
-      const next=window.RubberSingleVideo.prepare(videoExperiment.payload,config,el.valueAsNumber);
+    }else if(el.id==='single-strike-time' || el.id==='single-video-spin') {
+      const {strikeTime,choice}=config.videoSource;
+      const next=window.RubberSingleVideo.prepare(videoExperiment.payload,config,
+        el.id==='single-strike-time'?el.valueAsNumber:strikeTime,el.id==='single-video-spin'?Number(el.value):choice);
       if(next) {
-        config=next;custom();renderPanel();refresh(true);
-        $('single-strike-time').focus();
+        config={...next,...currentEnvironment()};custom();renderPanel();refresh(true);
+        $(el.id).focus();
       }
     }else if(el.id==='rubber-type') {
       resetMaker();clearCalibration();Object.assign(config,P.rubberDefaults(el.value));custom();renderPanel();$('rubber-type').focus();schedule();
@@ -792,8 +801,15 @@
     if(!e.target.dataset.stroke) return;
     preset(e.target.dataset.stroke);$('strokes-dialog').close();
   });
+  const currentEnvironment=()=>({air:config.air,tableE:config.tableE,tableMu:config.tableMu});
+  window.RubberSingleEnvironment={current:currentEnvironment};
   $('open-optical').addEventListener('click',()=>{
-    openDialog($('optical-dialog'));window.RubberOpticalView.refresh({air:config.air,tableE:config.tableE,tableMu:config.tableMu});
+    openDialog($('optical-dialog'));
+    window.RubberOpticalView.refresh(currentEnvironment(),({tableE,tableMu})=>{
+      setValue('tableE',tableE);
+      if(tableMu!=null) setValue('tableMu',tableMu);
+      return currentEnvironment();
+    });
   });
   $('open-guide').addEventListener('click',()=>openDialog($('guide')));
   $('open-environment').addEventListener('click',()=>{

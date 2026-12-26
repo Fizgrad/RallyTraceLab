@@ -10,7 +10,7 @@
   // proxies. Friction, effective rolling deceleration/g and contact patch are
   // modelling assumptions for a clean, level indoor PVC sports floor.
   const pvc=Object.freeze({e:.73,mu:.3,rolling:.025,patchRadius:.0006});
-  const table=Object.freeze({mu:P.defaults.tableMu,rolling:.012,patchRadius:.0003});
+  const table=Object.freeze({rolling:.012,patchRadius:.0003});
   const net=Object.freeze({e:.10,mu:.35,rolling:.04,patchRadius:.0006});
   const materials={floor:pvc,table,net};
   const freeStep=1/240,supportStep=1/120,samplePeriod=1/60;
@@ -44,14 +44,15 @@
     if(length(s.v)>1e-10) return 'roll';
     return length(s.w)>1e-9?'spin':'rest';
   }
-  function supported(s,surface,h) {
+  function supported(s,surface,h,environment) {
     const frame=geometry(surface,s.p),n=frame.n,m=materials[surface];
-    const a=P.acceleration(s.v,s.w,P.defaults.air),normalLoad=load(s,frame,a);
+    const a=P.acceleration(s.v,s.w,environment.air),normalLoad=load(s,frame,a);
     if(normalLoad<=0) return null;
     const tangent=projection(s.v,n);
     let v=plus(tangent,scale(projection(a,n),h));
     const arm=scale(n,-R),slip=projection(plus(v,cross(s.w,arm)),n),slipSpeed=length(slip);
-    const stickImpulse=slipSpeed/(1+KAPPA),frictionBudget=m.mu*normalLoad*h;
+    const mu=surface==='table'?environment.tableMu:m.mu;
+    const stickImpulse=slipSpeed/(1+KAPPA),frictionBudget=mu*normalLoad*h;
     const impulse=scale(unit(slip),-Math.min(stickImpulse,frictionBudget));
     v=plus(v,impulse);
     let w=plus(s.w,scale(cross(arm,impulse),KAPPA/(R*R)));
@@ -79,7 +80,8 @@
     return trace({p:next.p,v,w,t:s.t+h},phase,surface);
   }
 
-  function simulate(initial,pendingImpact=null) {
+  function simulate(initial,pendingImpact=null,settings=null) {
+    const environment=P.videoEnvironment(settings)||P.defaults;
     if(!Number.isFinite(initial?.t) || ![initial.p,initial.v,initial.w].every(a=>
       Array.isArray(a) && a.length===3 && a.every(Number.isFinite)))
       throw new TypeError('Runout requires finite position, velocity, spin and time');
@@ -95,7 +97,7 @@
     function land(kind,n) {
       const hit=s;
       const material=materials[kind];
-      let out=kind==='table'?P.tableRebound(hit,n,P.defaults):
+      let out=kind==='table'?P.tableRebound(hit,n,environment):
         P.collide(hit,n,zero,{e:material.e,mu:material.mu,et:0,twist:1});
       // Deplete vertical-axis spin on impact only with the unused friction
       // impulse. This retains the lab's calibrated table rebound exactly.
@@ -106,7 +108,7 @@
         const reduced=reduceSigned(yaw,2/3*material.patchRadius*KAPPA*free/(R*R));
         out={...out,w:plus(out.w,scale(n,reduced-yaw))};
       }
-      const vz=dot(out.v,n),a=P.acceleration(out.v,out.w,P.defaults.air);
+      const vz=dot(out.v,n),a=P.acceleration(out.v,out.w,environment.air);
       const tangent=projection(out.v,n);
       const frame=geometry(kind,out.p);
       const normalLoad=load({...out,v:tangent},frame,a);
@@ -133,7 +135,7 @@
     const plane=s.p[2]<=floorZ+1e-9?'floor':onTop?'table':null;
     if(pendingImpact && materials[pendingImpact.kind]) land(pendingImpact.kind,pendingImpact.normal || up);
     else if(plane) {
-      const normalLoad=-P.acceleration(s.v,s.w,P.defaults.air)[2];
+      const normalLoad=-P.acceleration(s.v,s.w,environment.air)[2];
       s.p[2]=plane==='floor'?floorZ:R;
       if(s.v[2]<-1e-9) land(plane,up);
       else if(normalLoad>0 && s.v[2]**2<2*normalLoad*hopHeight) {
@@ -145,7 +147,7 @@
 
     while(s.phase!=='rest') {
       if(surface) {
-        const next=supported(s,surface,supportStep);
+        const next=supported(s,surface,supportStep,environment);
         if(next) {
           // A ball rolling on the table can still meet the net. Keep supporting
           // the ball on the tabletop after the lateral impulse.
@@ -153,7 +155,7 @@
             const other=surface==='table'?'net':'table';
             const collision=P.sweepBox(s.p,next.p,other==='net'?P.netBox:P.tableBox);
             if(collision) {
-              const n=collision.normal,at=supported(s,surface,supportStep*collision.fraction);
+              const n=collision.normal,at=supported(s,surface,supportStep*collision.fraction,environment);
               if(other==='net' && Math.abs(n[0])>.999 && -dot(at.v,n)<.04) {
                 // The rolling ball can press the mesh against its floor/table
                 // support. Resolve this as sustained unilateral contact, avoiding
@@ -176,9 +178,9 @@
         }
         surface=null;step=freeStep;
       }
-      const next=P.advance(s,step,P.defaults.air),event=P.nextEvent(s,next);
+      const next=P.advance(s,step,environment.air),event=P.nextEvent(s,next);
       if(!event) {save(trace(next,'flight'));step=freeStep;continue;}
-      const {state,normal}=P.impactState(s,step,event,P.defaults.air);
+      const {state,normal}=P.impactState(s,step,event,environment.air);
       // At a grazing departure from a rounded edge, the RK arc can entirely
       // miss an obstacle intersected by its chord. Refine the interval, never
       // repeatedly colliding at the previous time with an already outgoing ball.
@@ -186,7 +188,7 @@
       const gap=dot(minus(state.p,boundary.p),boundary.n);
       const outgoing=dot(state.v,normal)>=-1e-9;
       if(gap>1e-8 || (outgoing && state.t<=s.t+1e-12 &&
-         load(state,boundary,P.acceleration(state.v,state.w,P.defaults.air))<=0)) {
+         load(state,boundary,P.acceleration(state.v,state.w,environment.air))<=0)) {
         if(step>1e-5) step/=2;
         else {save(trace(next,'flight'));step=freeStep;}
         continue;

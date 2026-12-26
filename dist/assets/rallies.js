@@ -92,11 +92,11 @@
     return P.playerGeometry({...P.defaults,playerX,playerY,playerHeight,reachForward:point[0]-playerX,
       reachAcross:point[1]-playerY,reachVertical:point[2]-(playerHeight/100*.82-P.TABLE.height)});
   }
-  function strike(before,side,type,settings,edit={}) {
+  function strike(before,side,type,settings,edit={},environment) {
     const [baseFace,heading,baseSpeed,lift,swingHeading]=settings;
     const face=edit.face??baseFace,speed=edit.speed??baseSpeed,yaw=side<0?heading:180+heading;
     const normal=direction(face-90,yaw),racketVelocity=scale(direction(lift,side<0?swingHeading:180+swingHeading),speed);
-    const [label,baseRubber]=types[type],rubber=edit.rubber??baseRubber,config={...P.defaults,...P.rubberDefaults(rubber)};
+    const [label,baseRubber]=types[type],rubber=edit.rubber??baseRubber,config={...P.defaults,...environment,...P.rubberDefaults(rubber)};
     config.sponge=edit.sponge??config.sponge;
     config.spongeHard=edit.spongeHard??config.spongeHard;
     const contact=P.contactState(before,normal,racketVelocity);
@@ -108,22 +108,22 @@
       face,faceYaw:yaw,heading,speed,lift,swingHeading,config,contact,
       faceBack:type==='chop'?12:-10,faceFollow:type==='chop'?-9:8,player,before,after,response};
   }
-  function planeTime(s,step,guess,axis,target) {
+  function planeTime(s,step,guess,axis,target,air=P.defaults.air) {
     let dt=step*guess;
     for(let i=0;i<3;i++) {
-      const b=P.advance(s,dt,P.defaults.air),gap=b.p[axis]-target;
+      const b=P.advance(s,dt,air),gap=b.p[axis]-target;
       if(Math.abs(gap)<1e-10 || Math.abs(b.v[axis])<1e-9) return b;
       dt=clamp(dt-gap/b.v[axis],0,step);
     }
-    return P.advance(s,dt,P.defaults.air);
+    return P.advance(s,dt,air);
   }
   // Record until the receiver intercepts the shot after its legal bounce(s),
   // or the point ends. A net strike/edge/out never becomes a phantom receiver.
-  function fly(start,side,receiveX,serve,step=P.STEP,points,events,receiver) {
+  function fly(start,side,receiveX,serve,step=P.STEP,points,events,receiver,environment=P.defaults) {
     const required=serve?2:1,bounces=[];
     let s=start,clearance=null;
     while(s.t-start.t<3) {
-      const b=P.advance(s,step,P.defaults.air),e=P.nextEvent(s,b);
+      const b=P.advance(s,step,environment.air),e=P.nextEvent(s,b);
       const dx=b.p[0]-s.p[0],f=receiveX===null?Infinity:(receiveX-s.p[0])/dx;
       if(s.p[0]*b.p[0]<=0 && dx!==0) {
         const fNet=-s.p[0]/dx;
@@ -131,7 +131,7 @@
           clearance=s.p[2]+(b.p[2]-s.p[2])*fNet-P.R-P.TABLE.net;
       }
       if(bounces.length===required && dx*side<0 && f>=0 && f<=1 && (!e||f<e.fraction)) {
-        const intercept=planeTime(s,step,f,0,receiveX);
+        const intercept=planeTime(s,step,f,0,receiveX,environment.air);
         // In an edited run the receiver still has the nominal reach at the
         // scheduled station. If it cannot reach the ball, continue free flight.
         if(!receiver || P.vec.length(minus(intercept.p,receiver.shoulder))<=receiver.armLength+.15) {
@@ -140,14 +140,14 @@
         receiveX=null;
       }
       if(!e){s=b;points?.push(s);continue;}
-      const impact=P.impactState(s,step,e,P.defaults.air);
+      const impact=P.impactState(s,step,e,environment.air);
       s=impact.state;
       const top=e.kind==='table' && P.isPlayingSurface(impact.normal);
       points?.push(s);
       const entry={kind:e.kind,t:s.t,p:s.p,normal:impact.normal,side:s.p[0]<0?-1:1,before:s,after:null};
       events?.push(entry);
       if(!top) return {kind:e.kind,s,bounces,clearance};
-      bounces.push(entry);s=P.tableRebound(s,impact.normal,P.defaults);entry.after=s;points?.push(s);
+      bounces.push(entry);s=P.tableRebound(s,impact.normal,environment);entry.after=s;points?.push(s);
       const correctSide=serve && bounces.length===1?side:-side;
       if(entry.side!==correctSide || bounces.length>required) return {kind:'table',s,bounces,clearance};
     }
@@ -189,6 +189,7 @@
   }
   function build(id,edits={},baseline,variant='standard',videoContact=null) {
     const script=getScript(id,variant);
+    const environment=P.videoEnvironment(videoContact?.environment);
     const custom=Object.keys(edits).length>0;
     if(custom && (baseline?.id!==id || baseline.variant!==variant || baseline.custom)) baseline=build(id,{},undefined,variant,videoContact);
     const openingState=videoContact?{s:videoContact.state,points:[videoContact.state],events:[],toss:null}:opening(id);
@@ -196,16 +197,16 @@
     let s=initial,side=videoContact?.side??-1,endReason='';
     const mirror=-side;
     for(const [i,[type,settings,receiveX]] of script.entries()) {
-      const hit=strike(s,side,type,settings,edits[i]);
+      const hit=strike(s,side,type,settings,edits[i],environment);
       attempts.push(hit);
       if(hit.after===hit.before) {
         if(!custom && !videoContact) throw Error('The two surfaces are separating at '+id+' '+type);
-        s=fly(s,side,null,false,P.STEP,points,events).s;endReason='miss';break;
+        s=fly(s,side,null,false,P.STEP,points,events,null,hit.config).s;endReason='miss';break;
       }
       strokes.push(hit);points.push(hit.after);
       const receiver=custom?baseline.strokes[i+1]?.player:null;
       const station=receiveX===null?null:mirror*receiveX;
-      const segment=fly(hit.after,side,station,type==='serve',P.STEP,points,events,receiver);
+      const segment=fly(hit.after,side,station,type==='serve',P.STEP,points,events,receiver,hit.config);
       hit.clearance=segment.clearance;s=segment.s;
       if(receiveX!==null && segment.kind!=='racket') {
         if(!custom && !videoContact) throw Error('Return missed the receiver in '+id+' '+type);
@@ -217,7 +218,7 @@
     // one for the first floor, net or side impact. Resolve that contact once.
     const lastEvent=events.at(-1);
     const pending=lastEvent?.before===s && !lastEvent.after?lastEvent:null;
-    const runout=runoutSolver.simulate(s,pending);
+    const runout=runoutSolver.simulate(s,pending,environment);
     if(pending) {
       events.pop();
       points[points.length-1]=runout.points[0];

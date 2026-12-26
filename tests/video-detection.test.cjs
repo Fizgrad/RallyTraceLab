@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {detectTable, tableFromMask, detectBall, measureDiameter} = require('../dist/assets/video-detection.js');
+const {detectTable, detectTables, tableFromMask, detectBall, measureDiameter, ballFilter} = require('../dist/assets/video-detection.js');
 
 function image(width, height, paint) {
   const data = new Uint8ClampedArray(width*height*4);
@@ -78,6 +78,87 @@ function insideTable(corners, x, y) {
     return (b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0])<=0;
   });
 }
+
+const far=[[265,124],[426,118],[382,31],[303,33]];
+const near=[[15,267],[258,260],[220,142],[72,140]];
+function twoTables(big,small,colour=[32,90,148]) {
+  const frame=court(big,colour),other=court(small,[30,94,151]);
+  for(let y=0;y<frame.height;y++) for(let x=0;x<frame.width;x++) {
+    if(!insideTable(small,x,y)) continue;
+    const k=4*(y*frame.width+x);
+    frame.data.set(other.data.subarray(k,k+4),k);
+  }
+  return frame;
+}
+function assertTable(found,expected) {
+  assert.ok(found && expected.every(p=>found.corners.some(q=>dist(p,q)<4)),JSON.stringify(found));
+}
+
+test('a larger neutral table wins over stronger blue rails in the same frame',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const frame=twoTables(near,far,[72,72,72]);
+  const mask=lowResMask((x,y)=>insideTable(far,x,y));
+  assertTable(lines.detect(frame),near);
+  for(const prior of [null,mask]) {
+    const tables=detectTables(frame,prior);
+    assert.equal(tables.length,2);
+    assertTable(tables[0],near);
+    assertTable(tables[1],far);
+    assert.ok(tables[0].confidence<tables[1].confidence);
+  }
+});
+
+test('a large side view beats a smaller end-on perimeter with AI and with colour alone',()=>{
+  const big=[[21,253],[278,253],[278,148],[21,148]];
+  const frame=twoTables(big,far);
+  const mask=lowResMask((x,y)=>insideTable(big,x,y));
+  for(const prior of [null,mask]) assertTable(detectTable(frame,prior),big);
+});
+
+test('three tables in portrait and landscape use the same largest surface',()=>{
+  const left=[[16,110],[157,106],[125,37],[45,41]];
+  const frame=twoTables(near,far),other=court(left,[32,98,81]);
+  const portrait=image(frame.height,frame.width,(u,v)=>{
+    const x=v,y=frame.height-1-u,k=4*(y*frame.width+x);
+    if(insideTable(left,x,y)) frame.data.set(other.data.subarray(k,k+4),k);
+    return frame.data.subarray(k,k+3);
+  });
+  const tables=detectTables(frame);
+  assert.equal(tables.length,3);
+  assertTable(tables[0],near);
+  assertTable(detectTable(portrait),near.map(([x,y])=>[frame.height-1-y,x]));
+});
+
+test('mask components are validated before comparison and ranked by area, not foreground count',()=>{
+  const big=[[15,261],[227,261],[205,193],[43,193]], frame=twoTables(big,far);
+  const mask=lowResMask((x,y)=>insideTable(far,x,y) ||
+    insideTable(big,x,y) && !(x>67 && x<186 && y>214 && y<240));
+  const area=mask.width*45;
+  const count=a=>a.reduce((s,x)=>s+x,0);
+  assert.ok(count(mask.data.subarray(0,area))>count(mask.data.subarray(area)));
+  assertTable(tableFromMask(frame,mask),big);
+  const cropped=lowResMask((x,y)=>insideTable(far,x,y) || (x<247 && y<120));
+  assertTable(tableFromMask(frame,cropped),far);
+});
+
+test('aligned baselines do not join two tables across the aisle',()=>{
+  const big=[[13,254],[223,254],[193,152],[36,152]],small=[[238,254],[426,254],[395,152],[264,152]];
+  const frame=twoTables(big,small);
+  const tables=detectTables(frame);
+  assert.equal(tables.length,2);
+  assertTable(tables[0],big);
+  assertTable(tables[1],small);
+});
+
+test('projection area is independent of labels and a loose outline of the same table cannot win',()=>{
+  const lines=require('../dist/assets/video-table-lines.js');
+  const wide={corners:[[0,100],[200,100],[106,0],[94,0]]};
+  const big={corners:[[260,0],[380,0],[380,100],[260,100]]};
+  const apron={corners:[[250,0],[390,0],[390,150],[250,150]]};
+  assert.deepEqual(lines.rankTables([wide,big,apron]),[big,wide]);
+  assert.ok(lines.largerTable(big.corners,wide.corners.slice().reverse()));
+  assert.ok(!lines.largerTable(apron.corners,big.corners));
+});
 
 test('refines low-resolution AI masks against image edges, bridging the net and ignoring a small island',()=>{
   for (const [q,value] of [[nearView,1],[sideView,255]]) {
@@ -207,6 +288,26 @@ test('static lines, a camera cut and equal candidates yield gaps, while a recent
   assert.equal(detectBall(balls([a,b]),bg),null);
   const tracked=detectBall(balls([a,b]),bg,{history:[{x:89,y:73,t:.25}],t:.28});
   assert.ok(tracked && Math.abs(tracked.x-a.x)<1);
+});
+
+test('neighbouring table distractors are removed before classic and temporal selection, leaving lobs visible',()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  const target=[[20,120],[170,120],[140,50],[60,50]],other=[[195,130],[260,130],[250,90],[200,90]];
+  const acceptBall=ballFilter(target,[other]);
+  const found=detectBall(balls([{x:95,y:75,rx:4},{x:225,y:110,rx:4}]),balls(),{acceptBall});
+  assert.ok(found && Math.abs(found.x-95)<1);
+  assert.ok(acceptBall({x:125,y:18}));
+  const native=ballFilter(target,[other],2,2);
+  const rows=Array.from({length:8},(_,i)=>{
+    const primary={x:440+2*i,y:220,confidence:.99};
+    const candidates=[primary,{...primary,temporalCenter:true}];
+    if(i!==3) candidates.push({x:170+5*i,y:150,confidence:.76});
+    return {t:i/60,primary,candidates,acceptBall:native};
+  });
+  const selected=resolve(rows,640);
+  assert.equal(selected.length,7);
+  assert.ok(selected.every(p=>p.x<220 && p.t!==3/60));
+  assert.equal(ballFilter(target,[]),null);
 });
 
 test('native crop measurement recovers a resolvable diameter after an approximate centre search',()=>{
