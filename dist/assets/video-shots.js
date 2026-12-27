@@ -4,6 +4,20 @@
   function sameTable(a,b,threshold) {
     return a.corners.every(([x,y])=>b.corners.some(([u,v])=>Math.hypot(x-u,y-v)<=threshold));
   }
+  // A gradual zoom can move each corner less than the frame-wide cut
+  // tolerance while substantially changing the scale of a distant table.
+  // Require two measurements at the new scale. Translation and corner
+  // numbering leave the mean squared distance from the centroid unchanged.
+  function zoomed(anchor,current,next) {
+    if(![anchor,current,next].every(p=>p?.perimeter && !p.inherited &&
+       p.netEvidence?.some(score=>score>=.45)))return false;
+    function spread({corners:q}) {
+      const cx=q.reduce((s,p)=>s+p[0],0)/4,cy=q.reduce((s,p)=>s+p[1],0)/4;
+      return Math.sqrt(q.reduce((s,[x,y])=>s+(x-cx)**2+(y-cy)**2,0)/4);
+    }
+    const a=spread(anchor),b=spread(current),c=spread(next);
+    return Math.abs(a-b)>Math.max(4,a*.065) && (c-a)/(b-a)>.7 && Math.abs(c-b)<b*.05;
+  }
   // If two independently observed complete perimeters agree across an occlusion,
   // a smaller rectangle sharing their baseline can be the near half up to the net.
   function partialTable(full,partial,tolerance) {
@@ -46,7 +60,8 @@
       for(let j=0;j<usable.length;j++) {
         const p=usable[j],last=batches.at(-1),prev=last?.at(-1),next=usable[j+1];
         if(prev && !sameTable(prev,p,threshold) && next && next.t-prev.t<1.3 && sameTable(prev,next,threshold)) continue;
-        if(prev && p.t-prev.t<=1.55 && sameTable(prev,p,threshold) && sameTable(last[0],p,threshold*1.5)) last.push(p);
+        if(prev && p.t-prev.t<=1.55 && sameTable(prev,p,threshold) && sameTable(last[0],p,threshold*1.5) &&
+           !(last.length>=2 && zoomed(last[0],p,next))) last.push(p);
         else batches.push([p]);
       }
       let cursor=lo;

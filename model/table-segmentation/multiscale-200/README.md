@@ -1,6 +1,6 @@
 # Multiscale table segmentation experiment
 
-This candidate reads a single 256 × 144 RGB frame. A four-resolution convolutional encoder uses 12, 20, 32 and 48 channels and depthwise-separable convolutions. The decoder upsamples and concatenates the corresponding encoder features. Three heads predict the playing surface, visible corners and end lines. The exported graph is 82,051 bytes with SHA-256 `6a6a558a9153bc3fc1bf5e794086039ff4bec25ca9f23f338e58b2c27a6fcbfc`. [Frozen ONNX](table-fpn.onnx) · [Architecture and training](train.py)
+This candidate reads a single 256 × 144 RGB frame. A four-resolution convolutional encoder uses 12, 20, 32 and 48 channels and depthwise-separable convolutions. The decoder upsamples and concatenates the corresponding encoder features. Three heads predict the playing surface, visible corners and end lines. The retired experimental graph was 82,051 bytes with SHA-256 `6a6a558a9153bc3fc1bf5e794086039ff4bec25ca9f23f338e58b2c27a6fcbfc`. To evaluate a fresh candidate, use the second-stage export from [training](train.py).
 
 The first stage used 49 sources from the earlier Bilibili development set, the OpenTTGames game_1 and game_3 masks, and perspective-augmented synthetic tables. The second stage added 68 development sources from the new study. Both ran AdamW for steps 0 through 900. A further 20 old and 72 new development sources were reserved for checks. The 60 sealed videos in the new study were excluded from the table experiment. The supervision distinguishes partial corner annotations, verified empty scenes, complete quadrilaterals and segmentation-only samples. [Native annotations and assignments](samples.csv) · [OpenTTGames frame list](opentt-frames.json) · [Public dataset](https://github.com/maudzung/TTNet-Real-time-Analysis-System-for-Table-Tennis-Pytorch)
 
@@ -24,5 +24,5 @@ python prepare.py --old-clips /path/to/100/clips --new-clips /path/to/200/clips 
 python train.py --work work --stage 1
 python train.py --work work --stage 2
 node evaluate.cjs ../../../dist work/frames check work/baseline.json
-node evaluate.cjs ../../../dist work/frames check work/candidate.json table-fpn.onnx
+node evaluate.cjs ../../../dist work/frames check work/candidate.json work/stage2.onnx
 ```

@@ -1,0 +1,32 @@
+RacketVision benchmark annotations
+Linfeng Dong, Yuchen Yang, Hao Wu, Wei Wang, Yuenan Hou, Zhihang Zhong
+and Xiao Sun, AAAI 2026
+https://huggingface.co/datasets/yanbing2/RacketVision
+Revision 4fe854bc8feb2cc136029a29e4654155072cf2ae
+
+racketvision-ball.csv combines the original frame, visibility and image
+coordinates for clip 000 in table tennis matches 1, 10, 11, 12 and 13.
+A match number was prepended to each row. Videos are not redistributed.
+
+Source pattern
+https://huggingface.co/datasets/yanbing2/RacketVision/raw/4fe854bc8feb2cc136029a29e4654155072cf2ae/tabletennis/all/match{N}/csv/000_ball.csv
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

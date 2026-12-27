@@ -18,9 +18,9 @@ After the last stroke, the rally follows the ball through floor bounces, sliding
 
 **Multiple tables**　Automatic analysis and single-frame detection select the largest detected playing surface by the area of its four projected corners. Automatic ball candidates on other tables are filtered out. Shots are evaluated separately and manual calibration takes priority. Check merged outlines, heavy occlusion and overlapping ball paths manually.
 
-**遮挡处理**　台角被挡住时，程序沿可见的白边推算交点。自动分析还会合并同一机位的几帧画面，再回到原帧核对台边和球网。若有一整条边始终不可见，建议在同一机位中挑选遮挡较少的画面手动标定。球短时消失后，程序依据前后运动筛选重新出现的球心。没有观测证据的帧保持空白。[遮挡测试与局限](model/occlusion-validation.md)
+**桌面显示不全**　即使一两个台角在画面外，只要四条白边各有足够长的可见片段，自动分析和「识别四角」都可以沿白边推算交点。看到「自动标定（含画外台角）」时，请检查橙线是否沿短边、虚线是否贴合球网。若一整条边始终不可见，建议换用裁切前的原片，或在同一机位中挑选遮挡较少的画面手动标定。自动分析会合并同一机位的几帧画面，再回到原帧核对台边和球网。[实拍裁切、球心和落台对照](model/real-video-validation.md) · [遮挡测试与局限](model/occlusion-validation.md)
 
-**Occlusion**　Visible rail segments can locate a hidden corner. Automatic analysis also combines short sequences from one camera and verifies the edges and net in the original frames. After a brief interruption, measured ball candidates are checked against motion on both sides of the gap. Frames without evidence stay empty.
+**Partial views**　When all four painted edges have measurable segments, the detector can locate up to two corners outside the frame. Check the orange end lines and dashed net projection. If a whole edge stays out of view, try the uncropped recording. Automatic analysis also combines short sequences from one camera and verifies the edges and net in the original frames. After a brief interruption, measured ball candidates are checked against motion on both sides of the gap. Frames without evidence stay empty.
 
 导入本地录像即可开始。浏览器会分析整段视频，从多帧识别台角和球网，按镜头跟踪球心，推断落台与击球并拟合三维球路。时间轴与原片同步，可选一段球路回放。在「观测点编辑」里可框选或按时间选中多个球心，批量移动、排除、恢复或删除，再撤销或重做。标定或深度约束不足的区间保留二维观测，可以补标台角、网点或落台帧。视频在本机处理。[打开视频重建](https://fizgrad.github.io/RallyTraceLab/?lang=zh#video) [新增 200 个 B 站来源的逐片实测](model/ball-tracking/two-hundred/validation.md) · [百个 B 站来源的实拍回归](model/ball-tracking/hundred/validation.md) · [王皓与朱世赫等比赛片段的逐帧验证](model/ball-tracking/broadcast-validation.md)
 
@@ -43,7 +43,7 @@ Use the orange short edges and dashed net projection to check orientation in end
 
 Select a flight to use its reconstructed incoming state in the single-shot lab or open the flights from the same camera shot in rallies. Change the contact time, receiving stroke or rubber in the single-shot lab. In rallies, choose a return strategy at an available receiving position to simulate subsequent shots. Imported data retain their fit quality and spin ambiguity. The video speed selector plays the source and its 3D replay together from 0.25× to 2×.
 
-默认的「AI 辅助识别」使用约 52 KB 的双输出三帧球心网络，以及 125 KB 的球台分割网络。球台经过可见边线和多个时刻的检查。低帧率录像还会结合运动轮廓、跨帧位移和重复曝光来筛选球心。可切换「原版球心网络」比较漏检与误报，也可选「常规识别」。模型按需加载，在本机浏览器运行。[球心模型对照与实拍结果](model/ball-tracking/temporal/README.md)
+默认的「AI 辅助识别」使用约 52 KB 的双输出三帧球心网络，以及 125 KB 的球台分割网络。球台经过可见边线和多个时刻的检查。低帧率录像还会结合运动轮廓、跨帧位移和重复曝光来筛选球心。也可选「帧差与圆斑 + 球台边线与颜色」。模型按需加载，在本机浏览器运行。[GPU 微调与独立盲测](model/gpu-validation/README.md) · [139 个 B 站比赛来源的识别与回放对照](model/ball-tracking/highlights/README.md) · [球心模型训练记录](model/ball-tracking/temporal/README.md)
 
 每段三维球路从初始位置、速度和旋转出发，按重力、空气阻力和马格努斯力积分。每段自由飞行内自旋保持不变，触拍和落台可改变自旋。求解器优先匹配人工球心、轮廓清晰可量径的球心，以及检测与外观一致的高置信球心。其余观测仍参与拟合，偏差很大的点影响受限。相邻两段若共享落台，会一起比较落台前后的速度与球台反弹模型。自动落台的时刻可在相邻曝光之间细化。人工标记的落台时刻保持固定。
 
@@ -51,9 +51,9 @@ Select a flight to use its reconstructed incoming state in the single-shot lab o
 
 Each replay integrates gravity, aerodynamic drag and Magnus lift. Spin stays constant during each free flight and can change at contact. The fit prioritizes manually marked or corroborated ball centres and usable diameters, limits the influence of outliers, and checks adjacent flights against the table rebound model at a shared bounce. Expand **Spin candidates for this flight** to compare fitted rates in rev/s, trusted-centre reprojection errors and scores. Multiple spins can fit a single camera view. The replay marks that ambiguity and assumes zero spin about the horizontal direction of travel. Gold shows the model projected onto the original footage. The 3D view shows accepted flights in solid cyan, provisional physical fits in dashed pink and independent diameter observations in purple. Only accepted fits supply speed. Both detection models run locally. [Ball weights and data](dist/assets/ballnet-NOTICE.txt) · [Table weights and data](dist/assets/tablenet-NOTICE.txt)
 
-在 OpenTTGames 的两个固定机位测试片段各抽取 24 张有台面标注的画面，与标注对照，台面区域的平均交并比（IoU）分别为 95.6% 和 96.4%（上一版为 94.2% 和 93.4%）。在 107 张视角、颜色和遮挡变化更大的有台合成图上，平均交并比为 70.7%（上一版为 54.5%）。面积重合度和四角位置应分别核对。单目录像中的球速、深度与旋转仍受标定和可观测性限制。[OpenTTGames 数据和标注说明](https://lab.osai.ai/)
+在新增 B 站盲测的 11 个完整台面固定帧上，GPU 微调后台面区域的平均交并比（IoU）从 19.3% 提高到 48.4%。在 OpenTTGames 两个固定机位测试片段上各取 24 帧，分别从 95.6% 和 96.5% 降至 94.6% 和 93.5%。面积重合度和四角位置应分别核对。单目录像中的球速、深度与旋转仍受标定和可观测性限制。[OpenTTGames 数据和标注说明](https://lab.osai.ai/)
 
-On 24 sampled frames of the 1920 × 1080 recording `test_2`, the four corners from the combined multi-frame fit differed from our manual reference by 2.4, 1.8, 3.2 and 7.5 source pixels. On `test_3`, 23 of 24 AI proposals passed image-edge checks, rising to 24 usable proposals with the standard fallback. These are fixed-camera image-plane checks. [Manual corner reference](tests/validate-video-flight.cjs)
+In the [GPU fine-tuning evaluation](model/gpu-validation/README.md), the new TableNet localized the playing surface more accurately on independent match highlights. Calibration still depends on the painted edges, net direction and a stable camera. [Manual corner reference](tests/validate-video-flight.cjs)
 
 在版本 `7a956dd` 将 30 秒的 `test_2` 整段导入桌面 Chrome，在 773 个有球标注帧上，AI 与常规识别分别有 745 帧和 426 帧的球心误差在 10 个原图像素以内。6 个无球标注帧中，两者分别有 4 帧和 1 帧误报。AI 模式得到 3.62 秒通过检查的三维球路。这段录像提供的是二维球心与事件标注。浏览器只能读取间隔画面时，仍可用 AI 识别台面，球心改用常规识别。
 

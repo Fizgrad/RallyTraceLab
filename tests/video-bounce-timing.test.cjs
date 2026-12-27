@@ -68,3 +68,31 @@ test('manual measurements and explicit event edits keep the marked timestamp and
     assert.ok(distance(bounce.p,G.atHeight(cal,[mark.u,mark.v],P.R))<1e-6);
   }
 });
+
+test('a bounce-constrained flight stops at the last supported exposure in either direction',()=>{
+  const impact={t:1,p:[.75,.1,P.R],v:[7,.5,-2.5],w:[0,0,0]};
+  for(const dir of [-1,1]) {
+    let s=dir<0?impact:P.tableRebound(impact,[0,0,1],P.defaults);
+    const points=[];
+    for(let i=0;i<14;i++) {
+      const [u,v]=G.project(cal,s.p);
+      // A moving distraction or a return appears for only two frames.
+      points.push(Object.freeze({t:s.t,u:u-Math.max(i-11,0)*dir*49,v,
+        event:i?'flight':'bounce',confidence:.95,appearance:34}));
+      s=P.advance(s,dir/120,P.defaults.air);
+    }
+    const ordered=dir<0?points.slice().reverse():points;
+    const [fit]=G.fitPhysicalGroups(cal,[ordered]);
+    assert.ok(fit.accepted && fit.rmsPx<.1);
+    assert.equal(fit.total,12);
+    assert.equal(fit.samples.at(dir<0?0:-1).t,points[11].t);
+    assert.equal(ordered.length,14);
+    for(const flags of [{manual:true},{eventOverride:true}]) {
+      const edited=ordered.map(o=>o===points.at(-1)?{...o,...flags}:o);
+      const [protectedFit]=G.fitPhysicalGroups(cal,[edited]);
+      assert.equal(protectedFit.total,14);
+      assert.equal(protectedFit.accepted,false);
+      assert.ok(protectedFit.qualityIssues.includes('weak-observations'));
+    }
+  }
+});

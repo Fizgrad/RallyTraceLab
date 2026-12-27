@@ -13,6 +13,34 @@
   const distinct=(a,b)=>!contains(a,centre(b)) && !contains(b,centre(a));
   const largerTable=(a,b)=>area(a)>area(b) && distinct(a,b);
 
+  // A crop may remove one or two corners. Bound the extrapolation in both
+  // image coordinates and distance along each rail. A cut through a whole
+  // side must never count as evidence of the missing line.
+  function visibleRange([x,y],[u,v],w,h) {
+    let start=0,end=1;
+    for(const [a,b,size] of [[x,u,w],[y,v,h]]) {
+      if(a===b) {
+        if(a<0 || a>=size) return [0,0];
+        continue;
+      }
+      const s=-a/(b-a),t=(size-a)/(b-a);
+      start=Math.max(start,Math.min(s,t));
+      end=Math.min(end,Math.max(s,t));
+    }
+    return [start,end];
+  }
+  function supportedCrop(corners,w,h) {
+    let outside=0;
+    for(const [i,[x,y]] of corners.entries()) {
+      if(x<0 || y<0 || x>=w || y>=h) outside++;
+      if(x<-.22*w || y<-.22*h || x>1.22*w || y>1.22*h) return false;
+      const [u,v]=corners[(i+1)%4];
+      const [start,end]=visibleRange([x,y],[u,v],w,h);
+      if(end-start<.25 || (end-start)*Math.hypot(u-x,v-y)<18) return false;
+    }
+    return outside<=2;
+  }
+
   // Input is ordered by edge quality. Keep that ordering for competing fits
   // of the same table (e.g. an apron included by a mask), then compare the
   // projected playing areas of separate tables in the same pixel coordinates.
@@ -40,7 +68,20 @@
 
   function detectAll(frame,mask=null) {
     // A grey foreground table can coexist with a blue table in the distance.
-    return rankTables([...trace(frame,mask,false),...trace(frame,mask,true)]);
+    const regular=[...trace(frame,mask,false),...trace(frame,mask,true)];
+    // On a light blue court, the floor beside a dark sleeve can itself vote
+    // for a white line. Refit from bright pixels alone and prefer the result
+    // only when its finite, painted segments are better supported.
+    const {width,height,data}=frame;
+    let bright=0;
+    for(let i=0;i<width*height*4;i+=4*19)
+      if(data[i]>93 && Math.max(data[i+1],data[i+2])-data[i]>40)bright++;
+    if(bright*19>width*height*.12) {
+      const clear=trace(frame,mask,false,140).filter(p=>p.marking>=.55 &&
+        regular.every(q=>distinct(p.corners,q.corners) || p.marking>q.marking+.02));
+      if(clear.length)return rankTables([...clear,...regular]);
+    }
+    return rankTables(regular);
   }
   function detect(frame,mask=null) {
     return detectAll(frame,mask)[0] || null;
@@ -52,7 +93,7 @@
     return [sign*dy/len,-sign*dx/len];
   }
 
-  function edgePixels(frame) {
+  function edgePixels(frame,crop=false) {
     const {width:w,height:h,data}=frame;
     const gap=Math.max(2.5,Math.max(w,h)*.0045);
     const at=(x,y)=>{
@@ -60,21 +101,60 @@
       return x>=0 && x<w && y>=0 && y<h ? 4*(y*w+x) : -1;
     };
     const sample=(p,n,d)=>at(p[0]+d*n[0],p[1]+d*n[1]);
-    const light=i=>Math.min(data[i],data[i+1],data[i+2]);
+    // Subsampled chroma can turn a one-pixel white line cyan or blue.
+    // For a crop use luma, and require a real transition to another material.
+    const light=crop ? i=>(data[i]+2*data[i+1]+data[i+2])/4 : i=>Math.min(data[i],data[i+1],data[i+2]);
     const peak=i=>Math.max(data[i],data[i+1],data[i+2]);
     const contrast2=(i,j)=>(data[i]-data[j])**2+(data[i+1]-data[j+1])**2+(data[i+2]-data[j+2])**2;
     const same=(i,j)=>i>=0 && j>=0 && contrast2(i,j)<3*(11+.045*peak(i))**2;
     const paint=i=>i>=0 && (Math.max(data[i+1],data[i+2])-data[i]>7 || peak(i)<128 && peak(i)-light(i)<26);
-    const white=i=>i>=0 && light(i)>84 && peak(i)-light(i)<Math.max(34,light(i)*.36);
+    const white=i=>i>=0 && light(i)>84 && peak(i)-light(i)<Math.max(34,light(i)*(crop?.60:.36));
     function rail(point,n,d) {
       const i=sample(point,n,d);
       if(!white(i)) return 0;
       const flank=gap*1.45, inner=sample(point,n,d+flank), outer=sample(point,n,d-flank);
-      if(!paint(inner) || outer<0 || contrast2(inner,outer)<39**2 ||
-         light(i)<light(inner)+19 || light(i)<light(outer)+9) return 0;
+      if(!paint(inner) || outer<0 || contrast2(inner,outer)<39**2 || light(i)<light(inner)+19) return 0;
+      if(crop && light(i)<light(outer)+9) {
+        // The far marking can blend into a bright backdrop. Keep this
+        // transition weak so a true ridge always wins the normal search.
+        return light(i)>=light(outer)-10 && light(i)>light(inner)+40 &&
+          same(inner,sample(point,n,d+2*flank)) ? 18 : 0;
+      }
+      if(light(i)<light(outer)+9) return 0;
       return light(i)-Math.max(light(inner),light(outer));
     }
-    return {gap,sample,light,white,same,paint,rail};
+    // A quantized normal offset can change a short segment's slope enough
+    // to shift an off-screen intersection by several pixels. Measure its
+    // outer half-height crossing against the local background.
+    function crossing(p,n,d) {
+      function value(s) {
+        const x=p[0]+s*n[0],y=p[1]+s*n[1],i=Math.floor(x),j=Math.floor(y);
+        if(i<0 || j<0 || i+1>=w || j+1>=h)return NaN;
+        const k=4*(i+w*j),l=k+4*w,u=x-i,v=y-j;
+        return (1-v)*((1-u)*light(k)+u*light(k+4))+v*((1-u)*light(l)+u*light(l+4));
+      }
+      const span=gap*1.45,outer=value(d-span),inner=value(d+span);
+      let peak=value(d),pos=d;
+      for(let k=-2;k<=2;k++) {
+        const a=d+.5*k,b=value(a);
+        if(b>peak){peak=b;pos=a;}
+      }
+      function halfHeight(sign,base) {
+        const half=(peak+base)*.5;
+        let last=peak;
+        for(let k=.5;k<=span;k+=.5) {
+          const v=value(pos+sign*k);
+          if(v<=half && last>half)
+            return pos+sign*(k-.5*(half-v)/(last-v));
+          last=v;
+        }
+        return null;
+      }
+      const inside=halfHeight(1,inner);
+      if(inside===null)return null;
+      return {inside,outside:peak>=outer+24?halfHeight(-1,outer):null};
+    }
+    return {gap,sample,light,white,same,paint,rail,crossing:crop?crossing:null};
   }
 
   function continuingBaseline(pixels,start,end,inner) {
@@ -149,8 +229,13 @@
       const t=.04+.92*(j+.5)/32, point=mix(p,q,t);
       let best=null;
       for(let k=-Math.floor(reach/step);k<=Math.floor(reach/step);k++) {
-        const offset=k*step,strength=rail(point,n,offset)-2.1*Math.abs(offset);
+        const offset=k*step,contrast=rail(point,n,offset),strength=contrast-2.1*Math.abs(offset);
         if(strength<=7 || (best && strength<=best.strength)) continue;
+        if(pixels.crossing) {
+          const edge=pixels.crossing(point,n,offset);
+          if(edge)best={t,...edge,strength,ridge:contrast>20};
+          continue;
+        }
         const ridge=light(sample(point,n,offset));
         let edge=offset;
         for(let z=offset-step;z>=offset-flank;z-=step) {
@@ -161,6 +246,15 @@
         best={t,d:edge-step*.5,strength};
       }
       if(best) hits.push(best);
+    }
+    if(pixels.crossing) {
+      // The outer half-height shifts where a pale backdrop turns into dark
+      // flooring. For short fragments use one robust stripe width measured
+      // on the same rail, so that change cannot tilt an extrapolated line.
+      const widths=hits.filter(h=>h.outside!=null).map(h=>h.inside-h.outside).sort((a,b)=>a-b);
+      const width=widths.length>=5?widths[widths.length>>1]:1;
+      const short=Math.hypot(...sub(p,q))<30*gap;
+      for(const h of hits)h.d=short || h.outside==null?h.inside-width:h.outside;
     }
     const tolerance=Math.max(1.6,gap*.47);
     let group=[];
@@ -184,7 +278,8 @@
     const slope=group.reduce((sum,h)=>sum+(h.t-mt)*(h.d-md),0)/group.reduce((sum,h)=>sum+(h.t-mt)**2,0);
     const intercept=md-slope*mt;
     const origin=[p[0]+n[0]*intercept,p[1]+n[1]*intercept],dir=sub(q,p).map((value,k)=>value+n[k]*slope);
-    return {origin,dir,first:group[0].t,last:group.at(-1).t,support:group.length/32};
+    return {origin,dir,first:group[0].t,last:group.at(-1).t,support:group.length/32,
+      ridges:group.filter(p=>p.ridge).length};
   }
 
   // Use the predicted rail as a search window only, then fit an actual
@@ -220,36 +315,53 @@
   // A person over a corner adds a diagonal to the visible convex hull. Keep
   // these extra vertices until we have found four independent painted rails.
   // Never infer a whole missing edge from a nominal aspect ratio or the net.
-  function clippedPerimeter(frame,polygon,pixelArea,step) {
-    if(polygon.length<5) return null;
-    const pixels=edgePixels(frame),reach=Math.min(32,2*step+2*pixels.gap);
+  function clippedPerimeter(frame,polygon,pixelArea,step,complete=false) {
+    if(polygon.length<(complete?4:5)) return null;
+    const {width:w,height:h}=frame;
+    const touches=polygon.some(([x,y])=>Math.min(x,y,w-1-x,h-1-y)<2*step);
+    const pixels=edgePixels(frame,touches || complete),reach=Math.min(32,2*step+2*pixels.gap);
     const edge=(p,i)=>sub(polygon[(i+1)%polygon.length],p);
     const edges=polygon.map(edge),lengths=edges.map(v=>Math.hypot(...v));
     const perimeter=lengths.reduce((a,b)=>a+b,0);
     const rails=[];
     for(const [i,p] of polygon.entries()) {
       const len=lengths[i];
-      if(len<Math.max(15,step*4,perimeter*.015)) continue;
+      if(len<Math.max(15,step*4,touches?0:perimeter*.015)) continue;
       const [dx,dy]=edges[i],n=[-dy/len,dx/len];
       const line=fitRail(pixels,p,polygon[(i+1)%polygon.length],n,reach,true);
       if(line) rails.push(line);
     }
     if(rails.length<4) return null;
-    const {width:w,height:h}=frame;
     // Several pieces of the same rail can appear either side of a post.
     // Recheck support against the entire reconstructed side in that case.
-    function fit(lines) {
+    function fit(lines,refit=touches || complete) {
       const corners=[];
       for(const [i,b] of lines.entries()) {
         const a=lines[(i+3)%4],den=cross(a.dir,b.dir);
         if(den<.18*Math.hypot(...a.dir)*Math.hypot(...b.dir)) return null;
         const t=cross(sub(b.origin,a.origin),b.dir)/den;
         const x=a.origin[0]+t*a.dir[0],y=a.origin[1]+t*a.dir[1];
-        if(!(x>1 && x<w-2 && y>1 && y<h-2)) return null;
+        if(!touches && !(x>1 && x<w-2 && y>1 && y<h-2)) return null;
         corners.push([x,y]);
       }
+      if(touches && (!supportedCrop(corners,w,h) || lines.filter(l=>l.ridges>=8).length<3))return null;
+      const cropped=corners.some(([x,y])=>x<0 || y<0 || x>=w || y>=h);
       const fill=pixelArea/area(corners);
-      if(fill<.63 || fill>1.1) return null;
+      // A narrow colour band often covers only part of the paint gradient.
+      // A complete proposal is remeasured on all four rails below.
+      if(fill<(complete?.44:.63) || fill>1.1) return null;
+      // A low-resolution hull can split a cropped rail into several short
+      // segments. Remeasure across the full visible interval before extending
+      // that line beyond the picture. Never sample the image border as a rail.
+      if((cropped || complete) && refit) {
+        const measured=corners.map((p,i)=>{
+          const q=corners[(i+1)%4],[a,b]=visibleRange(p,q,w,h);
+          const n=normal(p,q,corners[(i+2)%4]);
+          return fitRail(pixels,mix(p,q,a),mix(p,q,b),n,reach,true);
+        });
+        if(measured.some(l=>!l || l.support<.38))return null;
+        return fit(measured,false);
+      }
       const missing=[];
       let score=0;
       for(const [i,p] of corners.entries()) {
@@ -272,10 +384,12 @@
         const span=(line.last-line.first)*scale;
         if(span<.13 || (span<.26 && line.support<.85*(line.last-line.first))) return null;
         score+=line.support*Math.min(1,scale);
-        if(polygon.some((v,j)=>cross(edges[j],sub(p,v)) < -lengths[j]*Math.max(3*step,3*pixels.gap))) missing.push(i);
+        if(p[0]<0 || p[1]<0 || p[0]>=w || p[1]>=h ||
+           polygon.some((v,j)=>cross(edges[j],sub(p,v)) < -lengths[j]*Math.max(3*step,3*pixels.gap))) missing.push(i);
       }
-      if(missing.length>2 || score<1.65 || surfaceSplit(frame,corners,pixels)>=0) return null;
-      return {corners,perimeter:true,occludedCorners:missing,marking:score/4,confidence:.6+.28*score/4};
+      if(missing.length>(cropped?3:2) || score<(complete?2.15:1.65) ||
+         surfaceSplit(frame,corners,touches || complete?edgePixels(frame):pixels)>=0) return null;
+      return {corners,perimeter:true,cropped,occludedCorners:missing,marking:score/4,confidence:.6+.28*score/4};
     }
     let best=null;
     for(let a=0;a<rails.length-3;a++) for(let b=a+1;b<rails.length-2;b++)
@@ -284,10 +398,101 @@
         if(result && (!best || result.marking>best.marking)) best=result;
       }
     // Do not trade a stronger intact outline for a weaker extrapolation.
-    return best?.occludedCorners.length ? best : null;
+    return complete || best?.occludedCorners.length ? best : null;
   }
 
-  function trace(frame,mask,allowNeutral) {
+  // A low spectator camera can project even the end lines almost horizontally.
+  // Find the upper and lower silhouettes independently. A net stripe has the
+  // same material on both sides, so it cannot vote as an exterior boundary.
+  function oblique(frame) {
+    const {width:w,height:h,data}=frame;
+    if(w<160 || h<90)return [];
+    const pix=edgePixels(frame,true),step=Math.max(2,Math.round(w/290));
+    const flank=Math.round(pix.gap*1.45),stride=w*4,delta=stride*flank;
+    const upper=[],lower=[];
+    for(let x=step;x<w;x+=step)for(let y=flank;y<h-flank;y++) {
+      const k=y*stride+4*x,l=pix.light(k);
+      if(l<95 || !pix.white(k) || l<pix.light(k-stride) || l<=pix.light(k+stride))continue;
+      const a=k-delta,b=k+delta;
+      if(pix.same(a,b))continue;
+      if(l>pix.light(a)+19 && l>pix.light(b)+9 && pix.paint(a))lower.push([x,y]);
+      if(l>pix.light(b)+19 && l>pix.light(a)+9 && pix.paint(b))upper.push([x,y]);
+    }
+    const bin=Math.max(2,w/400),votes=new Uint16Array(Math.ceil((h+w)/bin)+2);
+    function lines(points) {
+      if(points.length<22 || points.length>2400)return [];
+      const peaks=[];
+      for(let j=-32;j<=32;j++) {
+        const m=j/56;
+        votes.fill(0);
+        for(const [x,y] of points)votes[Math.round((y-m*(x-w/2)+w/2)/bin)]++;
+        for(let i=1;i<votes.length-1;i++)if(votes[i]>=10 &&
+           votes[i]>votes[i-1] && votes[i]>=votes[i+1])peaks.push({m,b:i*bin-w/2-m*w/2,n:votes[i]});
+      }
+      const lines=[];
+      for(const {m,b} of peaks.sort((a,b)=>b.n-a.n).slice(0,100)) {
+        const hits=points.filter(([x,y])=>Math.abs(y-m*x-b)<bin*1.15);
+        let run=[],best=[];
+        for(const p of hits) {
+          if(run.length && p[0]-run.at(-1)[0]>w*.065) {
+            if(run.length>best.length)best=run;
+            run=[];
+          }
+          if(run.at(-1)?.[0]!==p[0])run.push(p);
+        }
+        if(run.length>best.length)best=run;
+        if(best.length<10)continue;
+        const lo=best[0][0],hi=best.at(-1)[0],span=hi-lo;
+        if(span<w*.05 || best.length*step<span*.42)continue;
+        const x=best.reduce((s,p)=>s+p[0],0)/best.length,y=best.reduce((s,p)=>s+p[1],0)/best.length;
+        const slope=best.reduce((s,p)=>s+(p[0]-x)*(p[1]-y),0)/best.reduce((s,p)=>s+(p[0]-x)**2,0);
+        if(lines.some(a=>Math.abs(a.m-slope)<.05 && Math.abs(a.m*x+a.b-y)<2*bin))continue;
+        lines.push({m:slope,b:y-slope*x,lo,hi});
+        if(lines.length===12)break;
+      }
+      return lines;
+    }
+    const crossAt=(l,r)=>{
+      const x=(r.b-l.b)/(l.m-r.m);
+      return [x,l.m*x+l.b];
+    };
+    function pairs(lines,sign) {
+      const pairs=[];
+      for(const l of lines)for(const r of lines) {
+        if((r.m-l.m)*sign<.15 || l.lo>=r.hi)continue;
+        const p=crossAt(l,r);
+        if(l.lo<p[0]-w*.04 && r.hi>p[0]+w*.04 &&
+           p[0]-l.hi<w*.13 && r.lo-p[0]<w*.13)pairs.push({l,r,p});
+      }
+      return pairs;
+    }
+    const tops=pairs(lines(upper),1),bottoms=pairs(lines(lower),-1);
+    const quads=[];
+    for(const top of tops)for(const bottom of bottoms) {
+      if(bottom.p[1]-top.p[1]<h*.065 || Math.abs(bottom.p[0]-top.p[0])>w*.35)continue;
+      if(bottom.l.m-top.l.m<.15 || top.r.m-bottom.r.m<.15)continue;
+      const left=crossAt(top.l,bottom.l),right=crossAt(top.r,bottom.r);
+      const q=[left,top.p,right,bottom.p];
+      if(q.some(([x,y])=>x<2 || x>w-2 || y<2 || y>h-2) || right[0]-left[0]<w*.20)continue;
+      if([top,bottom].some(({l,r,p})=>p[0]-left[0]<w*.06 || right[0]-p[0]<w*.06 ||
+         left[0]<l.lo-w*.10 || right[0]>r.hi+w*.10))continue;
+      const support=[top,bottom].reduce((sum,{l,r,p})=>sum+
+        (Math.min(p[0],l.hi)-Math.max(left[0],l.lo))/(p[0]-left[0])+
+        (Math.min(right[0],r.hi)-Math.max(p[0],r.lo))/(right[0]-p[0]),0);
+      if(support>2.7)quads.push({q,support});
+    }
+    const result=[],tried=[];
+    for(const {q} of quads.sort((a,b)=>b.support-a.support)) {
+      if(tried.some(r=>r.every((p,i)=>Math.hypot(...sub(p,q[i]))<w*.023)))continue;
+      tried.push(q);
+      const fit=clippedPerimeter(frame,q,area(q),step,true);
+      if(fit && fit.marking>=.59)result.push({...fit,isolated:true});
+      if(tried.length>=8)break;
+    }
+    return result.sort((a,b)=>b.marking-a.marking);
+  }
+
+  function trace(frame,mask,allowNeutral,whiteFloor=93) {
     const {width:w,height:h,data}=frame;
     if(w<80 || h<60 || data.length!==w*h*4) return [];
     const rowStep=Math.max(1,Math.round(h/180)), dx=Math.max(2,Math.round(w*.012));
@@ -310,7 +515,7 @@
           const light=Math.min(data[i],data[i+1],data[i+2]);
 
           const rise=light-Math.min(data[j],data[j+1],data[j+2]);
-          const stripe=light>93 && Math.max(data[i],data[i+1],data[i+2])-light<Math.max(48,light*.56) &&
+          const stripe=light>whiteFloor && Math.max(data[i],data[i+1],data[i+2])-light<Math.max(48,light*.56) &&
             playingSide(j,i-4*offset) && rise>30;
           if(stripe) {
             if(!weight) start=x;
@@ -716,7 +921,8 @@
     for(let dy=cy-stride+1;dy<cy+stride;dy++) for(let dx=cx-stride+1;dx<cx+stride;dx++) tryOffset(dx,dy);
     if(!best) return null;
     const corners=ref.proposal.corners.map(([u,v])=>[u+x,v+y]);
-    if(corners.some(([u,v])=>u<0 || u>=frame.width || v<0 || v>=frame.height))return null;
+    if(ref.proposal.cropped ? !supportedCrop(corners,frame.width,frame.height) :
+       corners.some(([u,v])=>u<0 || u>=frame.width || v<0 || v>=frame.height))return null;
     return {...ref.proposal,corners,inherited:true};
   }
   // Keep a bounded history of small colour images while a player obscures one
@@ -781,7 +987,7 @@
     }
     return matched;
   }
-  const api={detect,detectAll,rankTables,area,distinct,largerTable,contains,completePerimeter,surfaceSplit,clippedPerimeter,
+  const api={detect,detectAll,rankTables,area,distinct,largerTable,contains,completePerimeter,surfaceSplit,clippedPerimeter,supportedCrop,visibleRange,oblique,
     reference,stillVisible,sameScene,occluded,follow,thumbnail,lookBack,edgeMatches,temporalSurface};
   if(typeof module==='object' && module.exports) module.exports=api;
   if(root) root.RubberVideoTableLines=api;

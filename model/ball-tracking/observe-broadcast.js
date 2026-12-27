@@ -14,7 +14,7 @@
     for (const fit of fits) {
       if (!fit.ok) continue;
       qa.fits.push({
-        accepted: fit.accepted, depth: fit.depthSource,
+        accepted: fit.accepted, depth: fit.depthSource, depthOffset: fit.depthOffset,
         unresolvedJunction: !!fit.unresolvedJunction, rmsPx: fit.rmsPx,
         samples: fit.samples.filter((s, i, a) => i === 0 || i === a.length - 1 ||
           s.t - a[i - 1].t >= .008 || i % 3 === 0).map(s => [s.t, ...RubberVideoGeometry.project(camera, s.p)])

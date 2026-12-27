@@ -358,7 +358,10 @@
     if(!(camera.center[2]>0 && camera.focalPx>=size*.20 && camera.focalPx<=size*8 &&
        Math.abs(camera.focalPx/cal.camera.focalPx-1)<.15 && focalRelativeSigma<=.20))return null;
     const q=projectCorners(camera);
-    if(q.some((p,i)=>!p || p[0]<0 || p[1]<0 || p[0]>=width || p[1]>=height ||
+    // Keep the displacement bound for extrapolated intersections, too.
+    // Only a corner that was already off-screen may finish outside the frame.
+    const outside=([u,v])=>u<0 || v<0 || u>=width || v>=height;
+    if(q.some((p,i)=>!p || (outside(p) && !outside(corners[i])) ||
         distance(p,corners[i])>Math.max(4,size*.0045)))return null;
     const weight=2*lines.reduce((sum,l)=>sum+l.weight**2,0);
     const lineRms=c=>Math.hypot(...residual(c).slice(8))/Math.sqrt(weight);

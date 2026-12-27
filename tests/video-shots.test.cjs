@@ -27,6 +27,16 @@ test('a small scene change requires independent table motion to declare a cut',(
   b.fill(70);assert.equal(change(a,b),2);
 });
 
+test('a slow broadcast zoom cannot share one calibration across both scales',()=>{
+  const table=(t,scale)=>({t,perimeter:true,netEvidence:[.9,0],
+    corners:[[-100,43],[100,43],[94,-43],[-94,-43]].map(([x,y])=>[480+x*scale,240+y*scale])});
+  const zoom=[1,.99,.96,.93,.91,.89].map((k,i)=>table(.15*i,k));
+  const groups=partition(zoom,[],0,1,960,480).filter(r=>r.proposals.length);
+  assert.deepEqual(groups.map(r=>r.proposals.length),[3,3]);
+  const jitter=[1,.99,.92,1,.98].map((k,i)=>table(.15*i,k));
+  assert.equal(partition(jitter,[],0,1,960,480).length,1);
+});
+
 test('does not calibrate a temporary net-to-baseline rectangle between two matching complete perimeters',()=>{
   const full=t=>({...cue(t),perimeter:true,netEvidence:[.8,.1]});
   const half=t=>({t,corners:[[100,200],[500,200],[460,150],[140,150]]});

@@ -12,7 +12,7 @@
   };
   const cancelled = () => new DOMException('Video analysis stopped', 'AbortError');
 
-  async function create({signal, originalBallModel=false} = {}) {
+  async function create({signal} = {}) {
     if (signal?.aborted) throw cancelled();
     const embedded = JSON.parse(document.getElementById('video-ai-files')?.textContent || '{}');
     const blobs = new Map();
@@ -84,7 +84,7 @@
       };
       await request({action:'load', runtime:asset('ort.wasm.min.js'),
         mjs:asset('ort-wasm-simd-threaded.mjs'), wasm:asset('ort-wasm-simd-threaded.wasm'),
-        ball:asset(originalBallModel?'ballnet-original.onnx':'ballnet.onnx')});
+        ball:asset('ballnet.onnx')});
     } catch (error) {
       close(error);
       throw error;

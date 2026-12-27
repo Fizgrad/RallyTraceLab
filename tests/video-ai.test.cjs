@@ -79,6 +79,60 @@ test('worker keeps chronological ball inputs across table probes and restarts th
   assert.equal(central.length,1);
   assert.ok(Math.abs(central[0].x-80)<1e-4 && Math.abs(central[0].y-54)<1e-4);
   assert.equal(delayed.candidates.some(p=>p.temporalCenter),false);
+
+  // A 30 Hz broadcast carried as 60 Hz can contain small differences across
+  // several distant edges even between copies of the same exposure.
+  await send({action:'reset'});
+  const moving=(x,value)=>{
+    const frame=disc(x);
+    for(let y=20;y<66;y++)for(let u=12;u<164;u++) {
+      const i=(y*480+u)*4;
+      frame.data.fill(value,i,i+3);
+    }
+    return frame;
+  };
+  const noisy=moving(122,90);
+  for(const x of [30,90,200,325])for(let u=x;u<x+3;u++) {
+    const k=(86*480+u)*4;
+    noisy.data.fill(15,k,k+3);
+  }
+  await evidence(moving(107,40),0);
+  await evidence(moving(107,40),1/60);
+  await evidence(moving(122,90),2/60);
+  assert.equal((await evidence(noisy,3/60)).duplicate,true);
+  const nextReal=await evidence(moving(137,130),4/60);
+  assert.equal(nextReal.centered,true);
+  assert.ok(nextReal.preceding.some(p=>p.pulse && Math.abs(p.x-122)<1));
+  // Real low-contrast localized changes must survive on a quiet background.
+  const faint=moving(137,130);
+  for(let y=175;y<179;y++)for(let u=202;u<206;u++) {
+    const k=(y*480+u)*4;
+    faint.data.fill(20,k,k+3);
+  }
+  assert.ok(!(await evidence(faint,5/60)).duplicate);
+  await send({action:'reset'});
+  await evidence(moving(122,90),0);
+  assert.ok(!(await evidence(noisy,1/60)).duplicate);
+});
+
+test('repeated broadcast exposures use measured streaks over a moving foreground logo',()=>{
+  const {resolve}=require('../dist/assets/video-ball-path.js');
+  const rows=[];
+  for(let i=0;i<12;i++) {
+    const x=130+12*i,y=105,primary={x:280+2*i,y:164,confidence:.98};
+    const candidates=[primary,{...primary,confidence:undefined,appearance:90,radius:3}];
+    if(i!==5) candidates.push({x,y,radius:2,pulse:{x,y,score:52,radius:2,ratio:1.2,angle:0,clean:true}});
+    rows.push({t:i/30,primary,centered:true,candidates},{t:i/30+1/60,duplicate:true});
+  }
+  const points=resolve(rows,480);
+  assert.equal(points.length,22);
+  for(const p of points) {
+    const i=Math.round(p.t*60);
+    assert.equal(!!p.duplicateExposure,!!(i%2));
+    assert.equal(p.x,130+12*Math.floor(i/2));
+    assert.equal(p.y,105);
+    assert.ok(!p.diameterPx && !p.confidence);
+  }
 });
 
 test('a middle-exposure track needs movement and separate image evidence to fill a gap',()=>{

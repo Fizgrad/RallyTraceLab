@@ -87,7 +87,7 @@
     });
   }
 
-  function solveSegment(cal,segment,preview=false) {
+  function solveSegment(cal,segment,preview=false,depthOffset=0) {
     const {guess,start,end}=segment, camera=cal.camera;
     const integrate=(s,times)=>G.simulate(s,times,maxSpeed*1.25,cal.environment?.air);
     const tStart=segment.startTime ?? segment.obs[0].t,tEnd=segment.endTime ?? segment.obs.at(-1).t;
@@ -98,13 +98,19 @@
     const data=backward?obs.slice().reverse():obs;
     const fixed=backward?end:start, target=start && end?end:null;
     const times=data.map(d=>d.t),t0=backward?tEnd:tStart,delta=sign*duration;
-    const [a,b]=endpoints(guess.samples).map(s=>s.p);
+    const cameraRows=[0,1,2].map(k=>camera.axes.map(axis=>axis[k]));
+    const [a,b]=endpoints(guess.samples).map(s=>{
+      if(!depthOffset) return s.p;
+      // Change optical depth along each observed ray, preserving its pixel.
+      const relative=minus(s.p,camera.center);
+      return plus(s.p,scale(relative,depthOffset/dot(cameraRows[2],relative)));
+    });
     const opt=data.filter(d=>d.size.ok), trusted=data.filter(d=>d.trusted);
     const contactCount=segment.obs.filter(d=>d.contact).length;
     const unanchored=!opt.length && !contactCount && !fixed;
     // The existing camera/zero-spin fit supplies a scale seed for long clips with
     // no diameter. The weak table-depth prior is used only if this seed fails.
-    const strict=unanchored?G.fitFlight(cal,obs.map(d=>({...d.o,bounce:false}))):null;
+    const strict=unanchored&&!depthOffset?G.fitFlight(cal,obs.map(d=>({...d.o,bounce:false}))):null;
     const assumedDepth=unanchored&&!strict?.ok;
     const initial=backward?b:a,terminal=backward?a:b;
     const travel=minus(b,a);
@@ -123,7 +129,6 @@
     function state(params,w) {
       return {p:fixed || params.slice(0,3),v:scale(params.slice(-3),1/delta),w,t:t0};
     }
-    const cameraRows=[0,1,2].map(k=>camera.axes.map(axis=>axis[k]));
     // Solve for small initial-position and velocity corrections by linearizing
     // the camera, then re-integrate the full nonlinear flight after every update.
     function evaluate(params,w,linear=false,warm=false,derivatives=null) {
@@ -184,7 +189,7 @@
         }
       }
       if(assumedDepth) {
-        const sigma=Math.max(.20,.20*length(minus(pSeed,camera.center)));
+        const sigma=Math.abs(depthOffset) || Math.max(.20,.20*length(minus(pSeed,camera.center)));
         const e=dot(cameraRows[2],minus(states[0].p,pSeed))/sigma;
         cost+=e*e*.5;row(scale(cameraRows[2],1/sigma),0,e,1);
       }
@@ -311,7 +316,7 @@
       for(const [dt,ds] of [[0,1],[0,-1],[1,0],[-1,0],[1,1],[-1,-1],[-1,1],[1,-1]])
         trySpin(best.topRps+dt*step,best.sideRps+ds*step,best.result.params);
     }
-    if(!runList.length) return bad('no-physical-flight');
+    if(!runList.length) return {ok:false,reason:'no-physical-flight',assumedDepth};
     // Use a damped joint step in launch state and spin to resolve the spaces
     // between grid points. Each trial must still pass the full collision tests.
     if(!preview && !target) {
@@ -350,7 +355,11 @@
       const spread=Math.max(...equivalents.map(row=>Math.hypot(row.topRps-best.topRps,row.sideRps-best.sideRps)));
       const noSpin=runList.find(row=>!row.topRps&&!row.sideRps);
       const sizeCount=opt.length;
-      const useful=best.inliers>=Math.max(4,Math.ceil(.73*n)) && best.goodTrusted>=.72*trusted.length &&
+      // A conflicting hand-edited endpoint must stay in the fit and prevent
+      // publishing speed, even when most of the other exposures agree.
+      const editedEndsAgree=[0,n-1].every(i=>!(data[i].o.manual || data[i].o.eventOverride) ||
+        r.errors[i]<=3*data[i].sigma);
+      const useful=editedEndsAgree && best.inliers>=Math.max(4,Math.ceil(.73*n)) && best.goodTrusted>=.72*trusted.length &&
         (sizeCount<3 || best.sizeInliers>=.65*sizeCount) && median(r.errors)<=2*baselineSigma();
       function baselineSigma(){return median(data.map(d=>d.sigma));}
       const identifiable=!!(useful && duration>=.16 && n>=8 && !assumedDepth && spread<25 &&
@@ -423,7 +432,7 @@
       const accepted=qualityIssues.length===0;
       return {ok:true,accepted:!!accepted,model:'gravity-drag-magnus',samples:best.samples,
         rmsPx:best.rmsPx,trustedRmsPx:best.trustedRmsPx,trustedCount:trusted.length,
-        inliers:best.inliers,total:n,duration,depthSource:guess.depthSource,assumedDepth,junctionDepthProfiles,
+        inliers:best.inliers,total:n,duration,depthSource:guess.depthSource,assumedDepth,depthOffset,junctionDepthProfiles,
         inferredContacts:guess.inferredContacts,contactAnchors:contactCount,opticalAnchors:sizeCount,positionSigma,
         uncertainty,qualityIssues,
         spinSearch:{best:selected,candidates:summaries,equivalentCount:equivalents.length,identifiable:accepted && identifiable,
@@ -433,10 +442,68 @@
     return {ok:true,runList,describe};
   }
 
+  // With no size or contact, a telephoto view from behind the table can
+  // place the entire depth seed inside the net. If every trial failed,
+  // retry at the centres of the near and far halves of the depth interval
+  // spanned by the tabletop. Both solutions remain provisional. Each must
+  // pass the original swept-sphere checks and agree with the observations.
+  function solveFlight(cal,segment) {
+    if(!segment) return bad('short-track');
+    const result=solveSegment(cal,segment);
+    if(!result.assumedDepth || segment.obs.length<4) return result;
+    const [x,y]=cal.camera.axes;
+    const step=.5*(halfLength*Math.abs(x[2])+halfWidth*Math.abs(y[2]));
+    if(step<P.R || cal.camera.translation[2]<=step+.10) return result;
+    const retries=[-step,step].map(d=>solveSegment(cal,segment,false,d))
+      .filter(s=>s.ok && s.runList[0].inliers>=.8*segment.obs.length);
+    return retries.sort((a,b)=>a.runList[0].cost-b.runList[0].cost)[0] || result;
+  }
+
   function sharedPoint(a,b) {
     if(!a?.end || !b?.start) return null;
     const l=a.obs.at(-1),r=b.obs[0];
     return l.t===r.t && l.o.u===r.o.u && l.o.v===r.o.v?l:null;
+  }
+
+  // A clip can end just after a return, before enough frames are available
+  // to classify the hit. A robust loss limits the influence of that tail on
+  // the fit, but extrapolating the previous flight through it is still wrong.
+  // Test both time directions, only at a free end opposite a measured bounce.
+  function limitUnsupportedEnds(cal,segments) {
+    for(const segment of segments) {
+      if(!segment || !!segment.start===!!segment.end) continue;
+      const backward=!!segment.end;
+      const data=backward?segment.obs.slice().reverse():segment.obs;
+      if(!data[0].contact || data.length<8) continue;
+      const optional=d=>!d.o.manual && !d.o.eventOverride && !isContact(d.o) && !d.size.ok;
+      if(!optional(data.at(-1))) continue;
+      // Smooth acceleration or an imperfect spin grid can cause residual
+      // drift. Require a separate jump in the measured image velocity.
+      const earliest=Math.ceil(.75*data.length);
+      function abrupt(i) {
+        const [a,b,c]=data.slice(i-2,i+1).map(d=>d.o);
+        const k=(c.t-b.t)/(b.t-a.t);
+        return Math.hypot(c.u-b.u-k*(b.u-a.u),c.v-b.v-k*(b.v-a.v))>4*data[i].sigma;
+      }
+      if(!data.some((_,i)=>i>=earliest && abrupt(i))) continue;
+      const preview=solveSegment(cal,segment,true);
+      if(!preview.ok) continue;
+      const best=preview.options[0];
+      // Only drop consecutive automatic centres rejected by every plausible
+      // spin. Leave the raw measurements intact for inspection and editing.
+      const near=preview.options.filter(row=>row.cost<=best.cost+3);
+      const unsupported=i=>optional(data[i]) &&
+        near.every(row=>row.result.errors[i]>3*data[i].sigma);
+      let n=data.length;
+      while(n>earliest && unsupported(n-1)) n--;
+      if(n===data.length || !abrupt(n) ||
+        Math.abs(data[n-1].t-data[0].t)<.045 ||
+        best.result.errors.slice(0,n).some((e,i)=>e>3*data[i].sigma)) continue;
+      const obs=data.slice(0,n);
+      if(backward) obs.reverse();
+      const guess=G.estimateFlight(cal,obs.map(d=>d.o));
+      if(guess.ok) Object.assign(segment,{obs,guess});
+    }
   }
 
   // Search within the actual exposure midpoints, including irregular cadence.
@@ -548,9 +615,10 @@
     if(!cal?.camera) return groups.map(()=>bad('camera'));
     if(cal.environment) cal={...cal,environment:P.videoEnvironment(cal.environment)};
     const rows=groups.map(g=>observations(cal,g)),segments=prepare(cal,rows);
+    limitUnsupportedEnds(cal,segments);
     refineBounceTimes(cal,segments);
     refineJunctions(cal,segments);
-    const solved=segments.map(segment=>segment?solveSegment(cal,segment):bad('short-track'));
+    const solved=segments.map(segment=>solveFlight(cal,segment));
     const choices=solved.map(s=>s.ok?s.runList:[]);
     const link=(i,j,k)=>{
       const before=choices[i-1][j].samples.at(-1),after=choices[i][k].initial;

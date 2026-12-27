@@ -231,9 +231,10 @@
 
   function maskSurface(frame,{width:w,height:h,data},pixels) {
     const left = new Int32Array(h).fill(w), right = new Int32Array(h).fill(-1);
+    let touchesFrame=false;
     for (const p of pixels) {
       const x=p%w, y=Math.floor(p/w);
-      if (!x || !y || x===w-1 || y===h-1) return null;
+      if (!x || !y || x===w-1 || y===h-1) touchesFrame=true;
       left[y]=Math.min(left[y],x); right[y]=Math.max(right[y],x);
     }
     const boundary=[];
@@ -247,7 +248,9 @@
     const sx=frame.width/w, sy=frame.height/h;
     const toSource=([x,y])=>[(x+.5)*sx-.5,(y+.5)*sy-.5];
     const restored=restoreCorners(frame,polygon.map(toSource),pixels.length*sx*sy,Math.max(sx,sy));
-    if(restored) return restored;
+    // An image boundary is not a table marking. Only independently fitted
+    // rails can rescue a component that runs off the sensor.
+    if(restored || touchesFrame) return restored;
     const q=fitMaskEdges(hull,data,w,h);
     const area=(cross(q[0],q[1],q[2])+cross(q[0],q[2],q[3]))/2;
     const fill=pixels.length/area;
@@ -268,8 +271,8 @@
     return corners ? {corners:orderQuad(corners,frame.width,frame.height),confidence,surfaceMask:true} : null;
   }
 
-  function restoreCorners(frame,polygon,area,step) {
-    const result=paintedTable.clippedPerimeter(frame,polygon,area,step);
+  function restoreCorners(frame,polygon,area,step,complete=false) {
+    const result=paintedTable.clippedPerimeter(frame,polygon,area,step,complete);
     if(!result) return null;
     const corners=orderQuad(result.corners,frame.width,frame.height);
     const occludedCorners=result.occludedCorners.map(i=>corners.indexOf(result.corners[i]));
@@ -303,7 +306,25 @@
     const masked=maskedTables(frame,maskPrior);
     const tables=paintedTable.rankTables([...masked.filter(t=>t.occludedCorners),...outlined,...masked.filter(t=>!t.occludedCorners)]);
     const {recovered,results}=colourTables(frame,tables);
-    return paintedTable.rankTables([...recovered,...tables,...results]);
+    const ranked=paintedTable.rankTables([...recovered,...tables,...results]);
+    // A similarly coloured floor or curtain can swallow the entire table.
+    // Only run the narrower search if the broad passes found no perimeter.
+    if(ranked.some(p=>p.perimeter && (p.marking??1)>.60))return ranked;
+    const isolated=isolatedTables(frame);
+    for(const p of paintedTable.oblique(frame)) {
+      isolated.push({...p,corners:orderQuad(p.corners,frame.width,frame.height)});
+    }
+    if(!isolated.length)return ranked;
+    const selected=paintedTable.rankTables([...isolated.filter(p=>ranked.every(q=>
+      !q.perimeter || paintedTable.distinct(q.corners,p.corners) || p.marking>q.marking+.08)),...ranked]);
+    // At low viewing angles one or two pixels can decide whether the raised
+    // net projects onto the tape. Keep a bounded set of alternative fits of
+    // the same surface for independent verification, not as additional tables.
+    for(const p of selected)if(p.isolated) {
+      p.alternatives=[...isolated,...ranked].filter(q=>p!==q &&
+        !paintedTable.distinct(p.corners,q.corners)).slice(0,4);
+    }
+    return selected;
   }
 
   function detectTable(frame,maskPrior=null) {
@@ -318,6 +339,51 @@
       const p=[x/sx,y/sy];
       return paintedTable.contains(corners,p) || !others.some(q=>paintedTable.contains(q,p));
     };
+  }
+
+  // Search for repeated paint colours in the central part of the picture.
+  // Quantize all three channels: a blue curtain and a blue tabletop can have
+  // equal peak intensities but very different red and green components.
+  function isolatedTables(frame) {
+    const {data,width,height}=frame,step=Math.max(1,Math.ceil(Math.max(width,height)/240));
+    const w=Math.ceil(width/step),h=Math.ceil(height/step),n=w*h;
+    const hist=new Uint32Array(4096),mask=new Uint8Array(n),seen=new Uint8Array(n),queue=new Int32Array(n);
+    for(let y=Math.floor(.24*h);y<.74*h;y++)for(let x=Math.floor(.24*w);x<.76*w;x++) {
+      const i=4*step*(width*y+x),r=data[i],g=data[i+1],b=data[i+2],peak=Math.max(g,b);
+      if(peak>45 && peak-r>15)hist[((r>>4)<<8)|((g>>4)<<4)|(b>>4)]++;
+    }
+    const proposals=[],gap=Math.max(2,Math.ceil(.027*Math.max(width,height)/step));
+    const colour=k=>[(k>>8)*16+8,((k>>4)&15)*16+8,(k&15)*16+8];
+    for(let j=0;j<4;j++) {
+      let best=0;
+      for(let k=1;k<hist.length;k++)if(hist[k]>hist[best])best=k;
+      if(hist[best]<n*.002)break;
+      const [r,g,b]=colour(best);
+      const diff=(u,v,t)=>(r-u)**2+(g-v)**2+(b-t)**2;
+      for(let k=0;k<hist.length;k++)if(hist[k] && diff(...colour(k))<44**2)hist[k]=0;
+      for(let y=0,k=0;y<h;y++)for(let x=0;x<w;x++,k++) {
+        const i=4*step*(width*y+x);
+        mask[k]=Number(diff(data[i],data[i+1],data[i+2])<38**2);
+      }
+      seen.fill(0);
+      for(let k=0;k<n;k++) {
+        if(!mask[k] || seen[k])continue;
+        const size=component(mask,seen,queue,k,w,h,gap,gap);
+        if(size<n*.012 || size>n*.60)continue;
+        const left=new Int32Array(h).fill(w),right=new Int32Array(h).fill(-1);
+        for(const index of queue.subarray(0,size)) {
+          const x=index%w,y=Math.floor(index/w);
+          left[y]=Math.min(left[y],x);right[y]=Math.max(right[y],x);
+        }
+        const points=[],polygon=[];
+        for(let y=0;y<h;y++)if(right[y]>=0)points.push([left[y]*step,y*step],[right[y]*step,y*step]);
+        const quad=quadFromHull(points,polygon);
+        const p=restoreCorners(frame,polygon,size*step*step,step) ||
+          restoreCorners(frame,quad,size*step*step,step,true);
+        if(p)proposals.push({...p,isolated:true});
+      }
+    }
+    return proposals.sort((a,b)=>b.marking-a.marking);
   }
 
   function colourTables(frame,known) {
@@ -415,7 +481,8 @@
           const p=queue[k], x=p%w, y=Math.floor(p/w);
           left[y]=Math.min(left[y],x); right[y]=Math.max(right[y],x);rowCount[y]++;
         }
-        if(family===0) recover(left,right,size);
+        if(family===0 || left.includes(0) || right.includes(w-1) || rowCount[0] || rowCount[h-1])
+          recover(left,right,size);
         const peakRow=Math.max(...rowCount), minimumRow=peakRow*.23;
         const activeRows=[];
         for(let y=0;y<h;y++) if(rowCount[y]>=minimumRow) activeRows.push(y);

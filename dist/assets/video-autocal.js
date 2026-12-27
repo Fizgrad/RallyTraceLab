@@ -20,9 +20,11 @@
     });
   }
 
-  function ordered(q,width,height) {
+  function ordered(q,width,height,cropped=false) {
     if (!Array.isArray(q) || q.length!==4 || !q.every(p => Array.isArray(p) &&
-        p.length===2 && p.every(Number.isFinite) && p[0]>=0 && p[0]<width && p[1]>=0 && p[1]<height)) return null;
+        p.length===2 && p.every(Number.isFinite))) return null;
+    if(cropped ? !rails.supportedCrop(q,width,height) :
+       q.some(([x,y])=>x<0 || x>=width || y<0 || y>=height))return null;
     const turns=q.map((a,i)=>{
       const b=q[(i+1)%4],c=q[(i+2)%4];
       return (b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);
@@ -56,7 +58,10 @@
     let best=0;
     // One coherent offset handles a few pixels of corner error. A bright
     // advertising edge with different colours on either side has low ridge score.
-    for (let off=-8; off<=8; off++) {
+    // Asymmetric crops also move the effective principal point. Test a
+    // slightly wider strip only for measured off-screen intersections.
+    const reach=corners.some(([x,y])=>x<0 || y<0 || x>=w || y>=h)?12:8;
+    for (let off=-reach; off<=reach; off++) {
       let sum=0, marked=0, count=0;
       for (let i=0; i<30; i++) {
         const f=.12+.76*i/29,x=a[0]+(b[0]-a[0])*f+nx*off,y=a[1]+(b[1]-a[1])*f+ny*off;
@@ -266,11 +271,12 @@
     const {width:w,height:h,data}=frame;
     const dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);
     const px=Math.max(.8,Math.max(w,h)/960);
-    if(len<28*px)return null;
+    const [from,to]=rails.visibleRange(a,b,w,h),span=to-from;
+    if(span*len<28*px)return null;
     const nx=dy/len,ny=-dx/len,reach=Math.ceil(9*px);
     const points=[];
     for(let j=0;j<24;j++) {
-      const t=(j+1)/25,x=a[0]+dx*t,y=a[1]+dy*t;
+      const t=from+span*(j+1)/25,x=a[0]+dx*t,y=a[1]+dy*t;
       if(x<reach || y<reach || x>=w-reach-1 || y>=h-reach-1)continue;
       if(!tape) {
         const at=d=>4*(Math.round(y+d*ny)*w+Math.round(x+d*nx));
@@ -322,7 +328,7 @@
     let inliers=[];
     for(let i=0;i<points.length;i++) for(let j=0;j<i;j++) {
       const l=points[j],r=points[i];
-      if(r.t-l.t<.45)continue;
+      if(r.t-l.t<.45*span)continue;
       const slope=(r.d-l.d)/(r.t-l.t);
       const fits=p=>Math.abs(p.d-l.d-(p.t-l.t)*slope)<.9*px;
       let count=0;
@@ -342,7 +348,8 @@
   // Convert one thumbnail detection to native-pixel evidence. Retain no frame buffers.
   function observe(frame,detection,t,width,height) {
     if (!frame || !frame.data || frame.data.length!==frame.width*frame.height*4 || !detection) return null;
-    const q=ordered(detection.corners,frame.width,frame.height);
+    const cropped=!!(detection.perimeter && detection.cropped);
+    const q=ordered(detection.corners,frame.width,frame.height,cropped);
     if (!q || !Number.isFinite(t) || !(width>0 && height>0)) return null;
     // A net crossing a half-table is not independent evidence of the scale.
     if(rails.surfaceSplit(frame,q)>=0) return null;
@@ -369,11 +376,14 @@
           paintedLine(frame,...netLine,true)?.map(nativeSample) : null);
         return strength;
       });
-      return {t,corners:corners.map(native),lines,measuredTapes,
+      return {t,corners:corners.map(native),lines,measuredTapes,cropped,
         confidence:detection.confidence,perimeter:!!detection.perimeter,netEvidence:evidence,bandEvidence,
         stripeEvidence,tapes,cornerError,inherited:!!detection.inherited};
     }
     const original=measure(q);
+    // A colour cluster alone can end on clothing or on the net itself.
+    // Require the raised cord in addition to its four painted fragments.
+    if(detection.isolated && Math.max(...original.netEvidence)<.45)return null;
     // A measured four-line perimeter already supplies the outside of the markings.
     // Extending a complete table by colour can pull a rail onto a shirt or apron.
     if(detection.perimeter) return original;
@@ -390,8 +400,14 @@
   // Only one vote per exposure may reach the fixed-camera consensus.
   function observeTables(frame,detections,t,width,height) {
     const valid=[];
-    for(const proposal of detections) {
-      const measurement=observe(frame,proposal,t,width,height);
+    for(let proposal of detections) {
+      let measurement=observe(frame,proposal,t,width,height);
+      if(!measurement && proposal.alternatives) {
+        for(const other of proposal.alternatives) {
+          measurement=observe(frame,other,t,width,height);
+          if(measurement){proposal=other;break;}
+        }
+      }
       if(!measurement)continue;
       // A colour or AI mask alone is not a rail reference. Verify the outside
       // of all four painted lines and the net on the actual frame first.
@@ -400,6 +416,12 @@
         const corners=measurement.corners.map(([x,y])=>[x*frame.width/width,y*frame.height/height]);
         valid.push({proposal:{...proposal,corners,perimeter:true},measurement:{...measurement,perimeter:true}});
       } else valid.push({proposal,measurement});
+    }
+    // A background sign can be larger than the playing area. Discard a
+    // colour-only distractor when another surface has measured rails and net.
+    if(valid.some(v=>v.proposal.isolated && Math.max(...v.measurement.netEvidence)>=.65)) {
+      for(let i=valid.length-1;i>=0;i--)if(!valid[i].proposal.perimeter &&
+         Math.max(...valid[i].measurement.netEvidence)<.32)valid.splice(i,1);
     }
     valid.sort((a,b)=>rails.area(b.measurement.corners)-rails.area(a.measurement.corners));
     const best=valid[0];
@@ -411,7 +433,8 @@
   // if this frame still shows its net and two adjoining painted edges.
   function supportsCamera(frame,corners,width,height) {
     const q=corners.map(([x,y])=>[x*frame.width/width,y*frame.height/height]);
-    const check=observe(frame,{corners:q,perimeter:true,confidence:1},0,width,height);
+    const cropped=q.some(([x,y])=>x<0 || y<0 || x>=frame.width || y>=frame.height);
+    const check=observe(frame,{corners:q,perimeter:true,cropped,confidence:1},0,width,height);
     if(!check || check.netEvidence[0]<.50)return false;
     const tolerance=Math.max(2.5,.004*Math.max(frame.width,frame.height))*width/frame.width;
     const visible=check.lines.map((line,i)=>line && line.every((p,j)=>
@@ -562,7 +585,7 @@
     let samples=[];
     for(const p of proposals) {
       if (!p || !Number.isFinite(p.t) || !Number.isFinite(p.confidence) || p.confidence<.50 || p.confidence>1) continue;
-      const q=ordered(p.corners,width,height);
+      const q=ordered(p.corners,width,height,p.cropped && p.perimeter);
       if(!q) continue;
       const i=samples.findIndex(s=>Math.abs(s.t-p.t)<.001);
       if(i<0) samples.push({...p,q});
@@ -600,6 +623,8 @@
       cal:plane ? {ok:true,reason,plane,camera:null} : null});
     if (other) return pending('camera-change');
     if (!preview && (support<2 || group.every(m=>m.sample.inherited))) return pending('single-frame');
+    const cropped=group.some(m=>m.sample.cropped);
+    if(cropped && !preview && direct.length<2)return pending('single-frame');
     const confidence=median(group.map(m=>m.sample.confidence));
     const fits=[0,1].map(axis=>{
       // A partially occluded far edge can recur in several frames. Combine
@@ -628,6 +653,11 @@
     // plausible focal length for the swapped rectangle cannot overrule the
     // actual elevated cord or a clear painted longitudinal stripe.
     const band=strong('band',.53,.23), stripe=strong('stripe',.60,.27);
+    // Outside the image, a small slope error can produce an apparently
+    // plausible rectangle on the wrong axis. Require independent net evidence
+    // in that orientation even if only one pinhole solution is possible.
+    const netDirection=cropped && strong('net',.45,.15);
+    if(cropped && !netDirection)return pending('ambiguous-baseline');
     // A net along the ground can look like the painted stripe on a small
     // table image. Require more continuous paint when the opposite camera
     // hypothesis also projects onto a visible net.
@@ -637,14 +667,14 @@
     // evidence at its predicted physical height resolves that ambiguity.
     const confirmedTape=contestedStripe && fits.find(f=>f!==stripe && f.cal.camera &&
       f.net>=.78 && stripe.net<.16 && f.tape.some(p=>p.score>=.60 && p.line));
-    const oriented=band || confirmedTape || (stripe && (!contestedStripe || stripe.stripe>=.78) ? stripe : null);
+    const oriented=netDirection || band || confirmedTape || (stripe && (!contestedStripe || stripe.stripe>=.78) ? stripe : null);
     function accepted(corners,cal) {
       const refined=jointCalibration(group,corners,cal);
       return {...timing,ok:true,reason:null,...(refined || {corners,cal})};
     }
     if(oriented) {
       let cal=oriented.cal;
-      if(!cal.camera && band) {
+      if(!cal.camera && oriented===band) {
         const netLine=commonTape(band.tape,scale);
         if(netLine) cal=G.calibrate(band.corners,width,height,{netLine});
       }

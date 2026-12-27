@@ -296,8 +296,8 @@ async function exercisePage() {
     if(selector.value!=='ai' || initial.model || initial.table || initial.wasm)
       throw Error('A fresh workspace should select AI and wait for a video before loading it');
     if([...selector.options].map(o=>o.textContent).join('|')!==
-        'BallNet 双头时序 CNN + TableNet|BallNet 单头时序 CNN + TableNet|帧差与圆斑 + 球台边线与颜色')
-      throw Error('The selector should identify all three algorithms in Chinese');
+        'BallNet 双头时序 CNN + TableNet|帧差与圆斑 + 球台边线与颜色')
+      throw Error('The selector should identify both algorithms in Chinese');
     let camera;
     const select=window.RubberVideoAutoCal.select;
     window.RubberVideoAutoCal.select=(...args)=>{
@@ -469,11 +469,7 @@ async function exercisePage() {
     await checkLargest();
     if(status.dataset.mode!=='ai' || status.dataset.table!=='ai') throw Error('Two-table AI analysis fell back');
     const algorithms=[...selector.options].map(o=>o.textContent);
-    selector.value='ai-original';
-    selector.dispatchEvent(new Event('change',{bubbles:true}));
-    await wait(()=>['complete','partial'].includes(studio.dataset.analysis),'Single-head BallNet finishes');
-    if(!(await requests()).original || status.dataset.mode!=='ai' || status.dataset.table!=='ai')
-      throw Error('Selecting the single-head model must request its own weights');
+    if((await requests()).unexpectedModels.length) throw Error('An unexpected ONNX model was requested');
     if(!partitionChecks) throw Error('No calibration probe timestamps were checked');
     const result={demo,file,editedPoints,ai,english:link.textContent,flights,algorithms};
     await fetch('/result',{method:'POST',body:JSON.stringify(result)});
@@ -516,7 +512,7 @@ async function main(playbackOnly=false) {
   const dist=path.resolve(__dirname,'../dist'),profile=await mkdtemp(path.join(os.tmpdir(),'rtl-video-'));
   let finish,fail;
   const result=new Promise((resolve,reject)=>{finish=resolve;fail=reject;});
-  const aiRequests={model:0,original:0,table:0,wasm:0,blocked:0,blockedTable:0};
+  const aiRequests={model:0,table:0,wasm:0,blocked:0,blockedTable:0,unexpectedModels:[]};
   let blockBall=false,blockTable=false;
   const server=http.createServer(async(req,res)=>{
     try {
@@ -537,7 +533,8 @@ async function main(playbackOnly=false) {
         if(blockBall) {aiRequests.blocked++;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
         aiRequests.model++;
       }
-      if(uri.endsWith('/ballnet-original.onnx')) aiRequests.original++;
+      if(uri.endsWith('.onnx') && !uri.endsWith('/ballnet.onnx') && !uri.endsWith('/tablenet.onnx'))
+        aiRequests.unexpectedModels.push(uri);
       if(uri.endsWith('/tablenet.onnx')) {
         if(blockTable) {aiRequests.blockedTable++;res.writeHead(503,{'Cache-Control':'no-store'}).end();return;}
         aiRequests.table++;
@@ -577,8 +574,7 @@ async function main(playbackOnly=false) {
     }
     assert.equal(r.file.name,'training-clip.mp4');
     assert.equal(r.english,'Video reconstruction');assert.equal(r.flights,'1 physics fit');
-    assert.deepEqual(r.algorithms,['Dual-head temporal BallNet + TableNet','Single-head temporal BallNet + TableNet',
-      'Frame differencing + table edges/colour']);
+    assert.deepEqual(r.algorithms,['Dual-head temporal BallNet + TableNet','Frame differencing + table edges/colour']);
     for(const fit of [r.demo,r.file]) {
       assert.match(fit.focal,/f = 11[0-9]{2} px/);
       assert.ok(fit.points>=15,JSON.stringify(fit));

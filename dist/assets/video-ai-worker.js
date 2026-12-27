@@ -259,14 +259,36 @@
     return list.sort((a,b)=>b.spot-a.spot).slice(0,32);
   }
 
-  function sameExposure(a,b) {
-    let changed=0,total=0;
+  function sameExposure(a,b,older) {
+    let changed=0,strong=0,total=0;
     for(let i=0;i<plane;i++) {
       const d=Math.abs(a[i]-b[i]);
-      if(d>8 && ++changed>4) return false;
+      if(d>8 && ++changed>4 && !older) return false;
+      if(changed>plane*.004 || (d>28 && ++strong>4)) return false;
       total+=d;
     }
-    return total<plane*.6;
+    if(changed<=4) return total<plane*.6;
+    // A 25/30 Hz broadcast exported at 60 Hz may repeat a frame with fresh
+    // codec noise. Require a sharp reduction in *both* change measures from
+    // the previous distinct pair. A few dim moving pixels alone are not
+    // evidence of recompression, particularly on a quiet background.
+    if(!older || total>plane*.30) return false;
+    // Two small local patches may be a dim ball departing and arriving.
+    // Compression artefacts along distant edges are more widely dispersed.
+    const patches=[];
+    for(let i=0;i<plane && patches.length<3;i++) {
+      if(Math.abs(a[i]-b[i])<=8) continue;
+      const x=i%width,y=Math.floor(i/width);
+      if(!patches.some(p=>Math.abs(x-p.x)<18 && Math.abs(y-p.y)<18)) patches.push({x,y});
+    }
+    if(patches.length<3) return false;
+    let priorChanged=0,priorTotal=0;
+    for(let i=0;i<plane;i++) {
+      const d=Math.abs(b[i]-older[i]);
+      if(d>8) priorChanged++;
+      priorTotal+=d;
+    }
+    return priorChanged>changed*5 && priorTotal>total*4;
   }
 
   function alternatives(values,srcW,srcH) {
@@ -302,7 +324,8 @@
     let candidates=[];
     let preceding=null,centered=false,delayed=null;
     if(detailed && count) {
-      if(sameExposure(grayscale,last)) return {duplicate:true};
+      const older=count>=2 && delta<1/42 && t-previousExposure<.06 ? stack.subarray(plane,2*plane) : null;
+      if(sameExposure(grayscale,last,older)) return {duplicate:true};
       candidates=motionDiscs(grayscale,last,frame.width,frame.height);
       if(count===1) preceding=motionDiscs(last,grayscale,frame.width,frame.height);
       if(count>=2 && t-previousExposure>=1/48 && previousExposure-olderExposure>=1/48) {

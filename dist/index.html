@@ -247,7 +247,7 @@
   </section>
   <section id="video-workspace" data-analysis="idle" hidden aria-labelledby="vid-heading">
     <div class="intro"><div><h1 id="vid-heading">视频重建</h1><p>导入视频，自动跟踪乒乓球并重建轨迹。识别到多张球台时，选画面中台面最大的一张。</p></div>
-      <div class="vid-tools"><label for="vid-detector">识别算法</label><select id="vid-detector"><option value="ai" selected>BallNet 双头时序 CNN + TableNet</option><option value="ai-original">BallNet 单头时序 CNN + TableNet</option><option value="classic">帧差与圆斑 + 球台边线与颜色</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
+      <div class="vid-tools"><label for="vid-detector">识别算法</label><select id="vid-detector"><option value="ai" selected>BallNet 双头时序 CNN + TableNet</option><option value="classic">帧差与圆斑 + 球台边线与颜色</option></select><button id="vid-auto" hidden>重新自动分析</button><label class="vid-upload"><svg class="ic" aria-hidden="true"><use href="#i-film"/></svg><span>导入视频</span><input id="vid-file" type="file" accept="video/*"></label><button id="vid-demo" class="library-button">打开合成示例</button></div>
     </div>
     <p class="vid-message" id="vid-message" role="status">选择本地视频即可开始，视频只在本机处理。</p>
     <output id="vid-ai-status" aria-live="polite" hidden></output>

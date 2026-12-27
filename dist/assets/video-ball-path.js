@@ -114,13 +114,20 @@
 
   function centeredTracks(frames) {
     const accepted=frames.map(()=>null),strength=new Float32Array(frames.length);
+    // A 25 Hz recording converted to 60 Hz can span two or three frames
+    // per exposure. An occasional repeat at 25/30 Hz, however, can be a
+    // held frame. Keep its original timing when measuring velocity.
+    const times=frames.map(f=>{
+      const last=f.copies?.at(-1);
+      return last>f.t && f.copies[0]-f.t<1/42 && last-f.t<.06 ? (f.t+last)/2 : f.t;
+    });
     // Only the last two layers can be parents. Keep at most seven measured
     // exposures per hypothesis, including timestamps across a missed frame.
     const layers=[new Map(),new Map(),new Map()];
     for(let i=0;i<frames.length;i++) {
       const layer=layers[i%3];layer.clear();
       for(let j=Math.max(0,i-2);j<i;j++) {
-        const dt=frames[i].t-frames[j].t;
+        const dt=times[i]-times[j];
         if(dt<=0 || dt>.14)continue;
         for(const before of frames[j].pulses)for(const point of frames[i].pulses) {
           const a=before.pulse,b=point.pulse,dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
@@ -257,6 +264,91 @@
       diameterPx:disc?best.diameterPx:null,diameterSigmaPx:disc?best.diameterSigmaPx:null};
   }
 
+  function recordExposure(observed,frame,point) {
+    for(const t of [frame.t,...frame.copies]) {
+      if(!point) observed.delete(t);
+      else observed.set(t,{...point,t,...(t===frame.t?{}:{duplicateExposure:true})});
+    }
+  }
+
+  // A chain of bright pixels sometimes continues onto a shirt or racket.
+  // Recheck only measured features of this exposure, using the original
+  // neighbouring observations. Newly recovered points cannot extend a track.
+  function reviewExposure(frames,anchors,i,width,stationary) {
+    const f=frames[i],old=anchors[i],a=anchors[i-1],b=anchors[i+1];
+    const left=f.t-frames[i-1].t,right=frames[i+1].t-f.t;
+    if(left<=0 || right<=0 || Math.max(left,right)>.075) return old;
+    const distance=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);
+    const near=(p,q)=>p && q && distance(p,q)<Math.max(.0035*width,p.radius||0);
+    const reliable=p=>p && (p.confidence>=.65 || p.pulse?.clean && !p.pulse.weak && p.pulse.score>=17);
+    const moving=(p,q,dt)=>p && q && distance(p,q)>width*.004 && distance(p,q)<width*(.008+3.4*dt);
+    const measured=p=>p.pulse?withMatchingMeasurement(p,f.choices,width):p;
+    // At a turn, the two heatmaps and a clean transient can agree on a ball
+    // far from the straight path. Require motion on a separate exposure too.
+    const mid=f.midpoint;
+    if(mid?.confidence>=.65 && !near(old,mid) && (!reliable(old) || old.pulse?.wide) &&
+       f.choices.some(p=>p.confidence>=.46 && near(p,mid))) {
+      const pulse=f.pulses.find(p=>p.pulse.clean && !p.pulse.weak && !p.pulse.wide && p.pulse.score>=14 && near(p,mid));
+      if(pulse && !stationary(pulse,i)) {
+        const spot=f.spots.some(q=>near(pulse,q));
+        for(const j of [i-1,i+1]) {
+          const other=frames[j].midpoint,dt=Math.abs(f.t-frames[j].t);
+          if(reliable(anchors[j]) && moving(mid,anchors[j],dt) ||
+             spot && other?.confidence>=.65 && moving(mid,other,dt)) return measured(pulse);
+        }
+      }
+    }
+    // One missing or displaced centre between two observations. Check
+    // velocity on either side, or independent motion under the neural peak.
+    const jump=old && a?.pulse && b?.pulse && Math.min(distance(old,a),distance(old,b))>width*.075;
+    if((jump || reliable(a) && reliable(b)) && moving(a,b,left+right)) {
+      const vx=(b.x-a.x)/(left+right),vy=(b.y-a.y)/(left+right);
+      const target={x:a.x+vx*left,y:a.y+vy*left};
+      const gate=width*(.0025+1.4*left*right)+.17*Math.min(left,right)*Math.hypot(vx,vy);
+      if(old && distance(old,target)<2*gate) return old;
+      const agrees=(p,q)=>p && q && q.t>p.t && q.t-p.t<.075 &&
+        Math.hypot(q.x-p.x-vx*(q.t-p.t),q.y-p.y-vy*(q.t-p.t))<width*.003+.5*Math.hypot(vx,vy)*(q.t-p.t);
+      const flow=agrees(anchors[i-2],a) || agrees(b,anchors[i+2]);
+      let best=null,error=gate;
+      for(const p of [...f.choices,...f.pulses,...f.spots]) {
+        const d=distance(p,target);
+        if(d>=error || !(p.confidence>=.30 || p.appearance>=35 || p.spot>=33 ||
+           (p.pulse?.clean && !p.pulse.weak && p.pulse.score>=11))) continue;
+        if(!flow && !(p.confidence>=.50 && f.pulses.some(q=>near(p,q)))) continue;
+        if(!stationary(p,i)) {best=p;error=d;}
+      }
+      if(best) return measured(best);
+    }
+    // At a track end, allow one step only from two corroborated detections.
+    // An opposing reliable observation may signal an impact instead.
+    // A compact transient corroborated by a bright spot already has two
+    // independent measurements. Do not let a one-sided prediction replace it.
+    const confirmed=old?.pulse?.clean && f.spots.some(q=>q.spot>=33 && near(old,q));
+    if(!confirmed && !old?.confidence && !old?.diameterPx) for(const dir of [-1,1]) {
+      const q=anchors[i+dir],r=anchors[i+2*dir];
+      if(reliable(anchors[i-dir]) || !reliable(q) || !reliable(r) || !moving(q,r,Math.abs(q.t-r.t))) continue;
+      const dual=(p,j)=>p.confidence>=.55 || frames[j].midpoint?.confidence>=.65 && near(p,frames[j].midpoint);
+      if(!dual(q,i+dir) || !dual(r,i+2*dir)) continue;
+      const dt=f.t-q.t,ratio=dt/(q.t-r.t);
+      if(!(ratio>=.55 && ratio<=1.8)) continue;
+      const target={x:q.x+(q.x-r.x)*ratio,y:q.y+(q.y-r.y)*ratio};
+      const gate=width*(.002+dt*dt)+.17*distance(q,target);
+      if(old && distance(old,target)<gate*2.7) continue;
+      let best=null,error=gate;
+      for(const p of [...f.choices,...f.pulses]) {
+        if(!(p.confidence>.32 || p.pulse?.clean && !p.pulse.weak && !p.pulse.wide && p.pulse.score>=8))continue;
+        const d=distance(p,target);
+        if(d<error && !stationary(p,i)) {best=p;error=d;}
+      }
+      if(best) return measured(best);
+    }
+    if(!old?.confidence && old?.pulse && !old.pulse.clean && old.pulse.score<12 &&
+       !f.spots.some(q=>distance(old,q)<width*.005 && q.spot>=33)) {
+      if(!a || !b || distance(old,a)>=width*(.008+1.5*left) || distance(old,b)>=width*(.008+1.5*right)) return null;
+    }
+    return old;
+  }
+
   // A high-confidence reflection can replace the primary peak for several
   // exposures. Use measured motion on BOTH sides of a short interruption to
   // reconsider alternatives. The chord is a search window only. Never emit it.
@@ -311,15 +403,18 @@
           if(old && distance(old,expected)<3*gate && !stationary(old,k)) continue;
           if(!old && !best) continue;
           const point=best?.pulse ? withMatchingMeasurement(best,frame.choices,width) : best;
-          for(const t of [frame.t,...frame.copies]) {
-            if(!point) observed.delete(t);
-            else observed.set(t,{...point,t,...(t===frame.t?{}:{duplicateExposure:true})});
-          }
+          recordExposure(observed,frame,point);
           changed=true;
         }
         // Recovered observations cannot become anchors for further extensions.
         if(changed) {i=j;break;}
       }
+    }
+    for(let i=1;i+1<frames.length;i++) {
+      const f=frames[i];
+      if(!f.centered || observed.get(f.t)!==anchors[i]) continue;
+      const point=reviewExposure(frames,anchors,i,width,stationary);
+      if(point!==anchors[i]) recordExposure(observed,f,point);
     }
   }
 
@@ -472,16 +567,17 @@
         const q=peaks.find(q=>Math.hypot(q.x-p.x,q.y-p.y)<Math.max(width*.003,p.radius*.85));
         if(q)pulses.push({...p,support:q.confidence});
       }
-      return {t:f.t,pulses};
+      return {t:f.t,copies:f.copies,pulses};
     })):null;
     const measured=centered?measuredDiscs(frames,width):null;
     const extended=centered?extendTracks(frames,centered.map((p,i)=>p || corroborated[i] || measured[i]),width):null;
     const path=[];
     for(let i=0;i<frames.length;i++) {
       const frame=frames[i], first=Math.max(0,i-5), last=Math.min(frames.length,i+6);
-      let repeats=0,largeDiscs=0,fastCopies=0;
+      let repeats=0,largeDiscs=0,fastCopies=0,temporalFrames=0;
       const intervals=[];
       for(let j=first;j<last;j++) {
+        if(frames[j].centered && frames[j].pulses.length) temporalFrames++;
         if(frames[j].copies.length) {
           repeats++;if(frames[j].copies[0]-frames[j].t<1/42)fastCopies++;
         }
@@ -497,7 +593,11 @@
       // with the network, where an independent appearance track is warranted.
       const enhanced=lowRate || repeats>=Math.ceil((last-first)*.27) || largeDiscs>=Math.ceil((last-first)*.55);
       let p=enhanced?chosen[i]:frame.original;
-      if(centered && lowRate && fastCopies<Math.ceil((last-first)*.27) && frames.slice(first,last).some(f=>f.centered)) {
+      // Broadcasts often repeat each exposure two or three times. Once most
+      // distinct frames have before/after measurements, use the actual cadence
+      // even though the container timestamps are spaced only 16 ms apart.
+      const haveTemporal=fastCopies<Math.ceil((last-first)*.27) || temporalFrames>=(last-first)/2;
+      if(centered && lowRate && haveTemporal && frames.slice(first,last).some(f=>f.centered)) {
         if(corroborated[i] && !narrow[i])p=corroborated[i];
         else if(centered[i])p=withMatchingMeasurement(centered[i],frame.choices,width);
         else p=corroborated[i] || measured[i] || extended[i] ||

@@ -7,6 +7,11 @@ The updated weights were fine-tuned with additional projected table surfaces,
 off-table image backgrounds from the same two training recordings, and simulated
 occlusions, player-window borders, camera positions, lighting and table colours.
 Bilibili tutorial clips and the user recording were evaluated separately.
+The current weights add GPU fine-tuning on 42 complete table annotations and
+5 empty frames from Bilibili highlights, simulated crops and occlusions,
+synthetic scenes and six labelled views from OpenTTGames game_1. Footage
+remains with its respective creators. See model/gpu-validation/README.md.
+ONNX SHA-256: e66abed9c7ef697f23252c5100ac0c628af182c1dc1ab951da48ea704d982be6
 Authors of the original dataset: Roman Voeikov, Nikolay Falaleev, and
 Ruslan Baikulov (OSAI), 2020. Dataset and semantics: https://lab.osai.ai/
 https://openaccess.thecvf.com/content_CVPRW_2020/html/w53/Voeikov_TTNet_Real-Time_Temporal_and_Spatial_Video_Analysis_of_Table_Tennis_CVPRW_2020_paper.html

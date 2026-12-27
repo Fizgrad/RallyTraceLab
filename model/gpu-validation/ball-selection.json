@@ -1,0 +1,271 @@
+{
+  "base": "516df4def1d095d2aaa750769cc3b236702914aa963c1c6dc0d221182e95ab5f",
+  "seed": 48713,
+  "steps": 240,
+  "device": "NVIDIA GeForce GTX 1080 Ti",
+  "torch": "2.6.0+cu118",
+  "numpy": "1.26.4",
+  "cuda": "11.8",
+  "dev": 190,
+  "check": 163,
+  "manifests": {
+    "sources.csv": "614fa8a70bd70c30dda975678825226b13a6ca362ea69ed9849f38908dd6306f",
+    "labels.csv": "d5f2f1b301008169f0b5c58c186ba22ef489bf64412713ad421e8621dfc53e54"
+  },
+  "heads": {
+    "heatmap": {
+      "before": {
+        "visible": 155,
+        "absent": 8,
+        "hit": 59,
+        "wrong": 67,
+        "false": 4,
+        "macro": 0.339664
+      },
+      "selected": {
+        "step": 240,
+        "fraction": 0.5,
+        "score": {
+          "visible": 155,
+          "absent": 8,
+          "hit": 62,
+          "wrong": 58,
+          "false": 3,
+          "macro": 0.361489
+        }
+      },
+      "candidates": [
+        {
+          "step": 0,
+          "fraction": 0.0,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 59,
+            "wrong": 67,
+            "false": 4,
+            "macro": 0.339664
+          }
+        },
+        {
+          "step": 60,
+          "fraction": 0.25,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 59,
+            "wrong": 65,
+            "false": 3,
+            "macro": 0.339664
+          }
+        },
+        {
+          "step": 60,
+          "fraction": 0.5,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 60,
+            "wrong": 61,
+            "false": 3,
+            "macro": 0.345616
+          }
+        },
+        {
+          "step": 120,
+          "fraction": 0.25,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 59,
+            "wrong": 65,
+            "false": 3,
+            "macro": 0.339664
+          }
+        },
+        {
+          "step": 120,
+          "fraction": 0.5,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 59,
+            "wrong": 59,
+            "false": 3,
+            "macro": 0.340325
+          }
+        },
+        {
+          "step": 240,
+          "fraction": 0.25,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 59,
+            "wrong": 65,
+            "false": 3,
+            "macro": 0.339664
+          }
+        },
+        {
+          "step": 240,
+          "fraction": 0.5,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 62,
+            "wrong": 58,
+            "false": 3,
+            "macro": 0.361489
+          }
+        }
+      ],
+      "racketvision": {
+        "before": {
+          "visible": 106,
+          "absent": 19,
+          "hit": 46,
+          "wrong": 49,
+          "false": 16,
+          "macro": 0.416278
+        },
+        "after": {
+          "visible": 106,
+          "absent": 19,
+          "hit": 48,
+          "wrong": 40,
+          "false": 10,
+          "macro": 0.428021
+        }
+      }
+    },
+    "middle": {
+      "before": {
+        "visible": 155,
+        "absent": 8,
+        "hit": 81,
+        "wrong": 12,
+        "false": 0,
+        "macro": 0.490571
+      },
+      "selected": {
+        "step": 0,
+        "fraction": 0.0,
+        "score": {
+          "visible": 155,
+          "absent": 8,
+          "hit": 81,
+          "wrong": 12,
+          "false": 0,
+          "macro": 0.490571
+        }
+      },
+      "candidates": [
+        {
+          "step": 0,
+          "fraction": 0.0,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 81,
+            "wrong": 12,
+            "false": 0,
+            "macro": 0.490571
+          }
+        },
+        {
+          "step": 60,
+          "fraction": 0.25,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 81,
+            "wrong": 12,
+            "false": 0,
+            "macro": 0.490571
+          }
+        },
+        {
+          "step": 60,
+          "fraction": 0.5,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 80,
+            "wrong": 10,
+            "false": 0,
+            "macro": 0.48528
+          }
+        },
+        {
+          "step": 120,
+          "fraction": 0.25,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 80,
+            "wrong": 11,
+            "false": 0,
+            "macro": 0.48528
+          }
+        },
+        {
+          "step": 120,
+          "fraction": 0.5,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 80,
+            "wrong": 10,
+            "false": 0,
+            "macro": 0.48528
+          }
+        },
+        {
+          "step": 240,
+          "fraction": 0.25,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 80,
+            "wrong": 11,
+            "false": 0,
+            "macro": 0.48528
+          }
+        },
+        {
+          "step": 240,
+          "fraction": 0.5,
+          "score": {
+            "visible": 155,
+            "absent": 8,
+            "hit": 80,
+            "wrong": 9,
+            "false": 0,
+            "macro": 0.48528
+          }
+        }
+      ],
+      "racketvision": {
+        "before": {
+          "visible": 106,
+          "absent": 19,
+          "hit": 69,
+          "wrong": 15,
+          "false": 4,
+          "macro": 0.63892
+        },
+        "after": {
+          "visible": 106,
+          "absent": 19,
+          "hit": 69,
+          "wrong": 15,
+          "false": 4,
+          "macro": 0.63892
+        }
+      }
+    }
+  },
+  "conservative": true,
+  "sha256": "5eb9f9e096914b0eef61583186cb89bc82056c02a6f94d7df60701988d85f90c"
+}

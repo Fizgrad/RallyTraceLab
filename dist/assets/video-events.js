@@ -252,7 +252,15 @@
           arm.push(run[j]); if(run[j].event && run[j].event!=='flight') break;
         }
         if(dir<0) arm.reverse();
-        const fit=geometry.fitFlight(cal,arm.map(o=>({...o,bounce:o===p})));
+        const verify=points=>geometry.fitFlight(cal,points.map(o=>({...o,bounce:o===p})));
+        let fit=verify(arm);
+        // A short return may reach the racket inside the 125 ms window.
+        // Recheck a strong impulse on its local flank, before a second
+        // velocity change can invalidate the whole free-flight fit.
+        if(!fit.ok && c.score>=.65) {
+          const local=arm.filter(o=>Math.abs(o.t-p.t)<=.08);
+          if(local.length>=4 && local.length<arm.length) fit=verify(local);
+        }
         if(!fit.ok) continue;
         const state=dir<0?fit.samples.at(-1):fit.samples[0];
         if(dir*state.v[2]<.18 || Math.hypot(...state.v)>26) return null;

@@ -216,7 +216,9 @@
   }
   function showCalibration() {
     if(cal?.camera) {
-      const label=active?.manualCamera?'已标定':active?.occlusionConfirmed?'自动标定（跨帧校验遮挡）':'自动标定';
+      const cropped=corners.some(([x,y])=>x<0 || y<0 || x>=player.videoWidth || y>=player.videoHeight);
+      const label=active?.manualCamera?'已标定':cropped?'自动标定（含画外台角）':
+        active?.occlusionConfirmed?'自动标定（跨帧校验遮挡）':'自动标定';
       $('cal').textContent=label+' · f = '+number(cal.camera.focalPx,0)+' px · RMS '+number(cal.camera.rmsPx)+' px';
     } else $('cal').textContent=corners.length===4 && active?.cameraReason==='ambiguous-baseline'?reasons[active.cameraReason]:
       cal?.ok?'仅台面映射':corners.length===4?'请核对四角并确认。':'等待四角';
@@ -350,7 +352,7 @@
       message('正在识别当前帧的球台…');
       let tracker;
       try {
-        tracker=await window.RubberVideoAI.create({signal:task.signal,originalBallModel:$('detector').value==='ai-original'});
+        tracker=await window.RubberVideoAI.create({signal:task.signal});
         if(!task.signal.aborted) {
           mask=await tracker.tableMask(frame);
         }
@@ -376,6 +378,7 @@
     netTop=netLine=null;invalidate();
     if(failed) message(result?'AI 球台识别不可用，已使用常规方法识别四角。':'AI 球台识别不可用，请手动标四角。');
     else if(result && !proposal?.ok) message('四角位置待核对。请换到台边和球网更清晰的一帧，或手动校正。');
+    else if(result?.cropped) message('已沿可见台边推算画外台角。请核对橙色短边和球网方向后确认。');
     else if(result?.occludedCorners?.length) message('已沿可见台边推算被遮挡的角点。请核对橙线是否沿着球桌短边。');
     else message(result?'已识别四角。请确认橙线沿着球桌的两条短边。':'未找到完整台面，请手动标四角。');
   }
@@ -1351,7 +1354,7 @@
       if($('detector').value!=='classic') {
         aiStatus('loading','','正在加载本机 AI 识别模型…');
         try {
-          const tracker=await window.RubberVideoAI.create({signal:job.abort.signal,originalBallModel:$('detector').value==='ai-original'});
+          const tracker=await window.RubberVideoAI.create({signal:job.abort.signal});
           if(!current()) {tracker.close();return;}
           job.tracker=tracker;
           aiStatus('ai','ai','AI 正在识别球台和球心，台面轮廓不清时会尝试常规识别。');

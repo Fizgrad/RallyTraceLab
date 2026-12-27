@@ -8,7 +8,13 @@ exposure with both neighbours. The browser attributes its detection to the
 middle exposure and checks it against motion and image measurements.
 The graph maps each head's selected raw score threshold (0.85 and 0.89)
 to the browser threshold of 0.46. The scores are uncalibrated.
-ONNX SHA-256: 516df4def1d095d2aaa750769cc3b236702914aa963c1c6dc0d221182e95ab5f
+ONNX SHA-256: 5eb9f9e096914b0eef61583186cb89bc82056c02a6f94d7df60701988d85f90c
+
+The latest-frame head was fine-tuned on the highlights development split
+using 175 moving-ball centres and 15 no-ball labels from 62 Bilibili clips.
+Small-displacement examples and the original network's responses regularized
+training. The middle-exposure head retained its previous parameters.
+See model/gpu-validation/README.md for selection and evaluation.
 
 OpenTTGames, by Roman Voeikov, Nikolay Falaleev and Ruslan Baikulov.
 Training videos: game_1, game_2. Validation: game_3. Partial coordinate
@@ -33,7 +39,3 @@ and no-in-play-ball annotations from 87 development source videos from
 Bilibili, plus labelled OpenTTGames sequences. Uploaders were grouped for
 training and validation. Source footage remains with its respective creators.
 The two study manifests record the source identifiers and timestamps.
-
-Optional original network (ballnet-original.onnx): the previous 18,593-parameter
-dilated convolutional model, trained on OpenTTGames game_1 and validated on
-game_3. The distributed weights use the same CC BY-NC-SA 4.0 terms.

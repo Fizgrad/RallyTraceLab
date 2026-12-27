@@ -50,6 +50,27 @@ test('a smooth apex stays within a single free flight',()=>{
   assert.equal(result.groups.length,1);
 });
 
+test('a fast return inside the verification window does not erase a measured table turn',()=>{
+  const impact={t:1,p:[.8,.1,P.R],v:[6,0,-1.7],w:[0,0,0]};
+  const rebound=P.tableRebound(impact,[0,0,1],P.defaults);
+  const points=[];
+  for(let frame=-4;frame<=12;frame++) {
+    let state=frame<0?impact:rebound;
+    for(let j=0;j<Math.abs(frame);j++) {
+      if(frame>0 && j===9) state={...state,v:[-7,.4,1]};
+      state=P.advance(state,Math.sign(frame)/120,P.defaults.air);
+    }
+    const [u,v]=G.project(cal,state.p);
+    points.push({u,v,t:state.t});
+  }
+  const result=E.analyze(points,cal,{width,height});
+  const bounces=result.events.filter(e=>e.event==='bounce');
+  assert.equal(bounces.length,1);
+  assert.equal(bounces[0].t,impact.t);
+  const veto=points.map(o=>o.t===impact.t?{...o,event:'flight',eventOverride:true}:o);
+  assert.ok(!E.analyze(veto,cal,{width,height}).events.some(e=>e.event==='bounce'));
+});
+
 test('a sudden direction reversal behind the table is a candidate racket contact',()=>{
   const result=E.analyze(trajectory(60,{origin:[1.75,.1,.45],before:[5,.1,.6],after:[-5,0,.9]}),cal);
   assert.deepEqual(result.events.map(p=>p.event),['hit']);

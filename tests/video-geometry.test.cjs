@@ -533,6 +533,22 @@ test('high-quality anchors retain priority against a more numerous offset track 
   assert.ok(Math.max(...anchorErrors)<2.5,'consistent manual centres must outweigh offset low-confidence peaks');
 });
 
+test('a centre-only telephoto arc can clear the net with an alternative, provisional depth',()=>{
+  const cam=realCamera([-20,0,5],[0,0,0],3900);
+  const cal=G.calibrate(cam.corners,width,height,{focalPx:cam.f});
+  const source=track(cam,[-.85,.16,.28],[3,.9,.2],1/30,6);
+  const input=source.map(({t,u,v})=>({t,u,v}));
+  const [fit]=G.fitPhysicalGroups(cal,[input]);
+  checkSinglePhysicalFlight(fit);
+  assert.ok(fit.assumedDepth && fit.depthOffset && fit.qualityIssues.includes('no-scale'));
+  assert.equal(fit.accepted,false);
+  assert.equal(fit.spinSearch.identifiable,false);
+  assert.ok(fit.rmsPx<.1 && fit.samples.every(s=>s.p[0]<-P.R && s.p[2]>=P.R));
+  // Diameter anchors are not displaced to rescue a collision.
+  const [anchored]=G.fitPhysicalGroups(cal,[source]);
+  assert.ok(anchored.ok && !anchored.assumedDepth && !anchored.depthOffset);
+});
+
 test('a telephoto camera retains the shared racket contact of two fitted flights',()=>{
   const cam=realCamera([-38.2,-1.3,12.2],[0,0,0],6400);
   const cal=G.calibrate(cam.corners,width,height,{focalPx:cam.f});
